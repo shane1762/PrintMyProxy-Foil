@@ -1,2 +1,21 @@
-# PrintMyProxy-Foil
-Print My Proxy for Windows with automatic Archidekt foil sheets and MPCFill artwork swaps.
+# Print My Proxy · Foil Edition 1.2
+
+Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
+
+## Install
+
+Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+Paste an Archidekt text export with *F* or ★F★ finish markers. Fronts-only is the default. Foils start on a fresh page. Right-click a card and choose **Change print** then **MPCFill** for alternate art from mpcfill.com. Save projects before closing.
+
+## How updates work
+
+The app checks this repository on startup. It only stages a higher build with a verified signature and matching SHA-256. Save, close and reopen when prompted. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+
+The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
+
+Only the publish job can write releases. It runs independently of the upstream build. Store the base64 PKCS#8 signing key in the FOIL_KEY Actions secret. Never commit the private key. The public channel file and the corresponding key must match. Keep workflow write access limited to trusted maintainers. Re-enable scheduled runs if GitHub pauses them for inactivity.
+
+## Reproduce
+
+Use the repository revision and upstream revision listed in a release. Clone upstream into original, check out that upstream SHA and run bash tools/build.sh from this repository on Linux with Node 24, Go 1.25+, Git, npm and GITHUB_RUN_ID set to the decimal build number. The result is in out. Releases also provide modified application source. The Go host and automation are in this repository. License notices are included under notices.

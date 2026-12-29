@@ -1,0 +1,831 @@
+diff --git a/index.html b/index.html
+index b99237c..9a49e8a 100644
+--- a/index.html
++++ b/index.html
+@@ -4,7 +4,7 @@
+     <meta charset="UTF-8" />
+     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-    <title>Print My Proxy</title>
++    <title>Print My Proxy • Foil Edition</title>
+     <meta
+       name="description"
+       content="Lay out and print proxy playing cards at home, with bleed, cut guides, duplex alignment and auto-cutter support."
+diff --git a/src/components/BottomBar/PaginationControls.tsx b/src/components/BottomBar/PaginationControls.tsx
+index dd35406..c6b7ab2 100644
+--- a/src/components/BottomBar/PaginationControls.tsx
++++ b/src/components/BottomBar/PaginationControls.tsx
+@@ -1,4 +1,4 @@
+-import { HStack } from "@chakra-ui/react";
++import { Badge, HStack } from "@chakra-ui/react";
+ import { useContext } from "react";
+ 
+ import {
+@@ -16,6 +16,18 @@ export const PaginationControls = () => {
+   const { currentPage, changePage } = useContext(PreviewContext);
+   const { pages, cardsPerPage } = usePreviewData();
+ 
++  const firstFoil = pages.findIndex((p) => p.isFoil) + 1;
++  const label =
++    firstFoil > 0 ? (
++      <Badge
++        colorPalette={pages[currentPage - 1]?.isFoil ? "purple" : "teal"}
++        title="Foil pages are separated automatically. Apply laminate only to these sheets."
++      >
++        {pages[currentPage - 1]?.isFoil ? "Foil" : "Regular"} · Foil {firstFoil}
++        {firstFoil < pages.length ? "–" + pages.length : ""}
++      </Badge>
++    ) : null;
++  if (pages.length === 1 && firstFoil) return label;
+   if (pages.length < 2) {
+     return null;
+   }
+@@ -32,6 +44,7 @@ export const PaginationControls = () => {
+       alignItems="center"
+       gap="1"
+     >
++      {label}
+       <PaginationPrevTrigger />
+       {/* Numbered pages need more room than a phone has, so fall back to a
+           "3 of 12" readout on narrow screens. */}
+diff --git a/src/components/DecklistDialog.tsx b/src/components/DecklistDialog.tsx
+index fd0cf75..1cf75af 100644
+--- a/src/components/DecklistDialog.tsx
++++ b/src/components/DecklistDialog.tsx
+@@ -92,6 +92,10 @@ export const DecklistDialog = ({ children, ...props }: DecklistDialogProps) => {
+                     <VisuallyHidden asChild>
+                       <FieldLabel>Decklist</FieldLabel>
+                     </VisuallyHidden>
++                    <small>
++                      Archidekt · Cards marked *F* or ★F★ print on separate
++                      sheets at the end.
++                    </small>
+                     <Textarea
+                       name="decklist"
+                       rows={4}
+diff --git a/src/components/Empty.tsx b/src/components/Empty.tsx
+index f14587c..d6e3317 100644
+--- a/src/components/Empty.tsx
++++ b/src/components/Empty.tsx
+@@ -92,6 +92,10 @@ export const Empty = () => {
+             <FieldLabel>
+               Or import a decklist from your favorite deck builder!
+             </FieldLabel>
++            <small>
++              Archidekt · Cards marked *F* or ★F★ print on separate sheets at
++              the end.
++            </small>
+             <Textarea
+               name="decklist"
+               width="80"
+diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
+index 5484f0b..3b77926 100644
+--- a/src/components/Header/UpdateButton.tsx
++++ b/src/components/Header/UpdateButton.tsx
+@@ -5,7 +5,7 @@ import { LuDownload } from "react-icons/lu";
+ import { toaster } from "@/components/ui/toaster";
+ 
+ import { checkForUpdate, installUpdate } from "@/desktop/updater";
+-import { IS_DESKTOP } from "@/desktop/window";
++import { FOIL_DESKTOP, IS_DESKTOP } from "@/desktop/window";
+ 
+ /**
+  * Shows nothing until the desktop app finds a newer release, then offers to
+@@ -34,6 +34,23 @@ export const UpdateButton = () => {
+     },
+   });
+ 
++  const { data: status } = useQuery({
++    queryKey: ["foil", "updates"],
++    enabled: FOIL_DESKTOP,
++    queryFn: async () => await (await fetch("/native/status")).text(),
++    refetchInterval: 15000,
++  });
++  if (FOIL_DESKTOP) {
++    return (
++      <Button
++        size="xs"
++        variant="outline"
++        onClick={() => window.alert(status || "Checking for updates…")}
++      >
++        {status?.startsWith("Ready") ? "Restart to update" : "Foil 1.2"}
++      </Button>
++    );
++  }
+   if (!update) {
+     return null;
+   }
+diff --git a/src/components/InstallApp/InstallAppButton.tsx b/src/components/InstallApp/InstallAppButton.tsx
+index e34fe24..860548b 100644
+--- a/src/components/InstallApp/InstallAppButton.tsx
++++ b/src/components/InstallApp/InstallAppButton.tsx
+@@ -1,7 +1,7 @@
+ import { Box, Button } from "@chakra-ui/react";
+ import { LuMonitorDown } from "react-icons/lu";
+ 
+-import { IS_DESKTOP } from "@/desktop/window";
++import { HAS_MPCFILL } from "@/desktop/window";
+ import { useInstallAppHash } from "@/hooks/useInstallAppHash";
+ 
+ import { InstallAppDialog } from "./InstallAppDialog";
+@@ -17,7 +17,7 @@ export const InstallAppButton = () => {
+   const { open, os, openInstallApp, setOs, closeInstallApp } =
+     useInstallAppHash();
+ 
+-  if (IS_DESKTOP) {
++  if (HAS_MPCFILL) {
+     return null;
+   }
+ 
+diff --git a/src/components/Preview/Card/CardContextMenu.tsx b/src/components/Preview/Card/CardContextMenu.tsx
+index 96472cc..b7212f6 100644
+--- a/src/components/Preview/Card/CardContextMenu.tsx
++++ b/src/components/Preview/Card/CardContextMenu.tsx
+@@ -32,7 +32,7 @@ import {
+ import { ChangePrintContext } from "@/context/ChangePrintContext";
+ import { ImageSelectionContext } from "@/context/ImageSelectionContext";
+ import { getIsLocalImage, Image, ImagesContext } from "@/context/ImagesContext";
+-import { IS_DESKTOP } from "@/desktop/window";
++import { HAS_MPCFILL } from "@/desktop/window";
+ import { useHasCoarsePointer } from "@/hooks/useHasCoarsePointer";
+ import { usePreviewData } from "@/hooks/usePreviewData";
+ import { useUpscaleImage } from "@/hooks/useUpscaleImage";
+@@ -396,7 +396,7 @@ export const CardContextMenu = ({
+               <MenuItemText>Revert to original</MenuItemText>
+             </MenuItem>
+           ) : null}
+-          {slotId && getCanChangePrint(image, face, IS_DESKTOP) ? (
++          {slotId && getCanChangePrint(image, face, HAS_MPCFILL) ? (
+             <MenuItem
+               value="change-print"
+               onSelect={() => openChangePrint(slotId, face)}
+diff --git a/src/components/Preview/Card/ChangePrintDialog.tsx b/src/components/Preview/Card/ChangePrintDialog.tsx
+index e0e7075..ff55e14 100644
+--- a/src/components/Preview/Card/ChangePrintDialog.tsx
++++ b/src/components/Preview/Card/ChangePrintDialog.tsx
+@@ -15,7 +15,7 @@ import {
+ import { SegmentedControl } from "@/components/ui/segmented-control";
+ 
+ import { getIsGoogleImage, ImagesContext } from "@/context/ImagesContext";
+-import { IS_DESKTOP } from "@/desktop/window";
++import { HAS_MPCFILL } from "@/desktop/window";
+ import { useSettingsStore } from "@/store/settingsStore";
+ import {
+   CardFace,
+@@ -75,16 +75,16 @@ export const ChangePrintDialog = ({
+     sortedSlots,
+     face,
+     defaultCardBack,
+-    IS_DESKTOP,
++    HAS_MPCFILL,
+   );
+   const [slotId, setSlotId] = useState(initialSlotId);
+   const card = cards.find((item) => item.slotId === slotId);
+ 
+   // Scryfall has no card backs to offer, only the fronts' own back faces,
+   // which come along with the front.
+-  const canPickSource = IS_DESKTOP && face === "front";
++  const canPickSource = HAS_MPCFILL && face === "front";
+   const [source, setSource] = useState<PrintSource>(() =>
+-    IS_DESKTOP && (face === "back" || (card && getIsGoogleImage(card.image)))
++    HAS_MPCFILL && (face === "back" || (card && getIsGoogleImage(card.image)))
+       ? "mpcfill"
+       : "scryfall",
+   );
+diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
+index c6be4ba..cd4c39a 100644
+--- a/src/context/ImagesContext.ts
++++ b/src/context/ImagesContext.ts
+@@ -32,6 +32,7 @@ export type EmptyImageData = {
+ export type ImageData = GoogleImageData | LocalImageData | ScryfallImageData;
+ 
+ export type SlotInputData = {
++  isFoil?: boolean;
+   front: ImageData | null;
+   back: ImageData | null;
+ };
+@@ -51,6 +52,7 @@ export type Image = BaseImage & ImageData;
+ export type PossiblyEmptyImage = BaseImage & (ImageData | EmptyImageData);
+ 
+ export type CardSlot = {
++  isFoil?: boolean;
+   id: string;
+   front: Image | null;
+   back: Image | null;
+@@ -95,7 +97,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
+ };
+ 
+ export const getSortedSlots = (slots: CardSlotsMap): CardSlot[] => {
+-  return Array.from(slots.values()).sort((a, b) => a.position - b.position);
++  return Array.from(slots.values()).sort(
++    (a, b) =>
++      Number(!!a.isFoil) - Number(!!b.isFoil) || a.position - b.position,
++  );
+ };
+ 
+ export const getFronts = (slots: CardSlotsMap): Image[] => {
+diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
+index 179d583..451ddd9 100644
+--- a/src/context/ImagesProvider.tsx
++++ b/src/context/ImagesProvider.tsx
+@@ -237,7 +237,13 @@ export const ImagesProvider = (
+       const slotId = nanoid();
+       const front = item.front ? { ...item.front, uuid: slotId } : null;
+       const back = item.back ? { ...item.back, uuid: `${slotId}:back` } : null;
+-      return { id: slotId, front, back, position: 0 } satisfies CardSlot;
++      return {
++        id: slotId,
++        isFoil: item.isFoil,
++        front,
++        back,
++        position: 0,
++      } satisfies CardSlot;
+     });
+ 
+     // Trigger all downloads OUTSIDE the state updater. React may invoke state
+@@ -284,6 +290,10 @@ export const ImagesProvider = (
+   ) => {
+     onAddSlots(
+       data.map((item) => ({
++        isFoil:
++          "uuid" in item && typeof item.uuid === "string"
++            ? slots.get(item.uuid.replace(/:back$/, ""))?.isFoil
++            : undefined,
+         front: item,
+         back: null,
+       })),
+@@ -589,6 +599,7 @@ export const ImagesProvider = (
+     return current.some((slot, i) => {
+       const s = saved.slots[i];
+       if (
++        !!slot.isFoil !== !!s.isFoil ||
+         imageKey(slot.front) !== imageKey(s.front) ||
+         imageKey(slot.back) !== imageKey(s.back)
+       )
+@@ -652,6 +663,7 @@ export const ImagesProvider = (
+   const saveProject = async (name: string) => {
+     const currentSlots = getSortedSlots(slots);
+     const projectSlots: SlotInputData[] = currentSlots.map((slot) => ({
++      isFoil: slot.isFoil,
+       front: slot.front,
+       back: slot.back,
+     }));
+diff --git a/src/context/SettingsContext.ts b/src/context/SettingsContext.ts
+index 5bb33ae..4ffe9ea 100644
+--- a/src/context/SettingsContext.ts
++++ b/src/context/SettingsContext.ts
+@@ -425,7 +425,7 @@ export const DEFAULT_SETTINGS = {
+   jpgQuality: "0.95",
+   upscaleMethod: "none",
+   defaultImportLanguage: "en",
+-  printMode: "inline-faces",
++  printMode: "fronts-only",
+   offsetX: "0",
+   offsetY: "0",
+   pageRotation: "0",
+diff --git a/src/desktop/window.ts b/src/desktop/window.ts
+index ebaf1bf..4f51f42 100644
+--- a/src/desktop/window.ts
++++ b/src/desktop/window.ts
+@@ -6,6 +6,10 @@ import { isTauri } from "@tauri-apps/api/core";
+  * packages it needs on demand so the web bundle doesn't carry them.
+  */
+ export const IS_DESKTOP = isTauri();
++export const FOIL_DESKTOP =
++  typeof window !== "undefined" &&
++  Reflect.get(window, "__FOIL_DESKTOP__") === true;
++export const HAS_MPCFILL = IS_DESKTOP || FOIL_DESKTOP;
+ 
+ /** The element id of the header row that doubles as the window's title bar. */
+ export const TITLE_BAR_ID = "app-title-bar";
+diff --git a/src/hooks/useGetCardsForDecklist.ts b/src/hooks/useGetCardsForDecklist.ts
+index 7935d6a..2680d6d 100644
+--- a/src/hooks/useGetCardsForDecklist.ts
++++ b/src/hooks/useGetCardsForDecklist.ts
+@@ -48,9 +48,7 @@ export const useGetCardsForDecklist = () => {
+     (state) => state.settings.defaultImportLanguage,
+   );
+ 
+-  return async (decklist: string) => {
+-    const parsed = parseDecklist(decklist);
+-
++  const resolve = async (parsed: ReturnType<typeof parseDecklist>) => {
+     // Log any parsing errors
+     if (parsed.errors.length > 0) {
+       console.warn("Parsing errors:", parsed.errors);
+@@ -272,6 +270,24 @@ export const useGetCardsForDecklist = () => {
+ 
+     return { items, slotItems, errors };
+   };
++  return async (decklist: string) => {
++    const parsed = parseDecklist(decklist);
++    const regular = await resolve({
++      ...parsed,
++      cards: parsed.cards.filter((c) => !c.isFoil),
++    });
++    const marked = parsed.cards.filter((c) => c.isFoil);
++    if (!marked.length) return regular;
++    const foil = await resolve({ ...parsed, cards: marked, errors: [] });
++    return {
++      items: [...regular.items, ...foil.items],
++      errors: [...regular.errors, ...foil.errors],
++      slotItems: [
++        ...regular.slotItems,
++        ...foil.slotItems.map((slot) => ({ ...slot, isFoil: true })),
++      ],
++    };
++  };
+ };
+ 
+ /**
+diff --git a/src/hooks/usePreviewData.ts b/src/hooks/usePreviewData.ts
+index b5d139d..3b414db 100644
+--- a/src/hooks/usePreviewData.ts
++++ b/src/hooks/usePreviewData.ts
+@@ -9,6 +9,7 @@ import {
+ } from "@/context/ImagesContext";
+ import { useSettingsStore } from "@/store/settingsStore";
+ import { computeGridLimits, gridColumnsForPrintMode } from "@/utils/gridLayout";
++import { separateSheets } from "@/utils/separate-sheets";
+ 
+ export const usePageLimits = () => {
+   const settings = useSettingsStore((s) => s.settings);
+@@ -31,6 +32,7 @@ export type PreviewPageItem = {
+ };
+ 
+ export type PreviewPage = {
++  isFoil?: boolean;
+   items: PreviewPageItem[];
+   /** front/back: duplex pages; side-by-side: interleaved pairs on one page */
+   pageType: "front" | "back" | "side-by-side";
+@@ -82,7 +84,7 @@ export const usePreviewData = () => {
+   const { cardsPerPage, rowsPerPage, columnsPerPage } = usePageLimits();
+   const printMode = settings.printMode;
+ 
+-  const pages = ((): PreviewPage[] => {
++  const paginate = (sortedSlots: CardSlot[]): PreviewPage[] => {
+     if (sortedSlots.length === 0) return [];
+ 
+     if (printMode === "duplex") {
+@@ -306,7 +308,8 @@ export const usePreviewData = () => {
+     }
+ 
+     return [];
+-  })();
++  };
++  const pages = separateSheets(sortedSlots, paginate);
+ 
+   // Backward-compatible imageMatrix (flat images per page)
+   const imageMatrix = pages.map((p) => p.items.map((item) => item.image));
+diff --git a/src/hooks/useTransfer.ts b/src/hooks/useTransfer.ts
+index b5fa96b..5a60117 100644
+--- a/src/hooks/useTransfer.ts
++++ b/src/hooks/useTransfer.ts
+@@ -151,7 +151,8 @@ export function useTransfer() {
+ 
+       const slots: BundleProjectInput["slots"] = [];
+       for (const slot of project.slots) {
+-        const slotIds: { front: string | null; back: string | null } = {
++        const slotIds: BundleProjectInput["slots"][number] = {
++          isFoil: slot.isFoil,
+           front: null,
+           back: null,
+         };
+@@ -330,6 +331,7 @@ export function useTransfer() {
+     for (const project of preview.projects) {
+       const resolvedName = projectNameMap.get(project.name) ?? project.name;
+       const slots: SlotInputData[] = project.slots.map((slot) => ({
++        isFoil: slot.isFoil,
+         front: slot.front ? (resolvedImages.get(slot.front) ?? null) : null,
+         back: slot.back ? (resolvedImages.get(slot.back) ?? null) : null,
+       }));
+diff --git a/src/index.tsx b/src/index.tsx
+index 8696cb6..2a61966 100644
+--- a/src/index.tsx
++++ b/src/index.tsx
+@@ -1,92 +1,15 @@
+-import * as Sentry from "@sentry/react";
+ import { StrictMode } from "react";
+ import { createRoot } from "react-dom/client";
+ 
+ import { installExternalLinkHandler } from "@/desktop/open-external";
+ import { windowFrame } from "@/desktop/window";
+ import { removeExportFiles } from "@/utils/pdf-output/file-targets";
+-import {
+-  isDndKitPointerCaptureError,
+-  isInjectedPageScriptError,
+-} from "@/utils/sentry-filters";
+ import { installTranslationDomGuard } from "@/utils/translation-dom-guard";
+ 
+ import App from "./App.tsx";
+ 
+-const SENTRY_ENV =
+-  typeof import.meta.env.VITE_SENTRY_ENV === "string"
+-    ? import.meta.env.VITE_SENTRY_ENV
+-    : import.meta.env.MODE;
+-
+-const SENTRY_DSN =
+-  typeof import.meta.env.VITE_SENTRY_DSN === "string"
+-    ? import.meta.env.VITE_SENTRY_DSN
+-    : undefined;
+-
+-Sentry.init({
+-  dsn: SENTRY_DSN,
+-  // Setting this option to true will send default PII data to Sentry.
+-  // For example, automatic IP address collection on events
+-  sendDefaultPii: true,
+-  // Logs
+-  enableLogs: true,
+-  integrations: [
+-    Sentry.browserTracingIntegration(),
+-    Sentry.replayIntegration({
+-      maskAllText: false,
+-      maskAllInputs: false,
+-      blockAllMedia: false,
+-      unmask: ["input", "textarea"],
+-    }),
+-    // send console.log, console.error, and console.warn calls as logs to Sentry
+-    Sentry.consoleLoggingIntegration({ levels: ["log", "error", "warn"] }),
+-  ],
+-
+-  replaysSessionSampleRate: 0,
+-  replaysOnErrorSampleRate: 1,
+-
+-  tracesSampleRate: SENTRY_ENV === "production" ? 0.1 : 1,
+-  tracePropagationTargets: [
+-    // The dev server only. A bare "localhost" matches anywhere in a URL, which
+-    // takes in the desktop app's own schemes (ipc.localhost,
+-    // scryfall-img.localhost), and the trace headers then fail their CORS
+-    // preflight.
+-    /^https?:\/\/localhost[:/]/,
+-    /^https:\/\/printmyproxy\.com/,
+-    /^https:\/\/dev\.printmyproxy\.com/,
+-    /^https:\/\/proxyprint\.taxiera\.net/,
+-    /^https:\/\/dev-proxyprint\.taxiera\.net/,
+-    /^https:\/\/devprint\.taxiera\.net/,
+-  ],
+-
+-  environment: SENTRY_ENV,
+-
+-  // Errors from code the app doesn't own: browser extensions and the
+-  // in-app browsers of other apps. None of them can be fixed here.
+-  ignoreErrors: [
+-    // Crypto wallet extensions poking at window.ethereum
+-    "window.ethereum",
+-    // Extensions messaging a tab that has gone away
+-    "Invalid call to runtime.sendMessage(). Tab not found.",
+-    // Android WebView bridge torn down while the page still calls it
+-    "Java object is gone",
+-  ],
+-  denyUrls: [
+-    /^chrome-extension:\/\//,
+-    /^moz-extension:\/\//,
+-    /^safari-(web-)?extension:\/\//,
+-  ],
+-  beforeSend: (event) =>
+-    isDndKitPointerCaptureError(event) ||
+-    isInjectedPageScriptError(event, window.location.href)
+-      ? null
+-      : event,
+-});
+-
+-console.debug(`Sentry environment: ${SENTRY_ENV}`);
+-
+ const frame = windowFrame();
+-Sentry.setTag("runtime", frame === "browser" ? "web" : "desktop");
++
+ if (frame !== "browser") {
+   // Sizes the title bar and keeps dialogs clear of it (see theme.ts).
+   document.documentElement.dataset.windowFrame = frame;
+diff --git a/src/queries/mpcfill/client.ts b/src/queries/mpcfill/client.ts
+index 8ce02f8..0ba116b 100644
+--- a/src/queries/mpcfill/client.ts
++++ b/src/queries/mpcfill/client.ts
+@@ -2,6 +2,8 @@ import * as Sentry from "@sentry/react";
+ import { invoke } from "@tauri-apps/api/core";
+ import { z } from "zod";
+ 
++import { FOIL_DESKTOP } from "@/desktop/window";
++
+ import { MpcFillCardType } from "./normalize-query";
+ 
+ /**
+@@ -60,6 +62,17 @@ const request = (
+       },
+       async () => {
+         try {
++          if (FOIL_DESKTOP) {
++            const result = await fetch("/native/mpcfill/" + endpoint, {
++              method: "POST",
++              headers: { "Content-Type": "application/json" },
++              body: JSON.stringify({ baseUrl: serverUrl, body }),
++            });
++            if (!result.ok) {
++              throw new MpcFillRequestError(await result.text(), result.status);
++            }
++            return (await result.json()) as unknown;
++          }
+           return await invoke<unknown>("mpcfill_request", {
+             baseUrl: serverUrl,
+             endpoint,
+diff --git a/src/utils/parse-decklist.test.ts b/src/utils/parse-decklist.test.ts
+index 2adcc2e..09b94d6 100644
+--- a/src/utils/parse-decklist.test.ts
++++ b/src/utils/parse-decklist.test.ts
+@@ -246,14 +246,15 @@ Counterspell`;
+       expect(result.totalCards).toBe(3);
+     });
+ 
+-    it("should combine cards with same name but different foil status", () => {
++    it("should separate cards with same name but different foil status", () => {
+       const input = `1 Red Dragon
+ 1 Red Dragon *F*`;
+       const result = parseDecklist(input);
+ 
+-      expect(result.cards).toHaveLength(1);
+-      expect(result.cards[0].quantity).toBe(2);
+-      expect(result.cards[0].isFoil).toBe(true);
++      expect(result.cards.map((c) => [c.quantity, c.isFoil])).toEqual([
++        [1, false],
++        [1, true],
++      ]);
+     });
+ 
+     it("should not combine cards with different set codes", () => {
+@@ -274,14 +275,15 @@ Counterspell`;
+       expect(result.totalCards).toBe(2);
+     });
+ 
+-    it("should combine cards with same name, set, and number but different foil status", () => {
++    it("should separate cards with same name, set, and number but different foil status", () => {
+       const input = `1 Red Dragon (DMC) 36
+ 1 Red Dragon (DMC) 36 *F*`;
+       const result = parseDecklist(input);
+ 
+-      expect(result.cards).toHaveLength(1);
+-      expect(result.cards[0].quantity).toBe(2);
+-      expect(result.cards[0].isFoil).toBe(true);
++      expect(result.cards.map((c) => [c.quantity, c.isFoil])).toEqual([
++        [1, false],
++        [1, true],
++      ]);
+     });
+   });
+ 
+diff --git a/src/utils/parse-decklist.ts b/src/utils/parse-decklist.ts
+index 9deaa87..868367c 100644
+--- a/src/utils/parse-decklist.ts
++++ b/src/utils/parse-decklist.ts
+@@ -37,7 +37,11 @@ export const parseDecklist = (decklistText: string): ParsedDecklist => {
+     // Deck builders add their own labels to exported lines, such as
+     // Archidekt's categories ("[Draw,Finisher]") and tags ("^Have,#37d67a^").
+     // They aren't part of the card's name, set or number.
+-    const cardText = trimmedLine.replace(DECK_BUILDER_LABELS, " ").trim();
++    const unlabelled = trimmedLine.replace(DECK_BUILDER_LABELS, " ");
++    const isFoil = /[*★](?:F|E|F-ETCHED)[*★]/i.test(unlabelled);
++    const cardText = unlabelled
++      .replace(/[*★](?:F|E|F-ETCHED)[*★]/gi, " ")
++      .trim();
+     if (!cardText) return;
+ 
+     try {
+@@ -122,24 +126,19 @@ export const parseDecklist = (decklistText: string): ParsedDecklist => {
+       // Handle // separator - extract only the first name
+       const cleanNameWithoutSeparator = cleanName.split(" // ")[0].trim();
+ 
+-      // Parse extra info for foil indicators - look for foil indicators in the entire line
+-      const isFoil = /[*★]F[*★]|\*F\*/.test(trimmedLine);
+-
+-      // Clean up card name by removing foil indicators
+-      const cleanNameWithoutFoil = cleanNameWithoutSeparator
+-        .replace(/[*★]F[*★]|\*F\*/g, "")
+-        .trim();
+-
+-      // Create a unique key for the card (excluding foil status for combining)
+-      // This allows us to combine cards with the same name, set, and number regardless of foil status
+-      const cardKey = `${cleanNameWithoutFoil}|${setCode || ""}|${cardNumber || ""}`;
++      const cleanNameWithoutFoil = cleanNameWithoutSeparator;
++      // Keep distinct finishes even when the artwork is identical.
++      const cardKey = JSON.stringify([
++        cleanNameWithoutFoil,
++        setCode,
++        cardNumber,
++        isFoil,
++      ]);
+ 
+       if (cardMap.has(cardKey)) {
+         // Combine with existing card
+         const existing = cardMap.get(cardKey)!;
+         existing.quantity += quantity;
+-        // Keep foil status if either is foil
+-        existing.isFoil = existing.isFoil || isFoil;
+         // Update original line to reflect the combined state
+         existing.originalLine = `${existing.originalLine} + ${trimmedLine}`;
+       } else {
+diff --git a/src/utils/separate-sheets.test.ts b/src/utils/separate-sheets.test.ts
+new file mode 100644
+index 0000000..ecfcea9
+--- /dev/null
++++ b/src/utils/separate-sheets.test.ts
+@@ -0,0 +1,50 @@
++import { expect, it } from "vitest";
++
++import type { CardSlot } from "@/context/ImagesContext";
++
++import { parseDecklist } from "./parse-decklist";
++import { separateSheets } from "./separate-sheets";
++
++it("retains quantities of identical Archidekt printings with different finishes", () => {
++  const result = parseDecklist(
++    "1x Island (M21) 265 *F* [Land]\n3x Island (M21) 265 [Land]\n2x Island (M21) 265 ★F★ ^Have,#abc^",
++  );
++  expect(result.cards.map((c) => [c.cardNumber, c.quantity, c.isFoil])).toEqual(
++    [
++      ["265", 3, true],
++      ["265", 3, false],
++    ],
++  );
++});
++it.each([
++  [93, 7, 9, 11, 1],
++  [9, 1, 9, 1, 1],
++  [1, 19, 9, 1, 3],
++  [1, 19, 8, 1, 3],
++  [0, 9, 9, 0, 1],
++  [9, 0, 9, 1, 0],
++  [0, 0, 9, 0, 0],
++])("partitions %i regular and %i foil at %i per sheet", (a, b, size, r, f) => {
++  const slots = Array.from({ length: a + b }, (_, i) => ({
++    id: String(i),
++    isFoil: i < b,
++    front: null,
++    back: null,
++    position: i,
++  }));
++  const paginate = (group: CardSlot[]) =>
++    Array.from({ length: Math.ceil(group.length / size) }, (_, i) => ({
++      pageType: "front" as const,
++      gridColumns: 3,
++      items: [],
++      insertBoundary: {
++        first: i * size,
++        last: Math.min((i + 1) * size, group.length) - 1,
++      },
++    }));
++  const pages = separateSheets(slots, paginate);
++  expect(pages.length).toBe(r + f);
++  expect(pages.filter((p) => p.isFoil).length).toBe(f);
++  if (f) expect(pages[r].insertBoundary.first).toBe(a);
++  if (pages.length) expect(pages.at(-1)?.insertBoundary.last).toBe(a + b - 1);
++});
+diff --git a/src/utils/separate-sheets.ts b/src/utils/separate-sheets.ts
+new file mode 100644
+index 0000000..5e07315
+--- /dev/null
++++ b/src/utils/separate-sheets.ts
+@@ -0,0 +1,23 @@
++import type { CardSlot } from "@/context/ImagesContext";
++import type { PreviewPage } from "@/hooks/usePreviewData";
++
++// Finish is a slot property. Recompute page breaks after every layout change,
++// leaving the stored project free of artificial spacer cards.
++export function separateSheets(
++  slots: CardSlot[],
++  paginate: (group: CardSlot[]) => PreviewPage[],
++): PreviewPage[] {
++  const regular = slots.filter((s) => !s.isFoil);
++  const foil = slots.filter((s) => s.isFoil);
++  return [
++    ...paginate(regular),
++    ...paginate(foil).map((page) => ({
++      ...page,
++      isFoil: true,
++      insertBoundary: {
++        first: regular.length + page.insertBoundary.first,
++        last: regular.length + page.insertBoundary.last,
++      },
++    })),
++  ];
++}
+diff --git a/src/utils/transfer/build-bundle.ts b/src/utils/transfer/build-bundle.ts
+index cc31678..51ec319 100644
+--- a/src/utils/transfer/build-bundle.ts
++++ b/src/utils/transfer/build-bundle.ts
+@@ -44,7 +44,7 @@ export type BundlePresetInput = {
+ 
+ export type BundleProjectInput = {
+   name: string;
+-  slots: { front: string | null; back: string | null }[];
++  slots: { isFoil?: boolean; front: string | null; back: string | null }[];
+ };
+ 
+ export type BuildBundleInput = {
+diff --git a/src/utils/transfer/schema.ts b/src/utils/transfer/schema.ts
+index e15b181..a0ea096 100644
+--- a/src/utils/transfer/schema.ts
++++ b/src/utils/transfer/schema.ts
+@@ -80,6 +80,7 @@ export const BundlePresetSchema = zod.object({
+ export type BundlePreset = zod.infer<typeof BundlePresetSchema>;
+ 
+ export const BundleSlotSchema = zod.object({
++  isFoil: zod.boolean().optional(),
+   front: zod.string().nullable(),
+   back: zod.string().nullable(),
+ });
+diff --git a/vite.config.ts b/vite.config.ts
+index e635594..17d236e 100644
+--- a/vite.config.ts
++++ b/vite.config.ts
+@@ -1,73 +1,20 @@
+ /// <reference types="vitest/config" />
+ // https://vite.dev/config/
+ import { cloudflare } from "@cloudflare/vite-plugin";
+-import { sentryVitePlugin } from "@sentry/vite-plugin";
+ import { storybookTest } from "@storybook/addon-vitest/vitest-plugin";
+ import react from "@vitejs/plugin-react";
+ import { playwright } from "@vitest/browser-playwright";
+-import { execSync } from "node:child_process";
+-import { readFileSync } from "node:fs";
+-import { fileURLToPath } from "node:url";
+ import path from "path";
+ import { defineConfig } from "vite";
+ 
+-import { sentryReleaseName } from "./src/utils/sentry-release";
+-
+-const dirname =
+-  typeof __dirname !== "undefined"
+-    ? __dirname
+-    : path.dirname(fileURLToPath(import.meta.url));
+-
+ // Set by the Tauri CLI for the commands it runs (`tauri dev`, `tauri build`).
+ // The desktop app loads the same bundle from disk, so it has no use for the
+ // Cloudflare Worker and builds to its own directory.
+ const isDesktop = Boolean(process.env.TAURI_ENV_PLATFORM);
+ 
+-// The release workflow bumps package.json, tags that commit, and the tag
+-// builds production and the desktop release.
+-const isReleaseTag = process.env.GITHUB_REF_TYPE === "tag";
+-const sentryRelease = sentryReleaseName({
+-  version: (
+-    JSON.parse(readFileSync(path.join(dirname, "package.json"), "utf8")) as {
+-      version: string;
+-    }
+-  ).version,
+-  sha: process.env.GITHUB_SHA ?? gitHead(),
+-  isReleaseTag,
+-});
+-
+-function gitHead(): string | undefined {
+-  try {
+-    return execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
+-  } catch {
+-    return undefined;
+-  }
+-}
+-
+ // More info at: https://storybook.js.org/docs/next/writing-tests/integrations/vitest-addon
+ export default defineConfig({
+-  plugins: [
+-    react(),
+-    // Injects the release name into the bundle. With SENTRY_AUTH_TOKEN set
+-    // (CI deploys) it also uploads source maps, and a tagged build creates
+-    // the release with its commits, so a "Fixes <issue>" commit resolves the
+-    // issue in the version that shipped it.
+-    sentryVitePlugin({
+-      org: "proxyprint",
+-      project: "javascript-react",
+-      release: {
+-        name: sentryRelease,
+-        // Other builds' events still create their release when they arrive.
+-        create: isReleaseTag,
+-        setCommits: isReleaseTag ? { auto: true, ignoreMissing: true } : false,
+-      },
+-      // A Sentry outage or an expired token mustn't stop a deploy.
+-      errorHandler: (err) => {
+-        console.warn("[sentry] release or source map upload failed:", err);
+-      },
+-    }),
+-    ...(isDesktop ? [] : [cloudflare()]),
+-  ],
++  plugins: [react(), ...(isDesktop ? [] : [cloudflare()])],
+   envPrefix: ["VITE_", "TAURI_ENV_"],
+   // Keeps Rust compiler output visible when the Tauri CLI runs the dev server.
+   clearScreen: !isDesktop,
+@@ -105,7 +52,7 @@ export default defineConfig({
+       },
+     },
+ 
+-    sourcemap: true,
++    sourcemap: false,
+   },
+   test: {
+     projects: [
+@@ -115,7 +62,7 @@ export default defineConfig({
+           // The plugin will run tests for the stories defined in your Storybook config
+           // See options at: https://storybook.js.org/docs/next/writing-tests/integrations/vitest-addon#storybooktest
+           storybookTest({
+-            configDir: path.join(dirname, ".storybook"),
++            configDir: path.join(__dirname, ".storybook"),
+             storybookScript: "npm run storybook --no-open",
+           }),
+         ],
