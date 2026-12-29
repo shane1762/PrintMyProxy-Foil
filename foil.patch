@@ -218,8 +218,356 @@ index f14587c..7122b13 100644
          </form>
        </VStack>
      </VStack>
+diff --git a/src/components/Header/DeckChecks.tsx b/src/components/Header/DeckChecks.tsx
+new file mode 100644
+index 0000000..b0173d1
+--- /dev/null
++++ b/src/components/Header/DeckChecks.tsx
+@@ -0,0 +1,318 @@
++import { Button, HStack, Text, VStack, Badge } from "@chakra-ui/react";
++import { useContext, useEffect, useMemo, useRef, useState } from "react";
++
++import {
++  DialogRoot,
++  DialogContent,
++  DialogHeader,
++  DialogTitle,
++  DialogBody,
++  DialogFooter,
++  DialogCloseTrigger,
++} from "@/components/ui/dialog";
++import { toaster } from "@/components/ui/toaster";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { useSettingsStore } from "@/store/settingsStore";
++import {
++  projectLinks,
++  checkLink,
++  scanDecks,
++  type ReadResult,
++  type Link,
++} from "@/utils/deck-checks";
++
++import { DeckSync } from "../Sidebar/DeckSync";
++
++export function DeckChecks() {
++  const {
++    projects,
++    activeProjectName,
++    isProjectDirty,
++    isRendering,
++    isLoadingProject,
++    loadProject,
++    slots,
++  } = useContext(ImagesContext);
++  const { links, unlinked } = useMemo(() => projectLinks(projects), [projects]);
++  const [results, setResults] = useState(new Map<string, ReadResult>());
++  const [open, setOpen] = useState(false);
++  const [running, setRunning] = useState(false);
++  const [checked, setChecked] = useState("");
++  const [review, setReview] = useState<Link>();
++  const controller = useRef<AbortController | null>(null);
++  const [automatic, setAutomatic] = useState(
++    () => localStorage.getItem("foil.checkDecks") !== "off",
++  );
++  const received = useRef(new Map<string, ReadResult>());
++  function publish(id: string, result: ReadResult) {
++    received.current.set(id, result);
++    setResults(new Map(received.current));
++  }
++  async function checkAll() {
++    if (controller.current) return;
++    const list = projectLinks(useSettingsStore.getState().projects).links;
++    if (!list.length) return;
++    const task = new AbortController();
++    controller.current = task;
++    setRunning(true);
++    setChecked("");
++    received.current.clear();
++    setResults(new Map());
++    try {
++      await scanDecks(
++        list.map((l) => l.deck),
++        task.signal,
++        publish,
++      );
++      if (task.signal.aborted) return;
++      const now = projectLinks(
++        useSettingsStore.getState().projects,
++      ).links.filter((l) => !l.backup);
++      const changed = now.filter(
++        (l) => checkLink(l, received.current.get(l.deck)).status === "changed",
++      );
++      const failed = now.filter(
++        (l) => checkLink(l, received.current.get(l.deck)).status === "error",
++      );
++      setChecked(new Date().toLocaleTimeString());
++      if (changed.length || failed.length) {
++        const names = [
++          ...new Set([...changed, ...failed].map((l) => l.project)),
++        ];
++        toaster.create({
++          type: changed.length ? "info" : "warning",
++          title:
++            "Archidekt · " +
++            changed.length +
++            (changed.length === 1 ? " needs sync" : " need sync") +
++            (failed.length ? " · " + failed.length + " unavailable" : ""),
++          description:
++            names.slice(0, 3).join(", ") +
++            (names.length > 3 ? " and " + (names.length - 3) + " more" : "") +
++            ". Open Decks to review.",
++          duration: 9500,
++          action: { label: "Review", onClick: () => setOpen(true) },
++        });
++      }
++    } finally {
++      if (controller.current === task) {
++        controller.current = null;
++        setRunning(false);
++      }
++    }
++  }
++  useEffect(() => {
++    // AppContent mounts only after the persisted project store has hydrated.
++    const timer = window.setTimeout(() => {
++      if (localStorage.getItem("foil.checkDecks") !== "off") void checkAll();
++    }, 400);
++    function refreshed(e: Event) {
++      const { id, deck } = (e as CustomEvent).detail;
++      publish(id, { deck });
++    }
++    window.addEventListener("foil-deck-read", refreshed);
++    return () => {
++      clearTimeout(timer);
++      controller.current?.abort();
++      controller.current = null;
++      window.removeEventListener("foil-deck-read", refreshed);
++    };
++  }, []);
++  const ranked = { changed: 0, error: 1, waiting: 2, current: 3 };
++  const rows = links
++    .map((l) => ({ ...l, ...checkLink(l, results.get(l.deck)) }))
++    .sort(
++      (a, b) =>
++        ranked[a.status] - ranked[b.status] ||
++        a.project.localeCompare(b.project),
++    );
++  const main = rows.filter((r) => !r.backup);
++  const backups = rows.filter((r) => r.backup);
++  const changes = main.filter((r) => r.status === "changed").length;
++  const failures = main.filter((r) => r.status === "error").length;
++  const total = new Set(links.map((l) => l.deck)).size;
++  const complete = new Set(
++    links.filter((l) => results.has(l.deck)).map((l) => l.deck),
++  ).size;
++  function choose(link: Link) {
++    if (activeProjectName !== link.project) {
++      if (
++        isProjectDirty &&
++        !window.confirm(
++          "Open " +
++            link.project +
++            " and discard unsaved changes to the current project?",
++        )
++      )
++        return;
++      void loadProject(link.project);
++    }
++    setOpen(false);
++    setReview(link);
++  }
++  function row(l: (typeof rows)[number]) {
++    return (
++      <VStack
++        key={JSON.stringify([l.project, l.deck])}
++        align="stretch"
++        gap="1"
++        py="3"
++        borderBottomWidth="1px"
++      >
++        <HStack justify="space-between">
++          <Text fontWeight="semibold" overflowWrap="anywhere">
++            {l.project}
++          </Text>
++          <Badge
++            colorPalette={
++              l.status === "changed"
++                ? "orange"
++                : l.status === "current"
++                  ? "teal"
++                  : l.status === "error"
++                    ? "red"
++                    : "gray"
++            }
++          >
++            {l.status === "changed"
++              ? "Needs sync"
++              : l.status === "error"
++                ? "Unavailable"
++                : l.status === "current"
++                  ? "In sync"
++                  : "Unchecked"}
++          </Badge>
++        </HStack>
++        <Text fontSize="sm" color="fg.muted">
++          {l.title} · #{l.deck}
++        </Text>
++        <HStack justify="space-between">
++          <Text fontSize="sm">
++            {l.status === "waiting" && !running
++              ? "Check all to compare"
++              : l.detail}
++          </Text>
++          {l.status === "changed" && !l.backup && (
++            <Button
++              size="xs"
++              colorPalette="accent"
++              disabled={isRendering || isLoadingProject}
++              onClick={() => choose(l)}
++            >
++              Review changes
++            </Button>
++          )}
++        </HStack>
++      </VStack>
++    );
++  }
++  if (!links.length && !unlinked.length) return null;
++  const ready =
++    review &&
++    activeProjectName === review.project &&
++    !isLoadingProject &&
++    [...slots.values()].some((s) => s.source?.deck === review.deck);
++  return (
++    <>
++      <Button
++        size="xs"
++        colorPalette={changes || failures ? "orange" : "gray"}
++        variant="subtle"
++        onClick={() => setOpen(true)}
++      >
++        Decks
++        {running
++          ? " · " + complete + "/" + total
++          : changes
++            ? " · " + changes + " to sync"
++            : failures
++              ? " · " + failures + " unavailable"
++              : ""}
++      </Button>
++      <DialogRoot
++        open={open}
++        onOpenChange={(e) => setOpen(e.open)}
++        scrollBehavior="inside"
++        size="lg"
++      >
++        <DialogContent>
++          <DialogHeader>
++            <DialogTitle>Archidekt deck checks</DialogTitle>
++          </DialogHeader>
++          <DialogBody>
++            <Text fontSize="sm" color="fg.muted">
++              {running
++                ? "Checking " + complete + " of " + total + " deck links…"
++                : checked
++                  ? "Last scan at " + checked
++                  : "Compare saved projects with Archidekt."}
++            </Text>
++            <Text fontSize="sm">
++              {changes} {changes === 1 ? "needs sync" : "need sync"} ·{" "}
++              {failures} unavailable ·{" "}
++              {main.filter((l) => l.status === "current").length} in sync
++            </Text>
++            {main.map(row)}
++            {!!unlinked.length && (
++              <details style={{ marginTop: 12 }}>
++                <summary>Unlinked projects ({unlinked.length})</summary>
++                <Text fontSize="sm">
++                  Open the project and choose Link existing deck to enable
++                  checking.
++                </Text>
++                {unlinked.map((p) => (
++                  <Text key={p}>{p}</Text>
++                ))}
++              </details>
++            )}
++            {!!backups.length && (
++              <details style={{ marginTop: 12 }}>
++                <summary>Backup comparisons ({backups.length})</summary>
++                <Text fontSize="sm">
++                  Backups are checked but excluded from notifications.
++                </Text>
++                {backups.map(row)}
++              </details>
++            )}
++            <Text fontSize="xs" color="fg.muted" mt="4">
++              Checks compare saved cards, quantities, printings and finishes.
++              Save your changes after syncing. Public and unlisted links work
++              when accessible without signing in.
++            </Text>
++          </DialogBody>
++          <DialogFooter flexWrap="wrap" justifyContent="space-between">
++            <label style={{ fontSize: 14 }}>
++              <input
++                type="checkbox"
++                checked={automatic}
++                onChange={(e) => {
++                  setAutomatic(e.target.checked);
++                  localStorage.setItem(
++                    "foil.checkDecks",
++                    e.target.checked ? "on" : "off",
++                  );
++                }}
++              />{" "}
++              Check on startup
++            </label>
++            <Button
++              size="sm"
++              disabled={running || !total}
++              onClick={() => void checkAll()}
++            >
++              Check all
++            </Button>
++          </DialogFooter>
++          <DialogCloseTrigger />
++        </DialogContent>
++      </DialogRoot>
++      {ready && review && (
++        <DeckSync
++          reviewID={review.deck}
++          onFinish={() => setReview(undefined)}
++        />
++      )}
++    </>
++  );
++}
+diff --git a/src/components/Header/Header.tsx b/src/components/Header/Header.tsx
+index 9a58612..fa60f03 100644
+--- a/src/components/Header/Header.tsx
++++ b/src/components/Header/Header.tsx
+@@ -2,9 +2,10 @@ import { Box, Center, HStack } from "@chakra-ui/react";
+ 
+ import { InstallAppButton } from "@/components/InstallApp/InstallAppButton";
+ 
+-import { TITLE_BAR_ID, windowFrame } from "@/desktop/window";
++import { FOIL_DESKTOP, TITLE_BAR_ID, windowFrame } from "@/desktop/window";
+ 
+ import { CommunityBanner } from "./CommunityBanner";
++import { DeckChecks } from "./DeckChecks";
+ import { SocialLinks } from "./SocialLinks";
+ import { UpdateButton } from "./UpdateButton";
+ import { WindowControls } from "./WindowControls";
+@@ -61,6 +62,7 @@ export const Header = () => {
+         </Box>
+         <HStack gap={{ base: "1", md: "2" }}>
+           <InstallAppButton />
++          {FOIL_DESKTOP && <DeckChecks />}
+           <UpdateButton />
+           <SocialLinks />
+         </HStack>
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..5c2a6f7 100644
+index 5484f0b..f19f043 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -261,7 +609,7 @@ index 5484f0b..5c2a6f7 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 1.5 · Updates"}
++            : "Foil 1.6 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -347,12 +695,12 @@ index e0e7075..ff55e14 100644
    );
 diff --git a/src/components/Sidebar/DeckSync.tsx b/src/components/Sidebar/DeckSync.tsx
 new file mode 100644
-index 0000000..81b8abe
+index 0000000..c128d21
 --- /dev/null
 +++ b/src/components/Sidebar/DeckSync.tsx
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,297 @@
 +import { Button, Input, Text, VStack } from "@chakra-ui/react";
-+import { useContext, useRef, useState } from "react";
++import { useEffect, useContext, useRef, useState } from "react";
 +
 +import {
 +  DialogRoot,
@@ -371,7 +719,10 @@ index 0000000..81b8abe
 +import { archidektID } from "@/utils/archidekt";
 +import { planSync } from "@/utils/sync-deck";
 +
-+export function DeckSync() {
++export function DeckSync({
++  reviewID,
++  onFinish,
++}: { reviewID?: string; onFinish?: () => void } = {}) {
 +  const {
 +    sortedSlots,
 +    slots,
@@ -410,6 +761,7 @@ index 0000000..81b8abe
 +    setPlan(undefined);
 +    setError("");
 +    setUrl("");
++    onFinish?.();
 +  }
 +  async function preview(id: string, legacy: boolean) {
 +    if (!id || (legacy && decks.has(id))) {
@@ -454,63 +806,79 @@ index 0000000..81b8abe
 +      duration: 8500,
 +    });
 +  }
++  useEffect(() => {
++    if (!reviewID) return;
++    const task = setTimeout(() => {
++      setOpen(true);
++      void preview(reviewID, false);
++    }, 200);
++    return () => {
++      clearTimeout(task);
++      request.current?.abort();
++    };
++  }, [reviewID]);
 +  if (!sortedSlots.length) return null;
 +  return (
-+    <VStack align="stretch" width="full" gap="2">
-+      {[...decks].map(([id, title]) => (
-+        <div key={id}>
-+          <Text fontSize="xs" truncate title={title}>
-+            {title}
-+          </Text>
-+          <Button
-+            size="xs"
-+            variant="outline"
-+            disabled={isLoadingProject || isRendering}
-+            onClick={() => {
-+              setOpen(true);
-+              setLink(false);
-+              void preview(id, false);
-+            }}
-+          >
-+            Refresh from Archidekt
-+          </Button>
-+        </div>
-+      ))}
-+      {sortedSlots.some((s) => !s.source && s.front) && (
-+        <Button
-+          size="xs"
-+          variant="outline"
-+          onClick={() => {
-+            setLink(true);
-+            setOpen(true);
-+          }}
-+        >
-+          Link existing deck
-+        </Button>
++    <>
++      {" "}
++      {!reviewID && (
++        <VStack align="stretch" width="full" gap="2">
++          {[...decks].map(([id, title]) => (
++            <div key={id}>
++              <Text fontSize="xs" truncate title={title}>
++                {title}
++              </Text>
++              <Button
++                size="xs"
++                variant="outline"
++                disabled={isLoadingProject || isRendering}
++                onClick={() => {
++                  setOpen(true);
++                  setLink(false);
++                  void preview(id, false);
++                }}
++              >
++                Refresh from Archidekt
++              </Button>
++            </div>
++          ))}
++          {sortedSlots.some((s) => !s.source && s.front) && (
++            <Button
++              size="xs"
++              variant="outline"
++              onClick={() => {
++                setLink(true);
++                setOpen(true);
++              }}
++            >
++              Link existing deck
++            </Button>
++          )}
++          {decks.size > 0 &&
++            (activeProjectName && isProjectDirty ? (
++              <Button
++                size="xs"
++                colorPalette="accent"
++                onClick={() => void saveProject(activeProjectName)}
++              >
++                Save changes to project
++              </Button>
++            ) : activeProjectName ? (
++              <Text fontSize="xs" color="fg.muted">
++                Saved · {activeProjectName}
++              </Text>
++            ) : (
++              <Button
++                size="xs"
++                colorPalette="accent"
++                disabled={isLoadingProject || isRendering}
++                onClick={saveLinked}
++              >
++                Save linked project
++              </Button>
++            ))}
++        </VStack>
 +      )}
-+      {decks.size > 0 &&
-+        (activeProjectName && isProjectDirty ? (
-+          <Button
-+            size="xs"
-+            colorPalette="accent"
-+            onClick={() => void saveProject(activeProjectName)}
-+          >
-+            Save changes to project
-+          </Button>
-+        ) : activeProjectName ? (
-+          <Text fontSize="xs" color="fg.muted">
-+            Saved · {activeProjectName}
-+          </Text>
-+        ) : (
-+          <Button
-+            size="xs"
-+            colorPalette="accent"
-+            disabled={isLoadingProject || isRendering}
-+            onClick={saveLinked}
-+          >
-+            Save linked project
-+          </Button>
-+        ))}
 +      <DialogRoot
 +        open={open}
 +        onOpenChange={(e) => {
@@ -625,7 +993,7 @@ index 0000000..81b8abe
 +          <DialogCloseTrigger />
 +        </DialogContent>
 +      </DialogRoot>
-+    </VStack>
++    </>
 +  );
 +}
 diff --git a/src/components/Sidebar/Sidebar.tsx b/src/components/Sidebar/Sidebar.tsx
@@ -845,10 +1213,10 @@ index ebaf1bf..4f51f42 100644
  export const TITLE_BAR_ID = "app-title-bar";
 diff --git a/src/hooks/useDeckLink.ts b/src/hooks/useDeckLink.ts
 new file mode 100644
-index 0000000..f402354
+index 0000000..06db0ad
 --- /dev/null
 +++ b/src/hooks/useDeckLink.ts
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,133 @@
 +import { useContext, useRef, useState } from "react";
 +
 +import { toaster } from "@/components/ui/toaster";
@@ -871,6 +1239,10 @@ index 0000000..f402354
 +  });
 +  if (!r.ok) throw new Error((await r.text()).trim());
 +  const deck = (await r.json()) as Deck;
++  if (!signal.aborted)
++    window.dispatchEvent(
++      new CustomEvent("foil-deck-read", { detail: { id, deck } }),
++    );
 +  const ids = [...new Set(deck.Cards.map((card) => card.ID))];
 +  const prints: Print[] = [];
 +  for (let i = 0; i < ids.length; i += 75) {
@@ -1383,6 +1755,227 @@ index 0000000..a6a6068
 +      counts.join(" · ") +
 +      (names.size ? " — " + [...names].slice(0, 5).join(", ") : ""),
 +  };
++}
+diff --git a/src/utils/deck-checks.test.ts b/src/utils/deck-checks.test.ts
+new file mode 100644
+index 0000000..c84eb73
+--- /dev/null
++++ b/src/utils/deck-checks.test.ts
+@@ -0,0 +1,88 @@
++import { afterEach, expect, it, vi } from "vitest";
++
++import type { ProjectsMap } from "@/context/ImagesContext";
++
++import { projectLinks, checkLink, scanDecks } from "./deck-checks";
++
++const slot = (deck: string, printing: string, isFoil = false) => ({
++  source: { deck, printing, title: "Deck" },
++  isFoil,
++  query: "MPC art",
++  imageId: "local",
++});
++const saved = {
++  slots: [
++    slot("1", "a"),
++    slot("1", "b", true),
++    slot("1", "a"),
++    slot("2", "d"),
++    {},
++  ],
++};
++const { links, unlinked } = projectLinks({
++  Main: saved,
++  "Main · before sync 2": saved,
++  Manual: { slots: [{}] },
++} as unknown as ProjectsMap);
++const card = (ID: string, Quantity = 1, Foil = false) => ({
++  Name: ID,
++  ID,
++  Quantity,
++  Foil,
++});
++const compare = (...Cards: ReturnType<typeof card>[]) =>
++  checkLink(links[0], { deck: { Excluded: 0, Unsupported: 0, Cards } });
++it("separates projects, links, backups and unlinked files", () => {
++  expect(links.map((l) => [l.deck, l.slots.length, l.backup])).toEqual([
++    ["1", 3, false],
++    ["2", 1, false],
++    ["1", 3, true],
++    ["2", 1, true],
++  ]);
++  expect(unlinked).toEqual(["Manual"]);
++});
++it("ignores ordering, local extras and custom art", () =>
++  expect(compare(card("b", 1, true), card("A", 2)).status).toBe("current"));
++it("detects foil, quantity and printing changes", () => {
++  expect(compare(card("b"), card("a", 2)).status).toBe("changed");
++  expect(compare(card("b", 1, true), card("a", 3)).detail).toBe("1 added");
++  expect(compare(card("b", 1, true), card("a")).detail).toBe("1 removed");
++  expect(compare(card("c", 1, true), card("a", 2)).status).toBe("changed");
++});
++it("does not propose removing inaccessible cards", () => {
++  expect(compare().status).toBe("error");
++  expect(
++    checkLink(links[0], {
++      deck: { Unsupported: 1, Excluded: 0, Cards: [card("b")] },
++    }).status,
++  ).toBe("error");
++});
++afterEach(() => vi.unstubAllGlobals());
++it("requests each ID once and continues past private decks", async () => {
++  const f = vi
++    .fn()
++    .mockResolvedValueOnce(new Response("", { status: 404 }))
++    .mockResolvedValueOnce(Response.json({ Cards: [card("d")] }));
++  vi.stubGlobal("fetch", f);
++  const publish = vi.fn();
++  await scanDecks(
++    links.map((l) => l.deck),
++    new AbortController().signal,
++    publish,
++    0,
++  );
++  expect(f).toHaveBeenCalledTimes(2);
++  expect(publish.mock.calls[0][1].error).toContain("private");
++  expect(checkLink(links[1], publish.mock.calls[1][1]).status).toBe("current");
++});
++it("stops on rate limits and cancellation", async () => {
++  const f = vi.fn().mockResolvedValue(new Response("", { status: 429 }));
++  vi.stubGlobal("fetch", f);
++  const publish = vi.fn(),
++    c = new AbortController();
++  await scanDecks(["1", "2"], c.signal, publish, 0);
++  expect(publish).toHaveBeenCalledTimes(2);
++  c.abort();
++  await scanDecks(["3"], c.signal, publish, 0);
++  expect(f).toHaveBeenCalledTimes(1);
++});
+diff --git a/src/utils/deck-checks.ts b/src/utils/deck-checks.ts
+new file mode 100644
+index 0000000..32dc9f5
+--- /dev/null
++++ b/src/utils/deck-checks.ts
+@@ -0,0 +1,121 @@
++import type { ProjectsMap, SlotInputData } from "@/context/ImagesContext";
++
++import type { Deck } from "./archidekt";
++
++export type Link = {
++  project: string;
++  deck: string;
++  title: string;
++  slots: SlotInputData[];
++  backup: boolean;
++};
++export type ReadResult = { deck: Deck } | { error: string };
++export type CheckStatus = "changed" | "error" | "waiting" | "current";
++export function projectLinks(projects: ProjectsMap) {
++  const links: Link[] = [];
++  const unlinked: string[] = [];
++  for (const [project, data] of Object.entries(projects)) {
++    const groups = new Map<string, Link>();
++    for (const slot of data.slots) {
++      const src = slot.source;
++      if (!src) continue;
++      let group = groups.get(src.deck);
++      if (!group) {
++        group = {
++          project,
++          deck: src.deck,
++          title: src.title,
++          slots: [],
++          backup: / · before sync(?: \d+)?$/.test(project),
++        };
++        groups.set(src.deck, group);
++      }
++      group.slots.push(slot);
++    }
++    if (!groups.size) unlinked.push(project);
++    links.push(...groups.values());
++  }
++  return { links, unlinked };
++}
++
++// Compare source printings and finishes. Layout order, local artwork and search queries are deliberately irrelevant.
++export function checkLink(
++  link: Link,
++  result?: ReadResult,
++): { status: CheckStatus; detail: string } {
++  if (!result) return { status: "waiting", detail: "Waiting to check" };
++  if ("error" in result) return { status: "error", detail: result.error };
++  const d = result.deck;
++  if (d.Unsupported || !d.Cards.length)
++    return {
++      status: "error",
++      detail: "Incomplete deck data. Review the deck on Archidekt.",
++    };
++  const counts = new Map<string, number>();
++  function count(id: string, foil: boolean, n: number) {
++    const key = id.toLowerCase() + (foil ? "/foil" : "/regular");
++    counts.set(key, (counts.get(key) ?? 0) + n);
++  }
++  for (const s of link.slots)
++    if (s.source) count(s.source.printing, !!s.isFoil, -1);
++  for (const c of d.Cards) count(c.ID, c.Foil, c.Quantity);
++  let plus = 0,
++    minus = 0;
++  for (const n of counts.values()) {
++    if (n > 0) plus += n;
++    else minus -= n;
++  }
++  if (!plus && !minus) return { status: "current", detail: "In sync" };
++  const changed = Math.min(plus, minus);
++  const parts = [];
++  if (changed) parts.push(changed + " replaced or changed");
++  if (plus > minus) parts.push(plus - minus + " added");
++  if (minus > plus) parts.push(minus - plus + " removed");
++  return { status: "changed", detail: parts.join(" · ") };
++}
++
++export async function scanDecks(
++  ids: string[],
++  signal: AbortSignal,
++  publish: (id: string, r: ReadResult) => void,
++  delay = 600,
++) {
++  const unique = [...new Set(ids)];
++  for (let i = 0; i < unique.length; i++) {
++    if (signal.aborted) return;
++    const id = unique[i];
++    try {
++      if (!/^[1-9]\d{0,15}$/.test(id)) throw new Error("Invalid deck ID");
++      const response = await fetch("/native/archidekt/" + id, {
++        method: "POST",
++        headers: { "X-Foil-Action": "1" },
++        signal,
++      });
++      if (response.status === 429) {
++        for (const rest of unique.slice(i))
++          publish(rest, { error: "Archidekt rate limit. Try again later." });
++        return;
++      }
++      if (!response.ok) {
++        const message = await response.text();
++        throw new Error(
++          response.status === 404
++            ? "Unavailable · private, deleted or inaccessible"
++            : message.trim() || "Could not check this deck.",
++        );
++      }
++      const deck = (await response.json()) as Deck;
++      if (!signal.aborted) publish(id, { deck });
++    } catch (e) {
++      if (signal.aborted) return;
++      publish(id, {
++        error:
++          e instanceof Error && !(e instanceof TypeError)
++            ? e.message
++            : "Could not reach Archidekt. Check your connection.",
++      });
++    }
++    if (i + 1 < unique.length)
++      await new Promise((resolve) => setTimeout(resolve, delay));
++  }
 +}
 diff --git a/src/utils/parse-decklist.test.ts b/src/utils/parse-decklist.test.ts
 index 2adcc2e..09b94d6 100644

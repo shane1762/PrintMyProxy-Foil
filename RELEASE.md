@@ -1,3 +1,7 @@
-Foil Edition 1.5 links saved projects to public Archidekt decks. Use Refresh from Archidekt to review additions, removals, printing changes and foil changes. Apply changes keeps matching MPCFill art and saves the previous layout under Projects. Save changes to project when you are ready.
+## Saved deck checks
 
-For projects created before 1.5, use Link existing deck once. Review unmatched cards before applying. Sync runs on request from Archidekt to this PC only.
+Open **Decks** to see which saved Archidekt projects need syncing. Foil Edition checks public and unlisted links at startup. Use **Check all** to check again or turn off **Check on startup** to check manually.
+
+Changes to quantities, printings and foil finishes count. Moving cards and choosing MPCFill art do not. Backups appear separately. Private or inaccessible decks show as unavailable.
+
+Checking leaves your saved projects untouched. Choose **Review changes**, then **Apply changes** and **Save changes to project** when ready.

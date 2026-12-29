@@ -71,7 +71,7 @@ var original string
 //go:embed notes.txt
 var notes string
 
-const version = "1.5"
+const version = "1.6"
 const limit = 300 << 20
 
 type view struct {

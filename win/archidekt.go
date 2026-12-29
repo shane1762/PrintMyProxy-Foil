@@ -103,7 +103,7 @@ func archidekt(w http.ResponseWriter, r *http.Request) {
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://archidekt.com/api/decks/"+id+"/", nil)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "PrintMyProxy-Foil/1.5 (+https://github.com/shane1762/PrintMyProxy-Foil)")
+	req.Header.Set("User-Agent", "PrintMyProxy-Foil/1.6 (+https://github.com/shane1762/PrintMyProxy-Foil)")
 	res, e := upstream.Do(req)
 	if e != nil {
 		http.Error(w, "Could not reach Archidekt. Check your connection or paste a text export.", 502)
