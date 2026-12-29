@@ -24,7 +24,10 @@ type archEntry struct {
 	DeletedAt  *string
 	Card       struct {
 		UID        string
-		OracleCard struct{ Name string }
+		OracleCard struct {
+			Name          string
+			ColorIdentity []string
+		}
 	}
 }
 type archDeck struct {
@@ -40,7 +43,12 @@ type printing struct {
 	Quantity int
 	Foil     bool
 }
+type commander struct {
+	ID, Name string
+	Colors   []string
+}
 type deckResult struct {
+	Commanders            []commander `json:",omitempty"`
 	Title                 string
 	Cards                 []printing
 	Excluded, Unsupported int
@@ -87,6 +95,12 @@ entries:
 			out.Unsupported += c.Quantity
 			continue
 		}
+		for _, category := range c.Categories {
+			if strings.EqualFold(strings.TrimSpace(category), "commander") {
+				out.Commanders = append(out.Commanders, commander{strings.ToLower(c.Card.UID), c.Card.OracleCard.Name, c.Card.OracleCard.ColorIdentity})
+				break
+			}
+		}
 		out.Cards = append(out.Cards, printing{c.ID, strings.ToLower(c.Card.UID), c.Card.OracleCard.Name, c.Quantity, foil})
 	}
 	if len(out.Cards) == 0 {
@@ -103,7 +117,7 @@ func archidekt(w http.ResponseWriter, r *http.Request) {
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://archidekt.com/api/decks/"+id+"/", nil)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "PrintMyProxy-Foil/1.8.1 (+https://github.com/shane1762/PrintMyProxy-Foil)")
+	req.Header.Set("User-Agent", "PrintMyProxy-Foil/1.9 (+https://github.com/shane1762/PrintMyProxy-Foil)")
 	var s session
 	if authorizedApp(r) {
 		s = currentSession()

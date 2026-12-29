@@ -220,10 +220,10 @@ index f14587c..7122b13 100644
      </VStack>
 diff --git a/src/components/Header/AccountDecks.tsx b/src/components/Header/AccountDecks.tsx
 new file mode 100644
-index 0000000..4e015f8
+index 0000000..4eccc89
 --- /dev/null
 +++ b/src/components/Header/AccountDecks.tsx
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,305 @@
 +import { Button, HStack, Text, VStack, Input, Badge } from "@chakra-ui/react";
 +import { useState, useRef, useEffect, useContext } from "react";
 +
@@ -254,7 +254,7 @@ index 0000000..4e015f8
 +    isRendering,
 +    isLoadingProject,
 +  } = useContext(ImagesContext);
-+  const links = projectLinks(projects).links.filter((l) => !l.backup);
++  const links = projectLinks(projects, true).links.filter((l) => !l.backup);
 +  const [profile, setProfile] = useState<Profile>();
 +  const [remember, setRemember] = useState(false);
 +  const [items, setItems] = useState<RemoteDeck[]>([]);
@@ -335,7 +335,7 @@ index 0000000..4e015f8
 +          if (result.missing) throw new Error(result.summary);
 +          const store = useSettingsStore.getState();
 +          if (
-+            projectLinks(store.projects).links.some(
++            projectLinks(store.projects, true).links.some(
 +              (l) => !l.backup && l.deck === String(id),
 +            )
 +          )
@@ -345,7 +345,12 @@ index 0000000..4e015f8
 +          let name = base;
 +          for (let n = 2; name in store.projects; n++)
 +            name = base + " (" + n + ")";
-+          store.importProjects({ [name]: { slots: result.slotItems } });
++          store.importProjects({
++            [name]: {
++              slots: result.slotItems,
++              library: { folder: d.parentFolderName || undefined },
++            },
++          });
 +          saved++;
 +          setSelected((s) => s.filter((x) => x !== id));
 +        } catch (e) {
@@ -526,10 +531,10 @@ index 0000000..4e015f8
 +}
 diff --git a/src/components/Header/DeckChecks.tsx b/src/components/Header/DeckChecks.tsx
 new file mode 100644
-index 0000000..cf293d1
+index 0000000..00da2c1
 --- /dev/null
 +++ b/src/components/Header/DeckChecks.tsx
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,457 @@
 +import { Button, HStack, Text, VStack, Badge } from "@chakra-ui/react";
 +import { useContext, useEffect, useMemo, useRef, useState } from "react";
 +
@@ -556,6 +561,7 @@ index 0000000..cf293d1
 +
 +import { DeckSync } from "../Sidebar/DeckSync";
 +import { AccountDecks } from "./AccountDecks";
++import { Library } from "./Library";
 +import { SyncAll } from "./SyncAll";
 +
 +export function DeckChecks() {
@@ -571,8 +577,16 @@ index 0000000..cf293d1
 +  const { links, unlinked } = useMemo(() => projectLinks(projects), [projects]);
 +  const [results, setResults] = useState(new Map<string, ReadResult>());
 +  const [batch, setBatch] = useState(false);
++  const [library, setLibrary] = useState(true);
 +  const [browse, setBrowse] = useState(false);
-+  const [open, setOpen] = useState(false);
++  const [open, setOpen] = useState(
++    () =>
++      Object.keys(projects).length > 0 &&
++      localStorage.getItem("foil.libraryHome") !== "off",
++  );
++  const [home, setHome] = useState(
++    () => localStorage.getItem("foil.libraryHome") !== "off",
++  );
 +  const [running, setRunning] = useState(false);
 +  const [checked, setChecked] = useState("");
 +  const [review, setReview] = useState<Link>();
@@ -758,7 +772,11 @@ index 0000000..cf293d1
 +        size="xs"
 +        colorPalette={changes || failures ? "orange" : "gray"}
 +        variant="subtle"
-+        onClick={() => setOpen(true)}
++        onClick={() => {
++          setLibrary(true);
++          setBrowse(false);
++          setOpen(true);
++        }}
 +      >
 +        Decks
 +        {running
@@ -776,28 +794,56 @@ index 0000000..cf293d1
 +          if (!e.open) setBatch(false);
 +        }}
 +        scrollBehavior="inside"
-+        size="lg"
++        size={library && !batch ? "full" : "lg"}
 +      >
 +        <DialogContent>
 +          <DialogHeader>
-+            <DialogTitle>{batch ? "Sync All" : "Archidekt"}</DialogTitle>
++            <DialogTitle>
++              {batch ? "Sync All" : library ? "Deck library" : "Archidekt"}
++            </DialogTitle>
 +          </DialogHeader>
 +          {!batch && (
-+            <HStack px="6" pb="3">
++            <HStack px="6" pb="3" wrap="wrap">
 +              <Button
 +                size="sm"
-+                variant={browse ? "outline" : "solid"}
-+                onClick={() => setBrowse(false)}
++                variant={library ? "solid" : "outline"}
++                onClick={() => {
++                  setBrowse(false);
++                  setLibrary(true);
++                }}
++              >
++                Library
++              </Button>
++              <Button
++                size="sm"
++                variant={browse || library ? "outline" : "solid"}
++                onClick={() => {
++                  setLibrary(false);
++                  setBrowse(false);
++                }}
 +              >
 +                Saved projects
 +              </Button>
 +              <Button
 +                size="sm"
 +                variant={browse ? "solid" : "outline"}
-+                onClick={() => setBrowse(true)}
++                onClick={() => {
++                  setLibrary(false);
++                  setBrowse(true);
++                }}
 +              >
 +                My Archidekt decks
 +              </Button>
++              {library && (
++                <Button
++                  size="sm"
++                  ms="auto"
++                  variant="outline"
++                  onClick={() => setOpen(false)}
++                >
++                  {slots.size ? "Return to editor" : "Open editor"}
++                </Button>
++              )}
 +            </HStack>
 +          )}
 +          <DialogBody>
@@ -810,6 +856,16 @@ index 0000000..cf293d1
 +                    setChecked(new Date().toLocaleTimeString());
 +                    toaster.create({ type: "success", title: message });
 +                  }
++                }}
++              />
++            ) : library && open ? (
++              <Library
++                results={results}
++                review={choose}
++                close={() => setOpen(false)}
++                account={() => {
++                  setLibrary(false);
++                  setBrowse(true);
 +                }}
 +              />
 +            ) : browse && open ? (
@@ -880,6 +936,29 @@ index 0000000..cf293d1
 +                />{" "}
 +                Check on startup
 +              </label>
++              {library && (
++                <label style={{ fontSize: 14 }}>
++                  <input
++                    type="checkbox"
++                    checked={home}
++                    onChange={(e) => {
++                      setHome(e.target.checked);
++                      localStorage.setItem(
++                        "foil.libraryHome",
++                        e.target.checked ? "on" : "off",
++                      );
++                    }}
++                  />{" "}
++                  Open library on startup
++                </label>
++              )}
++              {library && (
++                <Text fontSize="sm">
++                  {running
++                    ? "Checking " + complete + " / " + total
++                    : changes + " to sync · " + failures + " unavailable"}
++                </Text>
++              )}
 +              <HStack>
 +                <Button
 +                  size="sm"
@@ -937,6 +1016,477 @@ index 9a58612..fa60f03 100644
            <UpdateButton />
            <SocialLinks />
          </HStack>
+diff --git a/src/components/Header/Library.tsx b/src/components/Header/Library.tsx
+new file mode 100644
+index 0000000..224f4f1
+--- /dev/null
++++ b/src/components/Header/Library.tsx
+@@ -0,0 +1,465 @@
++import { useState, useContext, useMemo, useEffect } from "react";
++import {
++  LuSearch,
++  LuStar,
++  LuFolder,
++  LuExternalLink,
++  LuLayers,
++  LuEllipsis,
++  LuArchive,
++  LuBookOpen,
++} from "react-icons/lu";
++
++import { ImagesContext, type ProjectData } from "@/context/ImagesContext";
++import { useSettingsStore } from "@/store/settingsStore";
++import type { ReadResult, Link } from "@/utils/deck-checks";
++import {
++  filterLibrary,
++  libraryRows,
++  nameProject,
++  type LibraryRow,
++} from "@/utils/library";
++
++import "./library.css";
++
++const labels = {
++  changed: "Needs sync",
++  error: "Unavailable",
++  waiting: "Unchecked",
++  current: "In sync",
++  local: "Local",
++};
++const date = (time?: number) =>
++  time
++    ? new Date(time).toLocaleDateString(undefined, {
++        month: "short",
++        day: "numeric",
++        year: "numeric",
++      })
++    : "—";
++function Cover({ row }: { row: LibraryRow }) {
++  const [failed, setFailed] = useState(false);
++  useEffect(() => setFailed(false), [row.cover]);
++  return (
++    <div className="lib-cover">
++      {row.cover && !failed ? (
++        <img
++          loading="lazy"
++          referrerPolicy="no-referrer"
++          src={row.cover}
++          alt=""
++          onError={() => setFailed(true)}
++        />
++      ) : (
++        <LuLayers size={50} />
++      )}
++      <div>{row.commander || row.checks[0]?.title || "Local project"}</div>
++    </div>
++  );
++}
++export function Library({
++  results,
++  review,
++  close,
++  account,
++}: {
++  results: Map<string, ReadResult>;
++  review: (l: Link) => void;
++  close: () => void;
++  account: () => void;
++}) {
++  const {
++    projects,
++    activeProjectName,
++    isProjectDirty,
++    isRendering,
++    isLoadingProject,
++    loadProject,
++    deleteProject,
++  } = useContext(ImagesContext);
++  const [view, setView] = useState("All decks"),
++    [query, setQuery] = useState(""),
++    [folder, setFolder] = useState(""),
++    [filter, setFilter] = useState(""),
++    [order, setOrder] = useState("favorite");
++  const [manage, setManage] = useState(""),
++    [action, setAction] = useState(""),
++    [value, setValue] = useState(""),
++    [error, setError] = useState("");
++  const rows = useMemo(
++    () => libraryRows(projects, results),
++    [projects, results],
++  );
++  const folders = [
++    ...new Set(
++      rows.flatMap((r) => (r.meta.folder && !r.backup ? [r.meta.folder] : [])),
++    ),
++  ].sort();
++  const visible = filterLibrary(rows, view, folder, query, filter, order);
++  const disabled = isLoadingProject || isRendering;
++  function patch(name: string, info: ProjectData["library"]) {
++    const store = useSettingsStore.getState();
++    const p = store.projects[name];
++    if (p)
++      store.importProjects({
++        [name]: { ...p, library: { ...p.library, ...info } },
++      });
++  }
++  function edit(name = "", op = "", initial = "") {
++    setManage(name);
++    setAction(op);
++    setValue(initial);
++    setError("");
++  }
++  function submit(r: LibraryRow) {
++    const state = useSettingsStore.getState();
++    try {
++      if (action === "Delete") {
++        deleteProject(r.name);
++      } else if (action === "Folder") {
++        patch(r.name, { folder: value.trim() });
++        setFolder("");
++      } else {
++        const result = nameProject(
++          state.projects,
++          state.activeProjectName,
++          r.name,
++          value,
++          action === "Duplicate",
++        );
++        useSettingsStore.setState(result);
++        setQuery("");
++        setView("All decks");
++        setFilter("");
++        setFolder("");
++      }
++      edit();
++    } catch (e) {
++      setError(e instanceof Error ? e.message : "Could not edit project.");
++    }
++  }
++  function open(name: string) {
++    if (activeProjectName !== name) {
++      if (
++        isProjectDirty &&
++        !window.confirm("Discard unsaved changes and open " + name + "?")
++      )
++        return;
++      void loadProject(name);
++    }
++    close();
++  }
++  const choices = [
++    ["All decks", LuBookOpen],
++    ["Favorites", LuStar],
++    ["Archive", LuArchive],
++    ["Backups", LuLayers],
++  ] as const;
++  return (
++    <div className="foil-library">
++      <div className="lib-bar">
++        {choices.map(([v, Icon]) => (
++          <button
++            key={v}
++            aria-pressed={view === v}
++            onClick={() => {
++              setView(v);
++              setFolder("");
++              edit();
++            }}
++          >
++            <Icon />
++            {v}
++          </button>
++        ))}
++        <label className="lib-search">
++          <LuSearch />
++          <input
++            type="search"
++            placeholder="Search decks, cards or folders"
++            value={query}
++            onChange={(e) => setQuery(e.target.value)}
++          />
++        </label>
++      </div>
++      <div className="lib-bar">
++        <strong>
++          {visible.length} {visible.length === 1 ? "project" : "projects"}
++        </strong>
++        <select
++          aria-label="Folder"
++          value={folder}
++          onChange={(e) => setFolder(e.target.value)}
++        >
++          <option value="">All folders</option>
++          {folders.map((f) => (
++            <option key={f}>{f}</option>
++          ))}
++        </select>
++        <select
++          aria-label="Filter"
++          value={filter}
++          onChange={(e) => setFilter(e.target.value)}
++        >
++          <option value="">All statuses</option>
++          {Object.entries(labels).map(([v, l]) => (
++            <option value={v} key={v}>
++              {l}
++            </option>
++          ))}
++          <option value="foil">Has foils</option>
++          <option value="printed">Marked printed</option>
++          <option value="unprinted">No print date</option>
++        </select>
++        <select
++          aria-label="Sort"
++          value={order}
++          onChange={(e) => setOrder(e.target.value)}
++        >
++          <option value="favorite">Favorites first</option>
++          <option value="name">Name A–Z</option>
++          <option value="sync">Last synced</option>
++          <option value="printed">Last printed</option>
++          <option value="cards">Most cards</option>
++        </select>
++      </div>
++      {!visible.length && (
++        <div className="lib-empty">
++          {!rows.length ? (
++            <>
++              <strong>Your deck library is empty</strong>
++              <p>Import from Archidekt or save a project in the editor.</p>
++              <button onClick={account}>My Archidekt decks</button>
++            </>
++          ) : (
++            <>
++              No matching projects.{" "}
++              <button
++                onClick={() => {
++                  setView("All decks");
++                  setFolder("");
++                  setFilter("");
++                  setQuery("");
++                }}
++              >
++                Show all decks
++              </button>
++            </>
++          )}
++        </div>
++      )}
++      <div className="lib-grid">
++        {visible.map((r) => (
++          <article key={r.name} aria-label={r.name}>
++            <Cover row={r} />
++            {!r.backup && (
++              <button
++                className="lib-star"
++                aria-label={"Favorite " + r.name}
++                aria-pressed={!!r.meta.favorite}
++                onClick={() => patch(r.name, { favorite: !r.meta.favorite })}
++              >
++                <LuStar fill={r.meta.favorite ? "currentColor" : "none"} />
++              </button>
++            )}
++            <div className="lib-details">
++              <div className="lib-row">
++                <h3>{r.name}</h3>
++                <button
++                  aria-label={"Manage " + r.name}
++                  disabled={disabled}
++                  onClick={() => edit(manage === r.name ? "" : r.name)}
++                >
++                  <LuEllipsis />
++                </button>
++              </div>
++              <div className="lib-count">
++                {r.cards} cards · {r.foils} foil <span />
++                {r.identity.map((c) => (
++                  <b className={"lib-" + c} key={c}>
++                    {c}
++                  </b>
++                ))}
++                {r.commander && !r.identity.length && <b>C</b>}
++              </div>
++              {r.meta.folder && (
++                <small>
++                  <LuFolder />
++                  {r.meta.folder}
++                </small>
++              )}
++              <div className="lib-row">
++                <span className={"lib-state " + r.status}>
++                  {r.backup
++                    ? "Backup"
++                    : r.meta.archived
++                      ? "Archived"
++                      : labels[r.status]}
++                </span>
++                {r.checks.map((l) => (
++                  <a
++                    key={l.deck}
++                    href={"https://archidekt.com/decks/" + l.deck}
++                    target="_blank"
++                    rel="noreferrer"
++                    title={l.title}
++                  >
++                    Archidekt{r.checks.length > 1 ? " #" + l.deck : ""}{" "}
++                    <LuExternalLink />
++                  </a>
++                ))}
++              </div>
++              <small>
++                Last synced <span>{date(r.synced)}</span>
++              </small>
++              <small>
++                Last printed <span>{date(r.meta.printed)}</span>
++              </small>
++              {manage === r.name && (
++                <div className="lib-menu">
++                  {!action ? (
++                    <>
++                      {!r.backup && (
++                        <>
++                          <button
++                            onClick={() => edit(r.name, "Rename", r.name)}
++                          >
++                            Rename
++                          </button>
++                          <button
++                            onClick={() =>
++                              edit(r.name, "Folder", r.meta.folder)
++                            }
++                          >
++                            Move to folder
++                          </button>
++                          <button
++                            onClick={() => {
++                              patch(r.name, { archived: !r.meta.archived });
++                              edit();
++                              setFolder("");
++                            }}
++                          >
++                            {r.meta.archived ? "Restore" : "Archive"}
++                          </button>
++                          <button
++                            onClick={() => {
++                              patch(r.name, { printed: Date.now() });
++                              edit();
++                            }}
++                          >
++                            Mark printed today
++                          </button>
++                          {r.meta.printed && (
++                            <button
++                              onClick={() => {
++                                patch(r.name, { printed: undefined });
++                                edit();
++                              }}
++                            >
++                              Clear print date
++                            </button>
++                          )}
++                        </>
++                      )}
++                      <button
++                        onClick={() =>
++                          edit(
++                            r.name,
++                            "Duplicate",
++                            r.name.replace(/ · before sync(?: \d+)?$/, "") +
++                              " copy",
++                          )
++                        }
++                      >
++                        Duplicate
++                      </button>
++                      <button
++                        className="lib-danger"
++                        disabled={
++                          activeProjectName === r.name && isProjectDirty
++                        }
++                        onClick={() => edit(r.name, "Delete")}
++                      >
++                        Delete
++                      </button>
++                    </>
++                  ) : (
++                    <form
++                      onSubmit={(e) => {
++                        e.preventDefault();
++                        submit(r);
++                      }}
++                    >
++                      {action === "Delete" ? (
++                        <p>
++                          Delete “{r.name}” from this PC? This cannot be undone.
++                          Archidekt stays unchanged.
++                        </p>
++                      ) : (
++                        <>
++                          <label>
++                            {action === "Folder"
++                              ? "Choose or create a folder. Clear to remove."
++                              : "Project name"}
++                            <input
++                              autoFocus
++                              list={
++                                action === "Folder" ? "lib-folders" : undefined
++                              }
++                              maxLength={160}
++                              value={value}
++                              onChange={(e) => setValue(e.target.value)}
++                            />
++                          </label>
++                        </>
++                      )}
++                      {error && <p role="alert">{error}</p>}
++                      <button type="button" onClick={() => edit()}>
++                        Cancel
++                      </button>
++                      <button
++                        className={
++                          action === "Delete" ? "lib-danger" : "lib-primary"
++                        }
++                      >
++                        {action === "Folder" ? "Save folder" : action}
++                      </button>
++                    </form>
++                  )}
++                </div>
++              )}
++              <div className="lib-actions">
++                <button
++                  className="lib-primary"
++                  disabled={disabled}
++                  onClick={() => open(r.name)}
++                >
++                  {activeProjectName === r.name ? "Resume" : "Open"}
++                </button>
++                {!r.backup &&
++                  !r.meta.archived &&
++                  r.checks
++                    .filter((l) => l.status === "changed")
++                    .map((l) => (
++                      <button
++                        key={l.deck}
++                        disabled={disabled}
++                        onClick={() => review(l)}
++                      >
++                        Review sync{r.checks.length > 1 ? " #" + l.deck : ""}
++                      </button>
++                    ))}
++              </div>
++            </div>
++          </article>
++        ))}
++      </div>
++      <datalist id="lib-folders">
++        {folders.map((f) => (
++          <option key={f} value={f} />
++        ))}
++      </datalist>
++    </div>
++  );
++}
 diff --git a/src/components/Header/SyncAll.tsx b/src/components/Header/SyncAll.tsx
 new file mode 100644
 index 0000000..92318fa
@@ -1118,7 +1668,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..7ea7d6c 100644
+index 5484f0b..f1a102f 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -1160,13 +1710,260 @@ index 5484f0b..7ea7d6c 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 1.8.1 · Updates"}
++            : "Foil 1.9 · Updates"}
 +      </Button>
 +    );
 +  }
    if (!update) {
      return null;
    }
+diff --git a/src/components/Header/library.css b/src/components/Header/library.css
+new file mode 100644
+index 0000000..1f54af2
+--- /dev/null
++++ b/src/components/Header/library.css
+@@ -0,0 +1,241 @@
++.foil-library {
++  font-size: 14px;
++  color: var(--chakra-colors-fg);
++  padding-bottom: 14px;
++  --line: var(--chakra-colors-border);
++  --muted: var(--chakra-colors-fg-muted);
++}
++.foil-library :is(button, select, input) {
++  border-radius: 7px;
++  min-height: 32px;
++  padding: 5px 10px;
++  font-size: 13px;
++  border: 1px solid var(--line);
++  background: var(--chakra-colors-bg-panel);
++  max-width: 100%;
++}
++.foil-library :is(button, select) {
++  cursor: pointer;
++}
++.foil-library
++  :is(
++    button,
++    a,
++    small,
++    .lib-row,
++    .lib-count,
++    .lib-bar,
++    .lib-actions,
++    .lib-search
++  ) {
++  display: flex;
++  align-items: center;
++  gap: 7px;
++}
++.foil-library button {
++  justify-content: center;
++  font-weight: 550;
++}
++.foil-library button:hover,
++.foil-library button[aria-pressed="true"] {
++  background: #7772df25;
++  border-color: #8883ec;
++}
++.foil-library button:disabled {
++  opacity: 0.55;
++  cursor: default;
++}
++.lib-bar,
++.lib-row,
++.lib-actions {
++  flex-wrap: wrap;
++}
++.lib-bar {
++  margin-bottom: 14px;
++}
++.lib-bar strong,
++.lib-row h3,
++.lib-count span,
++.lib-actions button,
++.lib-details small span {
++  flex: 1;
++}
++.lib-search {
++  margin-left: auto;
++  flex: 1;
++  min-width: min(230px, 100%);
++  position: relative;
++}
++.lib-search svg {
++  position: absolute;
++  left: 10px;
++  color: var(--muted);
++}
++.lib-search input {
++  width: 100%;
++  padding-left: 32px;
++}
++.lib-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fill, minmax(min(255px, 100%), 1fr));
++  gap: 16px;
++}
++.lib-grid article {
++  position: relative;
++  display: flex;
++  flex-direction: column;
++  border: 1px solid var(--line);
++  border-radius: 13px;
++  overflow: hidden;
++  background: var(--chakra-colors-bg-panel);
++}
++.lib-cover {
++  height: 128px;
++  background: radial-gradient(ellipse at 24% 0%, #444b80, #1d2036 85%);
++  display: grid;
++  place-items: center;
++  color: #9fa8ea;
++  position: relative;
++}
++.lib-cover img {
++  position: absolute;
++  width: 100%;
++  height: 100%;
++  object-fit: cover;
++  object-position: 50% 36%;
++}
++.lib-cover div {
++  position: absolute;
++  inset: auto 0 0;
++  background: linear-gradient(transparent, #090a14ec);
++  color: white;
++  font-weight: 600;
++  padding: 38px 14px 9px;
++  white-space: nowrap;
++  text-overflow: ellipsis;
++  overflow: hidden;
++  font-size: 13px;
++}
++.lib-grid .lib-star {
++  position: absolute;
++  top: 10px;
++  right: 10px;
++  color: white;
++  background: #0a0b18b8;
++  border: 1px solid #ffffff45;
++}
++.lib-grid .lib-star[aria-pressed="true"],
++.lib-grid .lib-star:hover {
++  color: #ffd770;
++  background: #141428e8;
++  border-color: #ffd770;
++}
++.lib-details {
++  padding: 12px 15px 15px;
++  flex: 1;
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++  overflow-wrap: anywhere;
++}
++.lib-details h3 {
++  font-size: 17px;
++  font-weight: 650;
++  line-height: 1.2;
++  min-width: 100px;
++}
++.lib-details small,
++.lib-count {
++  color: var(--muted);
++  font-size: 13px;
++}
++.lib-details small span {
++  text-align: right;
++}
++.lib-count b {
++  display: grid;
++  place-items: center;
++  border-radius: 50%;
++  font-size: 11px;
++  height: 19px;
++  width: 19px;
++  background: #b9bcc6;
++  color: #141424;
++}
++.lib-count .lib-W {
++  background: #f6eac4;
++}
++.lib-count .lib-U {
++  background: #8ed3fe;
++}
++.lib-count .lib-B {
++  background: #bdaec5;
++}
++.lib-count .lib-R {
++  background: #ffa290;
++}
++.lib-count .lib-G {
++  background: #87d19d;
++}
++.lib-state {
++  font-size: 12px;
++  font-weight: 600;
++  padding: 3px 8px;
++  border-radius: 6px;
++  background: #88899e26;
++}
++.lib-state.current {
++  background: #38c78829;
++  color: var(--chakra-colors-green-fg);
++}
++.lib-state.changed,
++.lib-state.error {
++  background: #ffac3722;
++  color: var(--chakra-colors-orange-fg);
++}
++.lib-details a {
++  margin-left: auto;
++  font-size: 12px;
++  color: var(--chakra-colors-blue-fg);
++}
++.lib-details a:hover {
++  text-decoration: underline;
++}
++.lib-actions {
++  margin-top: auto;
++  padding-top: 7px;
++}
++.foil-library .lib-primary {
++  background: #5655ca;
++  color: white;
++  border-color: #7779de;
++}
++.foil-library .lib-primary:hover {
++  background: #6867d8;
++}
++.lib-menu {
++  display: flex;
++  gap: 6px;
++  flex-wrap: wrap;
++  border-block: 1px solid var(--line);
++  padding-block: 10px;
++}
++.lib-menu input {
++  width: 100%;
++  margin: 6px 0;
++}
++.lib-menu form button {
++  display: inline-flex;
++  margin-right: 5px;
++}
++.lib-menu .lib-danger,
++.lib-menu [role="alert"] {
++  color: var(--chakra-colors-red-fg);
++}
++.lib-empty {
++  padding: 40px 12px;
++  text-align: center;
++}
++.lib-empty button {
++  margin: 12px auto;
++}
 diff --git a/src/components/InstallApp/InstallAppButton.tsx b/src/components/InstallApp/InstallAppButton.tsx
 index e34fe24..860548b 100644
 --- a/src/components/InstallApp/InstallAppButton.tsx
@@ -1568,14 +2365,16 @@ index 0ca785b..e1d6814 100644
      <SettingsForm />
    </VStack>
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
-index c6be4ba..d724f2b 100644
+index c6be4ba..45788cb 100644
 --- a/src/context/ImagesContext.ts
 +++ b/src/context/ImagesContext.ts
-@@ -31,7 +31,17 @@ export type EmptyImageData = {
+@@ -31,12 +31,30 @@ export type EmptyImageData = {
  
  export type ImageData = GoogleImageData | LocalImageData | ScryfallImageData;
  
 +export type DeckSource = {
++  commander?: string[];
++  synced?: number;
 +  deck: string;
 +  title: string;
 +  entry: string;
@@ -1589,7 +2388,18 @@ index c6be4ba..d724f2b 100644
    front: ImageData | null;
    back: ImageData | null;
  };
-@@ -51,6 +61,8 @@ export type Image = BaseImage & ImageData;
+ 
+ export type ProjectData = {
++  library?: {
++    favorite?: boolean;
++    folder?: string;
++    archived?: boolean;
++    printed?: number;
++  };
+   slots: SlotInputData[];
+ };
+ 
+@@ -51,6 +69,8 @@ export type Image = BaseImage & ImageData;
  export type PossiblyEmptyImage = BaseImage & (ImageData | EmptyImageData);
  
  export type CardSlot = {
@@ -1598,7 +2408,7 @@ index c6be4ba..d724f2b 100644
    id: string;
    front: Image | null;
    back: Image | null;
-@@ -95,7 +107,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
+@@ -95,7 +115,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
  };
  
  export const getSortedSlots = (slots: CardSlotsMap): CardSlot[] => {
@@ -1610,7 +2420,7 @@ index c6be4ba..d724f2b 100644
  };
  
  export const getFronts = (slots: CardSlotsMap): Image[] => {
-@@ -179,6 +194,7 @@ export type ImagesContextValue = {
+@@ -179,6 +202,7 @@ export type ImagesContextValue = {
    onInsertEmptySlot: (position: number) => void;
    onError: (image: FailedImage) => void;
    onRemove: (uuid: string) => void;
@@ -1618,7 +2428,7 @@ index c6be4ba..d724f2b 100644
    onClear: (uuids?: string[]) => void;
    onClearErrors: () => void;
    projects: ProjectsMap;
-@@ -212,6 +228,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
+@@ -212,6 +236,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
    onMoveSlotToAbsoluteIndex: () => {},
    onError: () => {},
    onRemove: () => {},
@@ -2146,6 +2956,19 @@ index 8ce02f8..0ba116b 100644
            return await invoke<unknown>("mpcfill_request", {
              baseUrl: serverUrl,
              endpoint,
+diff --git a/src/store/settingsStore.ts b/src/store/settingsStore.ts
+index 0780bd6..27471dd 100644
+--- a/src/store/settingsStore.ts
++++ b/src/store/settingsStore.ts
+@@ -558,7 +558,7 @@ export const useSettingsStore = create<SettingsStore>()(
+           set((state) => ({
+             projects: {
+               ...state.projects,
+-              [name]: { slots },
++              [name]: { ...state.projects[name], slots },
+             },
+             activeProjectName: name,
+           })),
 diff --git a/src/utils/account.ts b/src/utils/account.ts
 new file mode 100644
 index 0000000..0924991
@@ -2275,10 +3098,10 @@ index 0000000..e21e261
 +});
 diff --git a/src/utils/archidekt.ts b/src/utils/archidekt.ts
 new file mode 100644
-index 0000000..a6a6068
+index 0000000..54f91a3
 --- /dev/null
 +++ b/src/utils/archidekt.ts
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,96 @@
 +import type { SlotInputData } from "@/context/ImagesContext";
 +
 +export function archidektID(input: string) {
@@ -2297,6 +3120,7 @@ index 0000000..a6a6068
 +}
 +
 +export type Deck = {
++  Commanders?: { ID: string; Name: string; Colors: string[] | null }[];
 +  Title?: string;
 +  Cards: {
 +    Entry?: number;
@@ -2316,6 +3140,7 @@ index 0000000..a6a6068
 +};
 +
 +export function assemble(deck: Deck, prints: Print[], deckID?: string) {
++  const synced = Date.now();
 +  const byID = new Map(prints.map((card) => [card.id, card]));
 +  const slotItems: SlotInputData[] = [];
 +  let foils = 0,
@@ -2344,6 +3169,10 @@ index 0000000..a6a6068
 +          ? {
 +              source: {
 +                deck: deckID,
++                synced,
++                commander:
++                  deck.Commanders?.find((c) => c.ID === line.ID)?.Colors ??
++                  undefined,
 +                title: deck.Title || "Deck " + deckID,
 +                entry: String(line.Entry || ""),
 +                printing: line.ID,
@@ -2470,7 +3299,7 @@ index 0000000..e3fa270
 +});
 diff --git a/src/utils/batch-sync.ts b/src/utils/batch-sync.ts
 new file mode 100644
-index 0000000..cd5fc45
+index 0000000..ccac4fe
 --- /dev/null
 +++ b/src/utils/batch-sync.ts
 @@ -0,0 +1,80 @@
@@ -2550,7 +3379,7 @@ index 0000000..cd5fc45
 +    for (let n = 2; backup in current || backup in entries; n++)
 +      backup = base + " " + n;
 +    entries[backup] = current[name];
-+    entries[name] = { slots: item.next };
++    entries[name] = { ...current[name], slots: item.next };
 +  }
 +  return entries;
 +}
@@ -2650,10 +3479,10 @@ index 0000000..c84eb73
 +});
 diff --git a/src/utils/deck-checks.ts b/src/utils/deck-checks.ts
 new file mode 100644
-index 0000000..6d6ddab
+index 0000000..0f87b34
 --- /dev/null
 +++ b/src/utils/deck-checks.ts
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,123 @@
 +import type { ProjectsMap, SlotInputData } from "@/context/ImagesContext";
 +import { accountHeaders } from "@/utils/account";
 +
@@ -2668,10 +3497,11 @@ index 0000000..6d6ddab
 +};
 +export type ReadResult = { deck: Deck } | { error: string };
 +export type CheckStatus = "changed" | "error" | "waiting" | "current";
-+export function projectLinks(projects: ProjectsMap) {
++export function projectLinks(projects: ProjectsMap, includeArchive = false) {
 +  const links: Link[] = [];
 +  const unlinked: string[] = [];
 +  for (const [project, data] of Object.entries(projects)) {
++    if (data.library?.archived && !includeArchive) continue;
 +    const groups = new Map<string, Link>();
 +    for (const slot of data.slots) {
 +      const src = slot.source;
@@ -2775,6 +3605,255 @@ index 0000000..6d6ddab
 +    if (i + 1 < unique.length)
 +      await new Promise((resolve) => setTimeout(resolve, delay));
 +  }
++}
+diff --git a/src/utils/library.test.ts b/src/utils/library.test.ts
+new file mode 100644
+index 0000000..4e50969
+--- /dev/null
++++ b/src/utils/library.test.ts
+@@ -0,0 +1,78 @@
++import { it, expect } from "vitest";
++
++import type { ProjectsMap } from "@/context/ImagesContext";
++
++import { batchUpdates } from "./batch-sync";
++import { projectLinks } from "./deck-checks";
++import { filterLibrary, libraryRows, nameProject } from "./library";
++
++const id = "6b06f1aa-53f1-49e1-b9f7-e4b489ef7d55";
++const p = {
++  slots: [
++    {
++      front: { id: "custom", name: "Red.png" },
++      back: null,
++      isFoil: true,
++      source: {
++        deck: "1",
++        title: "Original",
++        printing: id,
++        entry: "1",
++        name: "Storm",
++        oracle: "abc",
++        commander: ["Green", "Blue", "Red"],
++        synced: 20,
++      },
++    },
++  ],
++  library: { favorite: true, folder: "Marvel", printed: 10 },
++};
++const projects: ProjectsMap = {
++  Storm: p,
++  "Storm · before sync": p,
++  Hidden: { ...p, library: { archived: true } },
++  Alpha: { slots: [] },
++};
++it("keeps archived projects and backups separate from favorites and sync targets", () => {
++  const rows = libraryRows(projects, new Map());
++  expect(projectLinks(projects).links.filter((l) => !l.backup)).toHaveLength(1);
++  expect(
++    filterLibrary(rows, "Favorites", "Marvel", "STORM", "foil", "favorite").map(
++      (r) => r.name,
++    ),
++  ).toEqual(["Storm"]);
++  expect(
++    filterLibrary(rows, "All decks", "", "", "printed", "printed"),
++  ).toHaveLength(1);
++  expect(filterLibrary(rows, "Archive", "", "", "", "name")[0].name).toBe(
++    "Hidden",
++  );
++  expect(filterLibrary(rows, "Backups", "", "", "", "name")).toHaveLength(1);
++});
++it("uses original printing for commander art while retaining MPCFill selections", () => {
++  const row = libraryRows(projects, new Map())[0];
++  expect(row.identity).toEqual(["U", "R", "G"]);
++  expect(row.cover).toContain(id);
++  expect(row.synced).toBe(20);
++  expect(row.foils).toBe(1);
++});
++it("renames the active project and duplicates without overwriting or inheriting print dates", () => {
++  const r = nameProject(projects, "Storm", "Storm", "Storm 2", false);
++  expect(r.activeProjectName).toBe("Storm 2");
++  expect(r.projects["Storm 2"]).toBe(p);
++  const c = nameProject(projects, "Storm", "Storm", "Copy", true);
++  expect(c.projects.Copy.slots).toEqual(p.slots);
++  expect(c.projects.Copy.library?.printed).toBeUndefined();
++  for (const n of ["Alpha", "__proto__", " ", "Old · before sync"])
++    expect(() => nameProject(projects, null, "Storm", n, true)).toThrow();
++});
++it("retains folder and favorite after sync", () => {
++  expect(
++    batchUpdates(
++      [{ name: "Storm", next: p.slots, changes: [], kept: 1 }],
++      projects,
++      projects,
++      null,
++    ).Storm.library,
++  ).toEqual(p.library);
++});
+diff --git a/src/utils/library.ts b/src/utils/library.ts
+new file mode 100644
+index 0000000..6eb8c13
+--- /dev/null
++++ b/src/utils/library.ts
+@@ -0,0 +1,159 @@
++import type { ProjectsMap, ProjectData } from "@/context/ImagesContext";
++
++import { checkLink, projectLinks, type ReadResult } from "./deck-checks";
++
++export const backupName = (name: string) =>
++  / · before sync(?: \d+)?$/.test(name);
++export function nameProject(
++  projects: ProjectsMap,
++  active: string | null,
++  from: string,
++  to: string,
++  copy: boolean,
++) {
++  const name = to.trim();
++  if (
++    !name ||
++    name in projects ||
++    backupName(name) ||
++    !Object.hasOwn(projects, from)
++  )
++    throw new Error("Use a unique project name without the backup suffix.");
++  const next = { ...projects };
++  const original = projects[from];
++  next[name] = copy
++    ? { slots: original.slots, library: { folder: original.library?.folder } }
++    : original;
++  if (!copy) delete next[from];
++  return {
++    projects: next,
++    activeProjectName: !copy && active === from ? name : active,
++  };
++}
++export function libraryRows(
++  projects: ProjectsMap,
++  results: Map<string, ReadResult>,
++) {
++  const { links } = projectLinks(projects, true);
++  return Object.entries(projects).map(([name, project]) => {
++    const sources = links.filter((l) => l.project === name);
++    const checks = sources.map((l) => ({
++      ...l,
++      ...checkLink(l, results.get(l.deck)),
++    }));
++    const status =
++      checks.find((l) => l.status === "changed")?.status ??
++      checks.find((l) => l.status === "error")?.status ??
++      checks.find((l) => l.status === "waiting")?.status ??
++      checks[0]?.status ??
++      "local";
++    const leaders = new Map<string, { name: string; colors: string[] }>();
++    const slots = project.slots;
++    let synced = 0;
++    for (const s of slots) {
++      if (!s.source) continue;
++      synced = Math.max(synced, s.source.synced || 0);
++      if (s.source.commander)
++        leaders.set(s.source.printing, {
++          name: s.source.name,
++          colors: s.source.commander,
++        });
++    }
++    for (const l of checks) {
++      const r = results.get(l.deck);
++      if (l.status === "current" && r && "deck" in r)
++        for (const c of r.deck.Commanders ?? [])
++          leaders.set(c.ID, { name: c.Name, colors: c.Colors ?? [] });
++    }
++    const commander = [...leaders.values()].map((l) => l.name).join(" & ");
++    const colors = new Set(
++      [...leaders.values()].flatMap((l) =>
++        l.colors.map((c) => c.toLowerCase()),
++      ),
++    );
++    const identity = Object.entries({
++      white: "W",
++      blue: "U",
++      black: "B",
++      red: "R",
++      green: "G",
++    })
++      .filter(([key, v]) => colors.has(key) || colors.has(v.toLowerCase()))
++      .map(([, v]) => v);
++    const id =
++      leaders.keys().next().value ??
++      slots.find((s) => s.source)?.source?.printing;
++    const cover =
++      id && /^[0-9a-f-]{36}$/i.test(id)
++        ? `https://cards.scryfall.io/art_crop/front/${id[0]}/${id[1]}/${id}.jpg`
++        : undefined;
++    const meta: NonNullable<ProjectData["library"]> = project.library ?? {};
++    const search = [
++      name,
++      commander,
++      meta.folder,
++      ...slots.map(
++        (s) =>
++          s.source?.name ?? (s.front && "name" in s.front ? s.front.name : ""),
++      ),
++      ...sources.map((l) => l.title),
++    ]
++      .join(" ")
++      .toLowerCase();
++    return {
++      name,
++      status,
++      checks,
++      cover,
++      commander,
++      identity,
++      meta,
++      synced,
++      search,
++      backup: backupName(name),
++      cards: slots.filter((s) => s.front || s.back).length,
++      foils: slots.filter((s) => s.isFoil).length,
++    };
++  });
++}
++export type LibraryRow = ReturnType<typeof libraryRows>[number];
++export function filterLibrary(
++  rows: LibraryRow[],
++  view: string,
++  folder: string,
++  query: string,
++  filter: string,
++  order: string,
++) {
++  return rows
++    .filter(
++      (r) =>
++        (view === "Backups"
++          ? r.backup
++          : !r.backup &&
++            (view === "Archive"
++              ? r.meta.archived
++              : !r.meta.archived &&
++                (view !== "Favorites" || r.meta.favorite))) &&
++        (!folder || r.meta.folder === folder) &&
++        r.search.includes(query.trim().toLowerCase()) &&
++        (!filter ||
++          r.status === filter ||
++          (filter === "foil" && r.foils > 0) ||
++          (filter === "printed" && r.meta.printed) ||
++          (filter === "unprinted" && !r.meta.printed)),
++    )
++    .sort(
++      (a, b) =>
++        (order === "sync"
++          ? b.synced - a.synced
++          : order === "cards"
++            ? b.cards - a.cards
++            : order === "printed"
++              ? (b.meta.printed || 0) - (a.meta.printed || 0)
++              : order === "favorite"
++                ? Number(!!b.meta.favorite) - Number(!!a.meta.favorite)
++                : 0) ||
++        a.name.localeCompare(b.name, undefined, { numeric: true }),
++    );
 +}
 diff --git a/src/utils/parse-decklist.test.ts b/src/utils/parse-decklist.test.ts
 index 2adcc2e..09b94d6 100644
@@ -3253,10 +4332,10 @@ index cc31678..ff78af4 100644
  
  export type BuildBundleInput = {
 diff --git a/src/utils/transfer/schema.ts b/src/utils/transfer/schema.ts
-index e15b181..818dd3b 100644
+index e15b181..fa51715 100644
 --- a/src/utils/transfer/schema.ts
 +++ b/src/utils/transfer/schema.ts
-@@ -80,6 +80,17 @@ export const BundlePresetSchema = zod.object({
+@@ -80,6 +80,19 @@ export const BundlePresetSchema = zod.object({
  export type BundlePreset = zod.infer<typeof BundlePresetSchema>;
  
  export const BundleSlotSchema = zod.object({
@@ -3265,6 +4344,8 @@ index e15b181..818dd3b 100644
 +      deck: zod.string().regex(/^[1-9]\d{0,15}$/),
 +      title: zod.string(),
 +      entry: zod.string(),
++      synced: zod.number().optional(),
++      commander: zod.array(zod.string()).optional(),
 +      printing: zod.string(),
 +      oracle: zod.string(),
 +      name: zod.string(),

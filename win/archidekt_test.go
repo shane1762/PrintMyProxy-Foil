@@ -22,7 +22,7 @@ func TestDeckEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, e := d.importable()
-	if e != nil || len(out.Cards) != 3 || out.Excluded != 5 || !out.Cards[0].Foil || out.Cards[1].Foil || !out.Cards[2].Foil || out.Cards[0].Quantity != 2 {
+	if e != nil || len(out.Commanders) != 1 || out.Commanders[0].ID != uid || len(out.Cards) != 3 || out.Excluded != 5 || !out.Cards[0].Foil || out.Cards[1].Foil || !out.Cards[2].Foil || out.Cards[0].Quantity != 2 {
 		t.Fatal(out, e)
 	}
 	d.Cards[0].Modifier = "Other"
