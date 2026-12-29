@@ -526,10 +526,10 @@ index 0000000..4e015f8
 +}
 diff --git a/src/components/Header/DeckChecks.tsx b/src/components/Header/DeckChecks.tsx
 new file mode 100644
-index 0000000..248ef6d
+index 0000000..cf293d1
 --- /dev/null
 +++ b/src/components/Header/DeckChecks.tsx
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,383 @@
 +import { Button, HStack, Text, VStack, Badge } from "@chakra-ui/react";
 +import { useContext, useEffect, useMemo, useRef, useState } from "react";
 +
@@ -556,6 +556,7 @@ index 0000000..248ef6d
 +
 +import { DeckSync } from "../Sidebar/DeckSync";
 +import { AccountDecks } from "./AccountDecks";
++import { SyncAll } from "./SyncAll";
 +
 +export function DeckChecks() {
 +  const {
@@ -569,6 +570,7 @@ index 0000000..248ef6d
 +  } = useContext(ImagesContext);
 +  const { links, unlinked } = useMemo(() => projectLinks(projects), [projects]);
 +  const [results, setResults] = useState(new Map<string, ReadResult>());
++  const [batch, setBatch] = useState(false);
 +  const [browse, setBrowse] = useState(false);
 +  const [open, setOpen] = useState(false);
 +  const [running, setRunning] = useState(false);
@@ -639,7 +641,11 @@ index 0000000..248ef6d
 +  useEffect(() => {
 +    // AppContent mounts only after the persisted project store has hydrated.
 +    const timer = window.setTimeout(() => {
-+      if (localStorage.getItem("foil.checkDecks") !== "off") void checkAll();
++      if (
++        !document.querySelector("[data-foil-batch]") &&
++        localStorage.getItem("foil.checkDecks") !== "off"
++      )
++        void checkAll();
 +    }, 400);
 +    function refreshed(e: Event) {
 +      const { id, deck } = (e as CustomEvent).detail;
@@ -765,32 +771,48 @@ index 0000000..248ef6d
 +      </Button>
 +      <DialogRoot
 +        open={open}
-+        onOpenChange={(e) => setOpen(e.open)}
++        onOpenChange={(e) => {
++          setOpen(e.open);
++          if (!e.open) setBatch(false);
++        }}
 +        scrollBehavior="inside"
 +        size="lg"
 +      >
 +        <DialogContent>
 +          <DialogHeader>
-+            <DialogTitle>Archidekt</DialogTitle>
++            <DialogTitle>{batch ? "Sync All" : "Archidekt"}</DialogTitle>
 +          </DialogHeader>
-+          <HStack px="6" pb="3">
-+            <Button
-+              size="sm"
-+              variant={browse ? "outline" : "solid"}
-+              onClick={() => setBrowse(false)}
-+            >
-+              Saved projects
-+            </Button>
-+            <Button
-+              size="sm"
-+              variant={browse ? "solid" : "outline"}
-+              onClick={() => setBrowse(true)}
-+            >
-+              My Archidekt decks
-+            </Button>
-+          </HStack>
++          {!batch && (
++            <HStack px="6" pb="3">
++              <Button
++                size="sm"
++                variant={browse ? "outline" : "solid"}
++                onClick={() => setBrowse(false)}
++              >
++                Saved projects
++              </Button>
++              <Button
++                size="sm"
++                variant={browse ? "solid" : "outline"}
++                onClick={() => setBrowse(true)}
++              >
++                My Archidekt decks
++              </Button>
++            </HStack>
++          )}
 +          <DialogBody>
-+            {browse && open ? (
++            {batch && open ? (
++              <SyncAll
++                publish={publish}
++                close={(message) => {
++                  setBatch(false);
++                  if (message) {
++                    setChecked(new Date().toLocaleTimeString());
++                    toaster.create({ type: "success", title: message });
++                  }
++                }}
++              />
++            ) : browse && open ? (
 +              <AccountDecks
 +                review={choose}
 +                close={() => setOpen(false)}
@@ -842,7 +864,7 @@ index 0000000..248ef6d
 +              </>
 +            )}
 +          </DialogBody>
-+          {!browse && (
++          {!browse && !batch && (
 +            <DialogFooter flexWrap="wrap" justifyContent="space-between">
 +              <label style={{ fontSize: 14 }}>
 +                <input
@@ -858,13 +880,25 @@ index 0000000..248ef6d
 +                />{" "}
 +                Check on startup
 +              </label>
-+              <Button
-+                size="sm"
-+                disabled={running || !total}
-+                onClick={() => void checkAll()}
-+              >
-+                Check all
-+              </Button>
++              <HStack>
++                <Button
++                  size="sm"
++                  colorPalette="blue"
++                  disabled={
++                    running || !main.length || isLoadingProject || isRendering
++                  }
++                  onClick={() => setBatch(true)}
++                >
++                  Sync All
++                </Button>
++                <Button
++                  size="sm"
++                  disabled={running || !total}
++                  onClick={() => void checkAll()}
++                >
++                  Check all
++                </Button>
++              </HStack>
 +            </DialogFooter>
 +          )}
 +          <DialogCloseTrigger />
@@ -903,8 +937,188 @@ index 9a58612..fa60f03 100644
            <UpdateButton />
            <SocialLinks />
          </HStack>
+diff --git a/src/components/Header/SyncAll.tsx b/src/components/Header/SyncAll.tsx
+new file mode 100644
+index 0000000..92318fa
+--- /dev/null
++++ b/src/components/Header/SyncAll.tsx
+@@ -0,0 +1,174 @@
++import { Button, HStack, Text, VStack } from "@chakra-ui/react";
++import { useEffect, useContext, useState, useRef } from "react";
++
++import { ImagesContext, type SlotInputData } from "@/context/ImagesContext";
++import { resolveDeck } from "@/hooks/useDeckLink";
++import { useSettingsStore } from "@/store/settingsStore";
++import { planBatch, batchUpdates, type BatchItem } from "@/utils/batch-sync";
++import {
++  checkLink,
++  projectLinks,
++  scanDecks,
++  type ReadResult,
++} from "@/utils/deck-checks";
++
++export function SyncAll({
++  close,
++  publish,
++}: {
++  close: (message?: string) => void;
++  publish: (id: string, r: ReadResult) => void;
++}) {
++  const {
++    projects,
++    isProjectDirty,
++    activeProjectName,
++    isLoadingProject,
++    isRendering,
++    loadProject,
++  } = useContext(ImagesContext);
++  const dirty = isProjectDirty ? activeProjectName : null;
++  const original = useRef({ projects, dirty }).current;
++  const [items, setItems] = useState<BatchItem[]>();
++  const [progress, setProgress] = useState("Checking Archidekt…");
++  const [error, setError] = useState("");
++  useEffect(() => {
++    const task = new AbortController();
++    const signal = task.signal;
++    async function prepare() {
++      const links = projectLinks(original.projects).links.filter(
++        (l) => !l.backup,
++      );
++      const ids = [...new Set(links.map((l) => l.deck))];
++      const reads = new Map<string, ReadResult>();
++      const fresh = new Map<string, SlotInputData[]>();
++      await scanDecks(ids, signal, (id, r) => {
++        if (signal.aborted) return;
++        reads.set(id, r);
++        publish(id, r);
++        setProgress("Checked " + reads.size + " of " + ids.length + " decks");
++      });
++      signal.throwIfAborted();
++      const changed = new Set(
++        links
++          .filter((l) => checkLink(l, reads.get(l.deck)).status === "changed")
++          .map((l) => l.deck),
++      );
++      let i = 0;
++      for (const id of changed) {
++        signal.throwIfAborted();
++        const r = reads.get(id)!;
++        if ("error" in r) continue;
++        setProgress("Preparing changes " + ++i + " of " + changed.size);
++        try {
++          const result = await resolveDeck(id, r.deck, signal);
++          if (!result.missing) fresh.set(id, result.slotItems);
++        } catch {
++          signal.throwIfAborted();
++        }
++      }
++      signal.throwIfAborted();
++      setItems(planBatch(original.projects, reads, fresh, original.dirty));
++    }
++    const timer = setTimeout(() => {
++      void prepare().catch(() => {
++        if (!signal.aborted)
++          setError("Unable to prepare updates. No changes applied.");
++      });
++    }, 0);
++    return () => {
++      clearTimeout(timer);
++      task.abort();
++    };
++  }, []);
++  const ready = items?.filter((i) => i.next) ?? [];
++  function apply() {
++    if (!items || !ready.length) return;
++    const store = useSettingsStore.getState();
++    try {
++      const entries = batchUpdates(
++        items,
++        original.projects,
++        store.projects,
++        dirty,
++      );
++      store.importProjects(entries);
++      if (activeProjectName && entries[activeProjectName])
++        void loadProject(activeProjectName);
++      close(
++        "Updated " +
++          ready.length +
++          " · Backups created " +
++          ready.length +
++          " · Skipped " +
++          (items.length - ready.length),
++      );
++    } catch (e) {
++      setError(e instanceof Error ? e.message : "Unable to sync projects.");
++    }
++  }
++  return (
++    <VStack data-foil-batch="" align="stretch" gap="3">
++      <Text fontWeight="bold">
++        {items
++          ? ready.length +
++            " ready · " +
++            (items.length - ready.length) +
++            " skipped"
++          : !error
++            ? progress
++            : ""}
++      </Text>
++      {items && (
++        <Text fontSize="sm">
++          {items.length === 0
++            ? "All linked projects are in sync."
++            : "Each updated project gets a separate backup. Skipped projects stay unchanged."}
++        </Text>
++      )}
++      {error && (
++        <Text color="red.fg" role="alert">
++          {error}
++        </Text>
++      )}
++      <HStack justify="end">
++        <Button size="sm" variant="outline" onClick={() => close()}>
++          {items && !ready.length ? "Done" : "Cancel"}
++        </Button>
++        {ready.length > 0 && (
++          <Button
++            size="sm"
++            colorPalette="blue"
++            disabled={!!error || isLoadingProject || isRendering}
++            onClick={apply}
++          >
++            Apply all ({ready.length})
++          </Button>
++        )}
++      </HStack>
++      {items?.map((i) => (
++        <VStack key={i.name} align="stretch" borderTopWidth="1px" pt="2">
++          <Text fontWeight="semibold">{i.name}</Text>
++          {i.reason ? (
++            <Text color="orange.fg" fontSize="sm">
++              Skipped · {i.reason}
++            </Text>
++          ) : (
++            <details>
++              <summary>
++                {i.changes.length}{" "}
++                {i.changes.length === 1 ? "change" : "changes"} · {i.kept}{" "}
++                {i.kept === 1 ? "card keeps" : "cards keep"} custom artwork
++              </summary>
++              {i.changes.map((change, n) => (
++                <Text key={n} fontSize="sm">
++                  {change}
++                </Text>
++              ))}
++            </details>
++          )}
++        </VStack>
++      ))}
++    </VStack>
++  );
++}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..46d3be7 100644
+index 5484f0b..0e479b1 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -946,7 +1160,7 @@ index 5484f0b..46d3be7 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 1.7 · Updates"}
++            : "Foil 1.8 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -1413,7 +1627,7 @@ index c6be4ba..d724f2b 100644
    onClearErrors: () => {},
    projects: {},
 diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
-index 179d583..4d05a52 100644
+index 179d583..348c91f 100644
 --- a/src/context/ImagesProvider.tsx
 +++ b/src/context/ImagesProvider.tsx
 @@ -237,7 +237,14 @@ export const ImagesProvider = (
@@ -1512,6 +1726,15 @@ index 179d583..4d05a52 100644
        front: slot.front,
        back: slot.back,
      }));
+@@ -685,7 +748,7 @@ export const ImagesProvider = (
+   };
+ 
+   const loadProject = async (name: string) => {
+-    const project = storeProjects[name];
++    const project = useSettingsStore.getState().projects[name];
+     if (!project) return;
+     setIsLoadingProject(true);
+     try {
 @@ -759,6 +822,7 @@ export const ImagesProvider = (
      onClear,
      onRemove,
@@ -1550,10 +1773,10 @@ index ebaf1bf..4f51f42 100644
  export const TITLE_BAR_ID = "app-title-bar";
 diff --git a/src/hooks/useDeckLink.ts b/src/hooks/useDeckLink.ts
 new file mode 100644
-index 0000000..5e89e3a
+index 0000000..dee9963
 --- /dev/null
 +++ b/src/hooks/useDeckLink.ts
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,137 @@
 +import { useContext, useRef, useState } from "react";
 +
 +import { toaster } from "@/components/ui/toaster";
@@ -1581,6 +1804,9 @@ index 0000000..5e89e3a
 +    window.dispatchEvent(
 +      new CustomEvent("foil-deck-read", { detail: { id, deck } }),
 +    );
++  return resolveDeck(id, deck, signal);
++}
++export async function resolveDeck(id: string, deck: Deck, signal: AbortSignal) {
 +  const ids = [...new Set(deck.Cards.map((card) => card.ID))];
 +  const prints: Print[] = [];
 +  for (let i = 0; i < ids.length; i += 75) {
@@ -2142,6 +2368,191 @@ index 0000000..a6a6068
 +      counts.join(" · ") +
 +      (names.size ? " — " + [...names].slice(0, 5).join(", ") : ""),
 +  };
++}
+diff --git a/src/utils/batch-sync.test.ts b/src/utils/batch-sync.test.ts
+new file mode 100644
+index 0000000..e3fa270
+--- /dev/null
++++ b/src/utils/batch-sync.test.ts
+@@ -0,0 +1,93 @@
++import { expect, it } from "vitest";
++
++import type { SlotInputData, ProjectsMap } from "@/context/ImagesContext";
++
++import { planBatch, batchUpdates } from "./batch-sync";
++import type { ReadResult } from "./deck-checks";
++
++const card = (
++  deck: string,
++  printing: string,
++  name = "Island",
++  isFoil = false,
++): SlotInputData => ({
++  source: { deck, printing, name, oracle: name, title: "Blue", entry: "5" },
++  isFoil,
++  front: { uri: "https://cards.scryfall.io/" + printing + ".png", name },
++  back: null,
++});
++const art = { name: "Water", query: "island", id: "mpc" };
++const custom = {
++  ...card("1", "a"),
++  front: art,
++  back: { ...art, id: "reverse" },
++};
++const first = { slots: [custom, { front: art, back: null }] };
++const second = { slots: [card("2", "a")] };
++const projects: ProjectsMap = {
++  First: first,
++  Second: second,
++  "First · before sync": first,
++  Local: { slots: [{ front: art, back: null }] },
++};
++const data: ReadResult = {
++  deck: {
++    Cards: [{ ID: "b", Name: "Island", Quantity: 1, Foil: true }],
++    Unsupported: 0,
++    Excluded: 0,
++  },
++};
++const reads = new Map<string, ReadResult>([
++  ["1", data],
++  ["2", data],
++]);
++const fresh = new Map([
++  ["1", [card("1", "b", "Island", true)]],
++  ["2", [card("2", "b", "Island", true)]],
++]);
++it("previews without mutation, preserves both faces and local extras, backs up once per changed project", () => {
++  const items = planBatch(projects, reads, fresh, null);
++  expect(items).toHaveLength(2);
++  expect(first.slots[0]).toBe(custom);
++  const changes = batchUpdates(items, projects, projects, null);
++  expect(Object.keys(changes)).toHaveLength(4);
++  expect(changes["First · before sync 2"]).toBe(first);
++  expect(changes["Second · before sync"]).toBe(second);
++  expect(changes.First.slots[0]).toMatchObject({
++    isFoil: true,
++    front: art,
++    back: custom.back,
++  });
++  expect(changes.First.slots[1]).toBe(first.slots[1]);
++  expect(planBatch({ ...projects, ...changes }, reads, fresh, null)).toEqual(
++    [],
++  );
++});
++it("skips projects losing a custom copy while other projects update", () => {
++  const altered = new Map(fresh);
++  altered.set("1", [card("1", "b", "Forest", true)]);
++  const items = planBatch(projects, reads, altered, null);
++  expect(items[0].reason).toContain("custom artwork");
++  expect(batchUpdates(items, projects, projects, null).First).toBeUndefined();
++  expect(items[1].next).toHaveLength(1);
++});
++it("leaves the entire mixed project intact if any deck is unavailable or missing", () => {
++  const mixed = { Mixed: { slots: [custom, ...second.slots] } };
++  const bad = new Map(reads);
++  bad.set("2", { error: "Private" });
++  expect(planBatch(mixed, bad, fresh, null)[0].reason).toBe("Private");
++  expect(
++    planBatch(mixed, reads, new Map([["1", fresh.get("1")!]]), null)[0].next,
++  ).toBeUndefined();
++  const items = planBatch(mixed, reads, fresh, null);
++  expect(items[0].next?.every((s) => s.isFoil)).toBe(true);
++  expect(Object.keys(batchUpdates(items, mixed, mixed, null))).toHaveLength(2);
++});
++it("protects unsaved work and rejects stale previews", () => {
++  expect(planBatch(projects, reads, fresh, "First")[0].next).toBeUndefined();
++  const items = planBatch(projects, reads, fresh, null);
++  expect(() => batchUpdates(items, projects, projects, "First")).toThrow();
++  expect(() =>
++    batchUpdates(items, projects, { ...projects, Second: first }, null),
++  ).toThrow();
++});
+diff --git a/src/utils/batch-sync.ts b/src/utils/batch-sync.ts
+new file mode 100644
+index 0000000..cd5fc45
+--- /dev/null
++++ b/src/utils/batch-sync.ts
+@@ -0,0 +1,80 @@
++import type { ProjectsMap, SlotInputData } from "@/context/ImagesContext";
++
++import { projectLinks, checkLink, type ReadResult } from "./deck-checks";
++import { planSync } from "./sync-deck";
++
++export type BatchItem = {
++  name: string;
++  reason?: string;
++  next?: SlotInputData[];
++  changes: string[];
++  kept: number;
++};
++export function planBatch(
++  projects: ProjectsMap,
++  reads: Map<string, ReadResult>,
++  fresh: Map<string, SlotInputData[]>,
++  dirty: string | null,
++) {
++  const items: BatchItem[] = [];
++  const groups = new Map<string, ReturnType<typeof projectLinks>["links"]>();
++  for (const l of projectLinks(projects).links) {
++    if (l.backup) continue;
++    if (!groups.has(l.project)) groups.set(l.project, []);
++    groups.get(l.project)!.push(l);
++  }
++  for (const [name, links] of groups) {
++    let next = projects[name].slots;
++    const changes: string[] = [];
++    let kept = 0;
++    try {
++      if (dirty === name) throw new Error("Save your unsaved edits first.");
++      for (const l of links) {
++        const status = checkLink(l, reads.get(l.deck));
++        if (status.status === "current") continue;
++        if (status.status !== "changed") throw new Error(status.detail);
++        const cards = fresh.get(l.deck);
++        if (!cards)
++          throw new Error("Missing exact printings. Try again later.");
++        const p = planSync(next, cards, l.deck);
++        if (p.removedCustom)
++          throw new Error(
++            "Would remove custom artwork. Review this project individually.",
++          );
++        next = p.next;
++        kept += p.preserved;
++        changes.push(...p.changes);
++      }
++      if (changes.length) items.push({ name, next, changes, kept });
++    } catch (e) {
++      items.push({
++        name,
++        reason: e instanceof Error ? e.message : "Could not compare.",
++        changes: [],
++        kept: 0,
++      });
++    }
++  }
++  return items;
++}
++export function batchUpdates(
++  items: BatchItem[],
++  original: ProjectsMap,
++  current: ProjectsMap,
++  dirty: string | null,
++) {
++  const entries: ProjectsMap = Object.create(null);
++  for (const item of items) {
++    if (!item.next) continue;
++    const name = item.name;
++    if (name === dirty || !current[name] || current[name] !== original[name])
++      throw new Error("A project changed during review. Run Sync All again.");
++    const base = name + " · before sync";
++    let backup = base;
++    for (let n = 2; backup in current || backup in entries; n++)
++      backup = base + " " + n;
++    entries[backup] = current[name];
++    entries[name] = { slots: item.next };
++  }
++  return entries;
 +}
 diff --git a/src/utils/deck-checks.test.ts b/src/utils/deck-checks.test.ts
 new file mode 100644

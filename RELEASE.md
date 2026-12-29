@@ -1,7 +1,7 @@
-## Browse your Archidekt account
+## Sync All
 
-Choose **Decks → My Archidekt decks → Sign in to Archidekt**. Use your Archidekt username and password in the Windows prompt. Social sign-in is unsupported. The app sends credentials directly to Archidekt and never saves the password. Optional **Remember this session** protects the session token with Windows DPAPI for your user account. Sign in again when the session expires.
+Open **Decks → Saved projects → Sync All** to check every linked project. Expand any project for details, then choose **Apply all** to save eligible updates together. Cancel leaves saved projects unchanged.
 
-Search your public, unlisted and private decks by name or folder. Select several and choose **Import selected** to create separate local projects. Choose **Open** to edit or **Review sync** for an existing project. Sync only reads from Archidekt. The same session supports private links and startup checks.
+MPCFill fronts and backs stay with matching cards through printing and foil changes. Projects that would lose custom art are skipped for individual review. Unsaved edits, inaccessible sources and missing printings also prevent a project from updating. Unlinked projects and previous backups are excluded.
 
-**Sign out** removes the local session. Imported projects stay on this PC and may appear in project exports. Card printing IDs are sent to Scryfall for artwork. This integration uses an unofficial API and may change.
+Each updated project gets a separate **before sync** backup. Sync only reads from Archidekt. Private decks require an active session.
