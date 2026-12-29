@@ -218,12 +218,318 @@ index f14587c..7122b13 100644
          </form>
        </VStack>
      </VStack>
+diff --git a/src/components/Header/AccountDecks.tsx b/src/components/Header/AccountDecks.tsx
+new file mode 100644
+index 0000000..4e015f8
+--- /dev/null
++++ b/src/components/Header/AccountDecks.tsx
+@@ -0,0 +1,300 @@
++import { Button, HStack, Text, VStack, Input, Badge } from "@chakra-ui/react";
++import { useState, useRef, useEffect, useContext } from "react";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { loadDeck } from "@/hooks/useDeckLink";
++import { useSettingsStore } from "@/store/settingsStore";
++import {
++  accountRequest,
++  listAccount,
++  type RemoteDeck,
++  type Profile,
++} from "@/utils/account";
++import { projectLinks, type Link } from "@/utils/deck-checks";
++
++export function AccountDecks({
++  review,
++  close,
++  recheck,
++}: {
++  review: (link: Link) => void;
++  close: () => void;
++  recheck: () => void;
++}) {
++  const {
++    projects,
++    loadProject,
++    isProjectDirty,
++    isRendering,
++    isLoadingProject,
++  } = useContext(ImagesContext);
++  const links = projectLinks(projects).links.filter((l) => !l.backup);
++  const [profile, setProfile] = useState<Profile>();
++  const [remember, setRemember] = useState(false);
++  const [items, setItems] = useState<RemoteDeck[]>([]);
++  const [filter, setFilter] = useState("");
++  const [selected, setSelected] = useState<number[]>([]);
++  const [busy, setBusy] = useState("");
++  const [message, setMessage] = useState("");
++  const [errors, setErrors] = useState<string[]>([]);
++  const job = useRef<AbortController | null>(null);
++  async function run(
++    label: string,
++    work: (signal: AbortSignal) => Promise<void>,
++  ) {
++    if (job.current) return;
++    const task = new AbortController();
++    job.current = task;
++    setBusy(label);
++    setMessage("");
++    setErrors([]);
++    try {
++      await work(task.signal);
++    } catch (error) {
++      if (!task.signal.aborted)
++        setErrors([error instanceof Error ? error.message : "Request failed."]);
++    } finally {
++      if (job.current === task) {
++        job.current = null;
++        setBusy("");
++      }
++    }
++  }
++  function connect(action: string) {
++    void run(
++      action === "login" ? "Waiting for Windows sign-in…" : "Loading account…",
++      async (signal) => {
++        const p = await accountRequest<Profile>(
++          action + (action === "login" && remember ? "?remember=1" : ""),
++          signal,
++        );
++        signal.throwIfAborted();
++        setProfile(p);
++        setItems([]);
++        setSelected([]);
++        setFilter("");
++        if (action !== "status") recheck();
++        if (!p.username) return;
++        setBusy("Loading your decks…");
++        try {
++          const decks = await listAccount(signal);
++          signal.throwIfAborted();
++          setItems(decks);
++        } catch (e) {
++          if (!signal.aborted)
++            setProfile(await accountRequest<Profile>("status", signal));
++          throw e;
++        }
++      },
++    );
++  }
++  useEffect(() => {
++    connect("status");
++    return () => {
++      job.current?.abort();
++      job.current = null;
++    };
++  }, []);
++  function importSelected() {
++    void run("Starting import…", async (signal) => {
++      const failures: string[] = [];
++      let saved = 0;
++      for (const [i, id] of selected.entries()) {
++        signal.throwIfAborted();
++        const d = items.find((x) => x.id === id)!;
++        setBusy(`Importing ${i + 1} of ${selected.length} · ${d.name}`);
++        try {
++          const result = await loadDeck(String(id), signal);
++          signal.throwIfAborted();
++          if (result.missing) throw new Error(result.summary);
++          const store = useSettingsStore.getState();
++          if (
++            projectLinks(store.projects).links.some(
++              (l) => !l.backup && l.deck === String(id),
++            )
++          )
++            throw new Error("Already linked.");
++          let base = d.name.trim() || "Deck " + id;
++          if (/ · before sync(?: \d+)?$/.test(base)) base += " · " + id;
++          let name = base;
++          for (let n = 2; name in store.projects; n++)
++            name = base + " (" + n + ")";
++          store.importProjects({ [name]: { slots: result.slotItems } });
++          saved++;
++          setSelected((s) => s.filter((x) => x !== id));
++        } catch (e) {
++          signal.throwIfAborted();
++          const reason = e instanceof Error ? e.message : "Import failed";
++          failures.push(d.name + " · " + reason);
++          if (/limiting|rate limit/i.test(reason)) break;
++        }
++        if (i + 1 < selected.length)
++          await new Promise((resolve) => setTimeout(resolve, 650));
++      }
++      setErrors(failures);
++      setMessage(saved + " saved to Projects. Choose Open to start editing.");
++    });
++  }
++  const shown = items.filter((d) =>
++    (d.name + " " + d.parentFolderName + " " + d.id)
++      .toLowerCase()
++      .includes(filter.trim().toLowerCase()),
++  );
++  const disabled = !!busy || isRendering || isLoadingProject;
++  return (
++    <VStack align="stretch" gap="3">
++      {!profile?.username ? (
++        <>
++          <Text fontSize="sm">
++            Use your Archidekt username and password in the Windows prompt. Foil
++            Edition sends them directly to Archidekt and does not save your
++            password. Social login is unavailable.
++          </Text>
++          <label>
++            <input
++              type="checkbox"
++              checked={remember}
++              onChange={(e) => setRemember(e.target.checked)}
++            />{" "}
++            Remember this session on this Windows account
++          </label>
++          <Button
++            colorPalette="blue"
++            disabled={!!busy}
++            onClick={() => connect("login")}
++          >
++            Sign in to Archidekt
++          </Button>
++        </>
++      ) : (
++        <>
++          <HStack wrap="wrap">
++            <Text fontWeight="bold">{profile.username}</Text>
++            <Badge>{profile.remembered ? "Remembered" : "This session"}</Badge>
++            <Button
++              size="xs"
++              disabled={!!busy}
++              onClick={() => connect("status")}
++            >
++              Refresh list
++            </Button>
++            <Button
++              size="xs"
++              variant="outline"
++              disabled={!!busy}
++              onClick={() => connect("logout")}
++            >
++              Sign out
++            </Button>
++          </HStack>
++          <Text fontSize="xs" color="fg.muted">
++            Imports are saved locally as separate projects and stay on this PC
++            after sign-out. Sync reads from Archidekt only.
++          </Text>
++          <Input
++            placeholder="Search decks or folders"
++            value={filter}
++            onChange={(e) => setFilter(e.target.value)}
++          />
++          <HStack justify="space-between">
++            <Text fontSize="sm">
++              {shown.length} of {items.length} decks
++            </Text>
++            <Button
++              size="sm"
++              colorPalette="blue"
++              disabled={!selected.length || disabled}
++              onClick={importSelected}
++            >
++              Import selected ({selected.length})
++            </Button>
++          </HStack>
++        </>
++      )}
++      {busy && <Text role="status">{busy}</Text>}
++      {message && (
++        <Text role="status" color="green.fg">
++          {message}
++        </Text>
++      )}
++      {errors.map((e, i) => (
++        <Text key={i} role="alert" color="red.fg">
++          {e}
++        </Text>
++      ))}
++      {shown.map((d) => {
++        const matches = links.filter((l) => l.deck === String(d.id));
++        return (
++          <VStack
++            key={d.id}
++            align="stretch"
++            borderTopWidth="1px"
++            pt="2"
++            gap="1"
++          >
++            <HStack>
++              <label
++                style={{ overflowWrap: "anywhere", flex: 1, fontWeight: 600 }}
++              >
++                {!matches.length && (
++                  <input
++                    type="checkbox"
++                    checked={selected.includes(d.id)}
++                    disabled={disabled}
++                    onChange={(e) =>
++                      setSelected(
++                        e.target.checked
++                          ? [...selected, d.id]
++                          : selected.filter((id) => id !== d.id),
++                      )
++                    }
++                  />
++                )}{" "}
++                {d.name}
++              </label>
++              <Badge>
++                {d.private ? "Private" : d.unlisted ? "Unlisted" : "Public"}
++              </Badge>
++            </HStack>
++            <Text fontSize="xs" color="fg.muted">
++              {d.size} cards · #{d.id}
++              {d.parentFolderName ? " · " + d.parentFolderName : ""}
++            </Text>
++            {matches.map((l) => (
++              <HStack key={l.project} wrap="wrap">
++                <Text fontSize="sm" flex="1">
++                  {l.project}
++                </Text>
++                <Button
++                  size="xs"
++                  disabled={disabled}
++                  onClick={() => {
++                    if (
++                      isProjectDirty &&
++                      !window.confirm(
++                        "Discard unsaved changes and open " + l.project + "?",
++                      )
++                    )
++                      return;
++                    void loadProject(l.project);
++                    close();
++                  }}
++                >
++                  Open
++                </Button>
++                <Button
++                  size="xs"
++                  variant="outline"
++                  disabled={disabled}
++                  onClick={() => review(l)}
++                >
++                  Review sync
++                </Button>
++              </HStack>
++            ))}
++          </VStack>
++        );
++      })}
++    </VStack>
++  );
++}
 diff --git a/src/components/Header/DeckChecks.tsx b/src/components/Header/DeckChecks.tsx
 new file mode 100644
-index 0000000..b0173d1
+index 0000000..248ef6d
 --- /dev/null
 +++ b/src/components/Header/DeckChecks.tsx
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,349 @@
 +import { Button, HStack, Text, VStack, Badge } from "@chakra-ui/react";
 +import { useContext, useEffect, useMemo, useRef, useState } from "react";
 +
@@ -249,6 +555,7 @@ index 0000000..b0173d1
 +} from "@/utils/deck-checks";
 +
 +import { DeckSync } from "../Sidebar/DeckSync";
++import { AccountDecks } from "./AccountDecks";
 +
 +export function DeckChecks() {
 +  const {
@@ -262,6 +569,7 @@ index 0000000..b0173d1
 +  } = useContext(ImagesContext);
 +  const { links, unlinked } = useMemo(() => projectLinks(projects), [projects]);
 +  const [results, setResults] = useState(new Map<string, ReadResult>());
++  const [browse, setBrowse] = useState(false);
 +  const [open, setOpen] = useState(false);
 +  const [running, setRunning] = useState(false);
 +  const [checked, setChecked] = useState("");
@@ -433,7 +741,6 @@ index 0000000..b0173d1
 +      </VStack>
 +    );
 +  }
-+  if (!links.length && !unlinked.length) return null;
 +  const ready =
 +    review &&
 +    activeProjectName === review.project &&
@@ -464,72 +771,102 @@ index 0000000..b0173d1
 +      >
 +        <DialogContent>
 +          <DialogHeader>
-+            <DialogTitle>Archidekt deck checks</DialogTitle>
++            <DialogTitle>Archidekt</DialogTitle>
 +          </DialogHeader>
-+          <DialogBody>
-+            <Text fontSize="sm" color="fg.muted">
-+              {running
-+                ? "Checking " + complete + " of " + total + " deck links…"
-+                : checked
-+                  ? "Last scan at " + checked
-+                  : "Compare saved projects with Archidekt."}
-+            </Text>
-+            <Text fontSize="sm">
-+              {changes} {changes === 1 ? "needs sync" : "need sync"} ·{" "}
-+              {failures} unavailable ·{" "}
-+              {main.filter((l) => l.status === "current").length} in sync
-+            </Text>
-+            {main.map(row)}
-+            {!!unlinked.length && (
-+              <details style={{ marginTop: 12 }}>
-+                <summary>Unlinked projects ({unlinked.length})</summary>
-+                <Text fontSize="sm">
-+                  Open the project and choose Link existing deck to enable
-+                  checking.
-+                </Text>
-+                {unlinked.map((p) => (
-+                  <Text key={p}>{p}</Text>
-+                ))}
-+              </details>
-+            )}
-+            {!!backups.length && (
-+              <details style={{ marginTop: 12 }}>
-+                <summary>Backup comparisons ({backups.length})</summary>
-+                <Text fontSize="sm">
-+                  Backups are checked but excluded from notifications.
-+                </Text>
-+                {backups.map(row)}
-+              </details>
-+            )}
-+            <Text fontSize="xs" color="fg.muted" mt="4">
-+              Checks compare saved cards, quantities, printings and finishes.
-+              Save your changes after syncing. Public and unlisted links work
-+              when accessible without signing in.
-+            </Text>
-+          </DialogBody>
-+          <DialogFooter flexWrap="wrap" justifyContent="space-between">
-+            <label style={{ fontSize: 14 }}>
-+              <input
-+                type="checkbox"
-+                checked={automatic}
-+                onChange={(e) => {
-+                  setAutomatic(e.target.checked);
-+                  localStorage.setItem(
-+                    "foil.checkDecks",
-+                    e.target.checked ? "on" : "off",
-+                  );
-+                }}
-+              />{" "}
-+              Check on startup
-+            </label>
++          <HStack px="6" pb="3">
 +            <Button
 +              size="sm"
-+              disabled={running || !total}
-+              onClick={() => void checkAll()}
++              variant={browse ? "outline" : "solid"}
++              onClick={() => setBrowse(false)}
 +            >
-+              Check all
++              Saved projects
 +            </Button>
-+          </DialogFooter>
++            <Button
++              size="sm"
++              variant={browse ? "solid" : "outline"}
++              onClick={() => setBrowse(true)}
++            >
++              My Archidekt decks
++            </Button>
++          </HStack>
++          <DialogBody>
++            {browse && open ? (
++              <AccountDecks
++                review={choose}
++                close={() => setOpen(false)}
++                recheck={() => {
++                  if (!controller.current) void checkAll();
++                }}
++              />
++            ) : (
++              <>
++                <Text fontSize="sm" color="fg.muted">
++                  {running
++                    ? "Checking " + complete + " of " + total + " deck links…"
++                    : checked
++                      ? "Last scan at " + checked
++                      : "Choose My Archidekt decks to sign in and import, or check your saved projects here."}
++                </Text>
++                <Text fontSize="sm">
++                  {changes} {changes === 1 ? "needs sync" : "need sync"} ·{" "}
++                  {failures} unavailable ·{" "}
++                  {main.filter((l) => l.status === "current").length} in sync
++                </Text>
++                {main.map(row)}
++                {!!unlinked.length && (
++                  <details style={{ marginTop: 12 }}>
++                    <summary>Unlinked projects ({unlinked.length})</summary>
++                    <Text fontSize="sm">
++                      Open the project and choose Link existing deck to enable
++                      checking.
++                    </Text>
++                    {unlinked.map((p) => (
++                      <Text key={p}>{p}</Text>
++                    ))}
++                  </details>
++                )}
++                {!!backups.length && (
++                  <details style={{ marginTop: 12 }}>
++                    <summary>Backup comparisons ({backups.length})</summary>
++                    <Text fontSize="sm">
++                      Backups are checked but excluded from notifications.
++                    </Text>
++                    {backups.map(row)}
++                  </details>
++                )}
++                <Text fontSize="xs" color="fg.muted" mt="4">
++                  Checks compare saved cards, quantities, printings and
++                  finishes. Save your changes after syncing. Sign in under My
++                  Archidekt decks to check private decks.
++                </Text>
++              </>
++            )}
++          </DialogBody>
++          {!browse && (
++            <DialogFooter flexWrap="wrap" justifyContent="space-between">
++              <label style={{ fontSize: 14 }}>
++                <input
++                  type="checkbox"
++                  checked={automatic}
++                  onChange={(e) => {
++                    setAutomatic(e.target.checked);
++                    localStorage.setItem(
++                      "foil.checkDecks",
++                      e.target.checked ? "on" : "off",
++                    );
++                  }}
++                />{" "}
++                Check on startup
++              </label>
++              <Button
++                size="sm"
++                disabled={running || !total}
++                onClick={() => void checkAll()}
++              >
++                Check all
++              </Button>
++            </DialogFooter>
++          )}
 +          <DialogCloseTrigger />
 +        </DialogContent>
 +      </DialogRoot>
@@ -567,7 +904,7 @@ index 9a58612..fa60f03 100644
            <SocialLinks />
          </HStack>
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..f19f043 100644
+index 5484f0b..46d3be7 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -609,7 +946,7 @@ index 5484f0b..f19f043 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 1.6 · Updates"}
++            : "Foil 1.7 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -1213,10 +1550,10 @@ index ebaf1bf..4f51f42 100644
  export const TITLE_BAR_ID = "app-title-bar";
 diff --git a/src/hooks/useDeckLink.ts b/src/hooks/useDeckLink.ts
 new file mode 100644
-index 0000000..06db0ad
+index 0000000..5e89e3a
 --- /dev/null
 +++ b/src/hooks/useDeckLink.ts
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,134 @@
 +import { useContext, useRef, useState } from "react";
 +
 +import { toaster } from "@/components/ui/toaster";
@@ -1224,6 +1561,7 @@ index 0000000..06db0ad
 +import { ImagesContext, type SlotInputData } from "@/context/ImagesContext";
 +import { FOIL_DESKTOP } from "@/desktop/window";
 +import { scryfallClient } from "@/queries/scryfallClient";
++import { accountHeaders } from "@/utils/account";
 +import {
 +  archidektID,
 +  assemble,
@@ -1234,7 +1572,7 @@ index 0000000..06db0ad
 +export async function loadDeck(id: string, signal: AbortSignal) {
 +  const r = await fetch("/native/archidekt/" + id, {
 +    method: "POST",
-+    headers: { "X-Foil-Action": "1" },
++    headers: accountHeaders(),
 +    signal,
 +  });
 +  if (!r.ok) throw new Error((await r.text()).trim());
@@ -1582,6 +1920,55 @@ index 8ce02f8..0ba116b 100644
            return await invoke<unknown>("mpcfill_request", {
              baseUrl: serverUrl,
              endpoint,
+diff --git a/src/utils/account.ts b/src/utils/account.ts
+new file mode 100644
+index 0000000..0924991
+--- /dev/null
++++ b/src/utils/account.ts
+@@ -0,0 +1,43 @@
++export function accountHeaders() {
++  const key = (globalThis as unknown as Window & { __FOIL_SESSION__?: string })
++    .__FOIL_SESSION__;
++  return { "X-Foil-Action": "1", ...(key ? { "X-Foil-Session": key } : {}) };
++}
++export type RemoteDeck = {
++  id: number;
++  name: string;
++  size: number;
++  private: boolean;
++  unlisted: boolean;
++  parentFolderName: string;
++};
++export type Profile = { username: string; remembered: boolean };
++export async function accountRequest<T>(
++  path: string,
++  signal: AbortSignal,
++): Promise<T> {
++  const r = await fetch("/native/account/" + path, {
++    method: "POST",
++    headers: accountHeaders(),
++    signal,
++  });
++  if (!r.ok)
++    throw new Error((await r.text()).trim() || "Unable to reach Archidekt.");
++  return r.json();
++}
++export async function listAccount(signal: AbortSignal) {
++  const decks = new Map<number, RemoteDeck>();
++  for (let page = 1; ; page++) {
++    const result = await accountRequest<{ more: boolean; decks: RemoteDeck[] }>(
++      "decks?page=" + page,
++      signal,
++    );
++    const before = decks.size;
++    result.decks.forEach((d) => decks.set(d.id, d));
++    if (!result.more) return Array.from(decks.values());
++    if (before === decks.size)
++      throw new Error("Archidekt returned a repeated page. Try refreshing.");
++    await new Promise((resolve) => setTimeout(resolve, 450));
++    signal.throwIfAborted();
++  }
++}
 diff --git a/src/utils/archidekt.test.ts b/src/utils/archidekt.test.ts
 new file mode 100644
 index 0000000..e21e261
@@ -1852,11 +2239,12 @@ index 0000000..c84eb73
 +});
 diff --git a/src/utils/deck-checks.ts b/src/utils/deck-checks.ts
 new file mode 100644
-index 0000000..32dc9f5
+index 0000000..6d6ddab
 --- /dev/null
 +++ b/src/utils/deck-checks.ts
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,122 @@
 +import type { ProjectsMap, SlotInputData } from "@/context/ImagesContext";
++import { accountHeaders } from "@/utils/account";
 +
 +import type { Deck } from "./archidekt";
 +
@@ -1946,7 +2334,7 @@ index 0000000..32dc9f5
 +      if (!/^[1-9]\d{0,15}$/.test(id)) throw new Error("Invalid deck ID");
 +      const response = await fetch("/native/archidekt/" + id, {
 +        method: "POST",
-+        headers: { "X-Foil-Action": "1" },
++        headers: accountHeaders(),
 +        signal,
 +      });
 +      if (response.status === 429) {

@@ -103,17 +103,34 @@ func archidekt(w http.ResponseWriter, r *http.Request) {
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://archidekt.com/api/decks/"+id+"/", nil)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "PrintMyProxy-Foil/1.6 (+https://github.com/shane1762/PrintMyProxy-Foil)")
+	req.Header.Set("User-Agent", "PrintMyProxy-Foil/1.7 (+https://github.com/shane1762/PrintMyProxy-Foil)")
+	var s session
+	if authorizedApp(r) {
+		s = currentSession()
+		if s.Token != "" {
+			req.Header.Set("Authorization", "JWT "+s.Token)
+		}
+	}
 	res, e := upstream.Do(req)
 	if e != nil {
 		http.Error(w, "Could not reach Archidekt. Check your connection or paste a text export.", 502)
 		return
 	}
+	if s.Token != "" && res.StatusCode == 401 {
+		res.Body.Close()
+		expire(s)
+		req.Header.Del("Authorization")
+		res, e = upstream.Do(req)
+		if e != nil {
+			http.Error(w, "Cannot reach Archidekt.", 502)
+			return
+		}
+	}
 	defer res.Body.Close()
 	switch res.StatusCode {
 	case 200:
 	case 401, 403, 404:
-		http.Error(w, "Deck unavailable. Check the URL and make sure it opens while signed out of Archidekt.", 404)
+		http.Error(w, "Deck unavailable. Check the URL or sign in through Decks for private access.", 404)
 		return
 	case 429:
 		http.Error(w, "Archidekt is limiting requests. Wait a moment and try again.", 429)
