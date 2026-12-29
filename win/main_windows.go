@@ -49,7 +49,7 @@ func main() {
 	defer ln.Close()
 	server := &http.Server{Handler: handler(), ReadHeaderTimeout: 5 * time.Second}
 	defer server.Close()
-	w := wv.NewWithOptions(wv.WebViewOptions{DataPath: filepath.Join(os.Getenv("LOCALAPPDATA"), "PrintMyProxyFoil", "Profile"), AutoFocus: true, WindowOptions: wv.WindowOptions{Title: "Print My Proxy  •  Foil Edition 1.4", IconId: 1, Width: 1180, Height: 760, Center: true}})
+	w := wv.NewWithOptions(wv.WebViewOptions{DataPath: filepath.Join(os.Getenv("LOCALAPPDATA"), "PrintMyProxyFoil", "Profile"), AutoFocus: true, WindowOptions: wv.WindowOptions{Title: "Print My Proxy  •  Foil Edition 1.5", IconId: 1, Width: 1180, Height: 760, Center: true}})
 	if w == nil {
 		alert("Please install the Microsoft Edge WebView2 Evergreen runtime and reopen the app.")
 		return

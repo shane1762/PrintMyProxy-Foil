@@ -17,6 +17,7 @@ type archCategory struct {
 	IncludedInDeck *bool
 }
 type archEntry struct {
+	ID         int64
 	Quantity   int
 	Categories []string
 	Modifier   string
@@ -27,23 +28,27 @@ type archEntry struct {
 	}
 }
 type archDeck struct {
+	Name                         string
 	Cards                        []archEntry
 	Categories                   []archCategory
 	CustomCards                  []json.RawMessage
 	IntentionallySkippedCardData bool
 }
 type printing struct {
+	Entry    int64
 	ID, Name string
 	Quantity int
 	Foil     bool
 }
 type deckResult struct {
+	Title                 string
 	Cards                 []printing
 	Excluded, Unsupported int
 }
 
 func (d archDeck) importable() (deckResult, error) {
 	var out deckResult
+	out.Title = d.Name
 	if d.IntentionallySkippedCardData {
 		return out, errors.New("Archidekt did not return all card data. Try a text export instead.")
 	}
@@ -82,7 +87,7 @@ entries:
 			out.Unsupported += c.Quantity
 			continue
 		}
-		out.Cards = append(out.Cards, printing{strings.ToLower(c.Card.UID), c.Card.OracleCard.Name, c.Quantity, foil})
+		out.Cards = append(out.Cards, printing{c.ID, strings.ToLower(c.Card.UID), c.Card.OracleCard.Name, c.Quantity, foil})
 	}
 	if len(out.Cards) == 0 {
 		return out, errors.New("No printable main-deck cards found. Check deck visibility, categories and printings.")
@@ -98,7 +103,7 @@ func archidekt(w http.ResponseWriter, r *http.Request) {
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://archidekt.com/api/decks/"+id+"/", nil)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "PrintMyProxy-Foil/1.4 (+https://github.com/shane1762/PrintMyProxy-Foil)")
+	req.Header.Set("User-Agent", "PrintMyProxy-Foil/1.5 (+https://github.com/shane1762/PrintMyProxy-Foil)")
 	res, e := upstream.Do(req)
 	if e != nil {
 		http.Error(w, "Could not reach Archidekt. Check your connection or paste a text export.", 502)

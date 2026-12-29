@@ -219,21 +219,25 @@ index f14587c..7122b13 100644
        </VStack>
      </VStack>
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..4fb3535 100644
+index 5484f0b..5c2a6f7 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
-@@ -5,7 +5,9 @@ import { LuDownload } from "react-icons/lu";
+@@ -1,11 +1,13 @@
+ import { Button } from "@chakra-ui/react";
+ import { useMutation, useQuery } from "@tanstack/react-query";
++import { useContext } from "react";
+ import { LuDownload } from "react-icons/lu";
+ 
  import { toaster } from "@/components/ui/toaster";
  
++import { ImagesContext } from "@/context/ImagesContext";
  import { checkForUpdate, installUpdate } from "@/desktop/updater";
 -import { IS_DESKTOP } from "@/desktop/window";
-+import { useContext } from "react";
-+import { ImagesContext } from "@/context/ImagesContext";
 +import { FOIL_DESKTOP, IS_DESKTOP } from "@/desktop/window";
  
  /**
   * Shows nothing until the desktop app finds a newer release, then offers to
-@@ -34,6 +36,21 @@ export const UpdateButton = () => {
+@@ -34,6 +36,30 @@ export const UpdateButton = () => {
      },
    });
  
@@ -241,14 +245,23 @@ index 5484f0b..4fb3535 100644
 +  const { data: state } = useQuery({
 +    queryKey: ["foil", "updates"],
 +    enabled: FOIL_DESKTOP,
-+    queryFn: async () => (await (await fetch("/native/status")).json()) as {Phase: string},
++    queryFn: async () =>
++      (await (await fetch("/native/status")).json()) as { Phase: string },
 +    refetchInterval: 3000,
 +  });
 +  if (FOIL_DESKTOP) {
 +    return (
-+      <Button size="xs" variant="outline" data-foil-dirty={String(isProjectDirty)}
-+        onClick={() => window.dispatchEvent(new Event("foil-updates"))}>
-+        {state?.Phase === "ready" ? "Restart to update" : state?.Phase === "downloading" ? "Downloading…" : "Foil 1.4 · Updates"}
++      <Button
++        size="xs"
++        variant="outline"
++        data-foil-dirty={String(isProjectDirty)}
++        onClick={() => window.dispatchEvent(new Event("foil-updates"))}
++      >
++        {state?.Phase === "ready"
++          ? "Restart to update"
++          : state?.Phase === "downloading"
++            ? "Downloading…"
++            : "Foil 1.5 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -332,27 +345,341 @@ index e0e7075..ff55e14 100644
        ? "mpcfill"
        : "scryfall",
    );
+diff --git a/src/components/Sidebar/DeckSync.tsx b/src/components/Sidebar/DeckSync.tsx
+new file mode 100644
+index 0000000..81b8abe
+--- /dev/null
++++ b/src/components/Sidebar/DeckSync.tsx
+@@ -0,0 +1,277 @@
++import { Button, Input, Text, VStack } from "@chakra-ui/react";
++import { useContext, useRef, useState } from "react";
++
++import {
++  DialogRoot,
++  DialogContent,
++  DialogHeader,
++  DialogTitle,
++  DialogBody,
++  DialogFooter,
++  DialogCloseTrigger,
++} from "@/components/ui/dialog";
++import { toaster } from "@/components/ui/toaster";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { loadDeck } from "@/hooks/useDeckLink";
++import { useSettingsStore } from "@/store/settingsStore";
++import { archidektID } from "@/utils/archidekt";
++import { planSync } from "@/utils/sync-deck";
++
++export function DeckSync() {
++  const {
++    sortedSlots,
++    slots,
++    applySync,
++    isLoadingProject,
++    isRendering,
++    activeProjectName,
++    isProjectDirty,
++    saveProject,
++  } = useContext(ImagesContext);
++  const decks = new Map(
++    sortedSlots.flatMap((s) =>
++      s.source ? [[s.source.deck, s.source.title] as const] : [],
++    ),
++  );
++  const [open, setOpen] = useState(false);
++  const [url, setUrl] = useState("");
++  const [link, setLink] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState("");
++  const [plan, setPlan] = useState<ReturnType<typeof planSync>>();
++  const original = useRef(slots);
++  const request = useRef<AbortController | null>(null);
++  function saveLinked() {
++    const base = [...decks.values()][0]?.trim() || "Linked deck";
++    const projects = useSettingsStore.getState().projects;
++    let name = base;
++    for (let n = 2; projects[name]; n++) name = base + " " + n;
++    void saveProject(name);
++  }
++  function close() {
++    request.current?.abort();
++    request.current = null;
++    setBusy(false);
++    setOpen(false);
++    setPlan(undefined);
++    setError("");
++    setUrl("");
++  }
++  async function preview(id: string, legacy: boolean) {
++    if (!id || (legacy && decks.has(id))) {
++      setError("Enter an Archidekt deck link that isn't already linked.");
++      return;
++    }
++    const controller = new AbortController();
++    request.current = controller;
++    original.current = slots;
++    setError("");
++    setBusy(true);
++    try {
++      const result = await loadDeck(id, controller.signal);
++      if (controller.signal.aborted) return;
++      if (result.missing)
++        throw new Error(
++          "Refresh stopped to avoid losing cards. " + result.summary,
++        );
++      setPlan(planSync(sortedSlots, result.slotItems, id, legacy));
++    } catch (e) {
++      if (!controller.signal.aborted)
++        setError(e instanceof Error ? e.message : "Could not load this deck.");
++    } finally {
++      if (request.current === controller) setBusy(false);
++    }
++  }
++  function apply() {
++    if (!plan || original.current !== slots) return;
++    const base = (activeProjectName || plan.title) + " · before sync";
++    const projects = useSettingsStore.getState().projects;
++    let backup = base;
++    for (let n = 2; projects[backup]; n++) backup = base + " " + n;
++    applySync(plan.next, backup);
++    close();
++    toaster.create({
++      type: "success",
++      title: "Deck refreshed",
++      description:
++        "Previous layout saved in Projects as " +
++        backup +
++        ". Save the refreshed project to keep it.",
++      duration: 8500,
++    });
++  }
++  if (!sortedSlots.length) return null;
++  return (
++    <VStack align="stretch" width="full" gap="2">
++      {[...decks].map(([id, title]) => (
++        <div key={id}>
++          <Text fontSize="xs" truncate title={title}>
++            {title}
++          </Text>
++          <Button
++            size="xs"
++            variant="outline"
++            disabled={isLoadingProject || isRendering}
++            onClick={() => {
++              setOpen(true);
++              setLink(false);
++              void preview(id, false);
++            }}
++          >
++            Refresh from Archidekt
++          </Button>
++        </div>
++      ))}
++      {sortedSlots.some((s) => !s.source && s.front) && (
++        <Button
++          size="xs"
++          variant="outline"
++          onClick={() => {
++            setLink(true);
++            setOpen(true);
++          }}
++        >
++          Link existing deck
++        </Button>
++      )}
++      {decks.size > 0 &&
++        (activeProjectName && isProjectDirty ? (
++          <Button
++            size="xs"
++            colorPalette="accent"
++            onClick={() => void saveProject(activeProjectName)}
++          >
++            Save changes to project
++          </Button>
++        ) : activeProjectName ? (
++          <Text fontSize="xs" color="fg.muted">
++            Saved · {activeProjectName}
++          </Text>
++        ) : (
++          <Button
++            size="xs"
++            colorPalette="accent"
++            disabled={isLoadingProject || isRendering}
++            onClick={saveLinked}
++          >
++            Save linked project
++          </Button>
++        ))}
++      <DialogRoot
++        open={open}
++        onOpenChange={(e) => {
++          if (!e.open) close();
++        }}
++        scrollBehavior="inside"
++      >
++        <DialogContent>
++          <DialogHeader>
++            <DialogTitle>
++              {link ? "Link existing deck" : "Refresh from Archidekt"}
++            </DialogTitle>
++          </DialogHeader>
++          <DialogBody>
++            {link && !plan && (
++              <VStack align="stretch">
++                <Text>
++                  Match existing cards by printing, card name or MPCFill search.
++                  Unmatched cards stay in your project. Review the list for
++                  duplicates.
++                </Text>
++                <Input
++                  placeholder="https://archidekt.com/decks/…"
++                  value={url}
++                  onChange={(e) => setUrl(e.target.value)}
++                  disabled={busy}
++                />
++              </VStack>
++            )}
++            {busy && (
++              <Text role="status">Checking the latest deck and printings…</Text>
++            )}
++            {error && (
++              <Text role="alert" color="fg.error">
++                {error}
++              </Text>
++            )}
++            {plan && (
++              <VStack align="stretch" gap="3">
++                <Text fontWeight="bold">{plan.title}</Text>
++                <Text>
++                  {plan.added} added · {plan.removed} removed · {plan.updated}{" "}
++                  {link ? "linked" : "updated"}
++                </Text>
++                <Text color="teal.400">
++                  {plan.preserved}{" "}
++                  {plan.preserved === 1 ? "card keeps" : "cards keep"} custom
++                  artwork
++                </Text>
++                {!plan.changed && <Text>Already in sync.</Text>}
++                {!!plan.unmatched && (
++                  <Text color="orange.400">
++                    {plan.unmatched} unmatched{" "}
++                    {plan.unmatched === 1 ? "card" : "cards"} will stay
++                    unlinked. Check for duplicates.
++                  </Text>
++                )}
++                {!!plan.removedCustom && (
++                  <Text color="orange.400">
++                    {plan.removedCustom} removed{" "}
++                    {plan.removedCustom === 1 ? "copy has" : "copies have"}{" "}
++                    custom art. You can recover them in the backup.
++                  </Text>
++                )}
++                {plan.changed && (
++                  <>
++                    <div style={{ maxHeight: "32vh", overflowY: "auto" }}>
++                      {plan.changes.map((line, i) => (
++                        <Text fontSize="sm" key={i}>
++                          {line}
++                        </Text>
++                      ))}
++                    </div>
++                    <Text fontSize="sm">
++                      A copy of your current layout will be saved in Projects
++                      before applying changes. Archidekt stays unchanged.
++                    </Text>
++                  </>
++                )}
++                {original.current !== slots && (
++                  <Text color="fg.error">
++                    The project changed. Close and refresh again.
++                  </Text>
++                )}
++              </VStack>
++            )}
++          </DialogBody>
++          <DialogFooter>
++            <Button variant="outline" onClick={close}>
++              {plan && !plan.changed ? "Done" : "Cancel"}
++            </Button>
++            {link && !plan && (
++              <Button
++                disabled={busy}
++                onClick={() => void preview(archidektID(url) || "", true)}
++              >
++                Preview link
++              </Button>
++            )}
++            {plan?.changed && (
++              <Button
++                colorPalette="accent"
++                disabled={
++                  original.current !== slots || isLoadingProject || isRendering
++                }
++                onClick={apply}
++              >
++                {link ? "Apply link" : "Apply changes"}
++              </Button>
++            )}
++          </DialogFooter>
++          <DialogCloseTrigger />
++        </DialogContent>
++      </DialogRoot>
++    </VStack>
++  );
++}
+diff --git a/src/components/Sidebar/Sidebar.tsx b/src/components/Sidebar/Sidebar.tsx
+index 0ca785b..e1d6814 100644
+--- a/src/components/Sidebar/Sidebar.tsx
++++ b/src/components/Sidebar/Sidebar.tsx
+@@ -27,6 +27,7 @@ import {
+ 
+ import { DecklistDialog } from "../DecklistDialog";
+ import { Tooltip } from "../ui/tooltip";
++import { DeckSync } from "./DeckSync";
+ import { ImageUploader } from "./ImageUploader";
+ import { SettingsForm } from "./SettingsForm";
+ 
+@@ -50,6 +51,7 @@ const SidebarContent = (props: StackProps) => (
+           </Link>
+         </DialogTrigger>
+       </DecklistDialog>
++      <DeckSync />
+     </VStack>
+     <SettingsForm />
+   </VStack>
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
-index c6be4ba..cd4c39a 100644
+index c6be4ba..d724f2b 100644
 --- a/src/context/ImagesContext.ts
 +++ b/src/context/ImagesContext.ts
-@@ -32,6 +32,7 @@ export type EmptyImageData = {
+@@ -31,7 +31,17 @@ export type EmptyImageData = {
+ 
  export type ImageData = GoogleImageData | LocalImageData | ScryfallImageData;
  
++export type DeckSource = {
++  deck: string;
++  title: string;
++  entry: string;
++  printing: string;
++  oracle: string;
++  name: string;
++};
  export type SlotInputData = {
++  source?: DeckSource;
 +  isFoil?: boolean;
    front: ImageData | null;
    back: ImageData | null;
  };
-@@ -51,6 +52,7 @@ export type Image = BaseImage & ImageData;
+@@ -51,6 +61,8 @@ export type Image = BaseImage & ImageData;
  export type PossiblyEmptyImage = BaseImage & (ImageData | EmptyImageData);
  
  export type CardSlot = {
++  source?: DeckSource;
 +  isFoil?: boolean;
    id: string;
    front: Image | null;
    back: Image | null;
-@@ -95,7 +97,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
+@@ -95,7 +107,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
  };
  
  export const getSortedSlots = (slots: CardSlotsMap): CardSlot[] => {
@@ -364,17 +691,34 @@ index c6be4ba..cd4c39a 100644
  };
  
  export const getFronts = (slots: CardSlotsMap): Image[] => {
+@@ -179,6 +194,7 @@ export type ImagesContextValue = {
+   onInsertEmptySlot: (position: number) => void;
+   onError: (image: FailedImage) => void;
+   onRemove: (uuid: string) => void;
++  applySync: (data: SlotInputData[], backup: string) => void;
+   onClear: (uuids?: string[]) => void;
+   onClearErrors: () => void;
+   projects: ProjectsMap;
+@@ -212,6 +228,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
+   onMoveSlotToAbsoluteIndex: () => {},
+   onError: () => {},
+   onRemove: () => {},
++  applySync: () => {},
+   onClear: () => {},
+   onClearErrors: () => {},
+   projects: {},
 diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
-index 179d583..451ddd9 100644
+index 179d583..4d05a52 100644
 --- a/src/context/ImagesProvider.tsx
 +++ b/src/context/ImagesProvider.tsx
-@@ -237,7 +237,13 @@ export const ImagesProvider = (
+@@ -237,7 +237,14 @@ export const ImagesProvider = (
        const slotId = nanoid();
        const front = item.front ? { ...item.front, uuid: slotId } : null;
        const back = item.back ? { ...item.back, uuid: `${slotId}:back` } : null;
 -      return { id: slotId, front, back, position: 0 } satisfies CardSlot;
 +      return {
 +        id: slotId,
++        source: item.source,
 +        isFoil: item.isFoil,
 +        front,
 +        back,
@@ -383,7 +727,7 @@ index 179d583..451ddd9 100644
      });
  
      // Trigger all downloads OUTSIDE the state updater. React may invoke state
-@@ -284,6 +290,10 @@ export const ImagesProvider = (
+@@ -284,6 +291,10 @@ export const ImagesProvider = (
    ) => {
      onAddSlots(
        data.map((item) => ({
@@ -394,22 +738,83 @@ index 179d583..451ddd9 100644
          front: item,
          back: null,
        })),
-@@ -589,6 +599,7 @@ export const ImagesProvider = (
+@@ -589,6 +600,8 @@ export const ImagesProvider = (
      return current.some((slot, i) => {
        const s = saved.slots[i];
        if (
++        JSON.stringify(slot.source) !== JSON.stringify(s.source) ||
 +        !!slot.isFoil !== !!s.isFoil ||
          imageKey(slot.front) !== imageKey(s.front) ||
          imageKey(slot.back) !== imageKey(s.back)
        )
-@@ -652,6 +663,7 @@ export const ImagesProvider = (
+@@ -649,9 +662,59 @@ export const ImagesProvider = (
+     };
+   }, [isProjectDirty]);
+ 
++  const applySync = (data: SlotInputData[], backup: string) => {
++    const before = getSortedSlots(slots).map(
++      ({ front, back, isFoil, source }) => ({ front, back, isFoil, source }),
++    );
++    useSettingsStore.getState().importProjects({ [backup]: { slots: before } });
++    // Reuse unchanged images and their download IDs. Only new or replaced faces need work.
++
++    const next: CardSlot[] = data.map((item, position) => {
++      const old = [item.front, item.back]
++        .map((image) =>
++          image && "uuid" in image && typeof image.uuid === "string"
++            ? slots.get(image.uuid.replace(/:back$/, ""))
++            : undefined,
++        )
++        .find(Boolean);
++      const id = old?.id ?? nanoid();
++      function face(side: "front" | "back"): Image | null {
++        const image = item[side];
++        if (!image) return null;
++        if (old && old[side] === image) {
++          const existing = old[side]!;
++
++          return existing;
++        }
++        if (old?.[side]) cancelReplacedDownloads(old[side].uuid);
++        const value = { ...image, uuid: id + (side === "back" ? ":back" : "") };
++        if ("file" in value) void loadLocalImage(value);
++        else void downloadImage(value);
++        return value;
++      }
++      return {
++        id,
++        front: face("front"),
++        back: face("back"),
++        position,
++        source: item.source,
++        isFoil: item.isFoil,
++      };
++    });
++    const retained = new Set(next.map((s) => s.id));
++    for (const slot of slots.values()) {
++      if (retained.has(slot.id)) continue;
++      if (slot.front) cancelReplacedDownloads(slot.front.uuid);
++      if (slot.back) cancelReplacedDownloads(slot.back.uuid);
++    }
++    setSlots(toSlotMap(next));
++  };
++
    const saveProject = async (name: string) => {
      const currentSlots = getSortedSlots(slots);
      const projectSlots: SlotInputData[] = currentSlots.map((slot) => ({
++      source: slot.source,
 +      isFoil: slot.isFoil,
        front: slot.front,
        back: slot.back,
      }));
+@@ -759,6 +822,7 @@ export const ImagesProvider = (
+     onClear,
+     onRemove,
+     onAdd,
++    applySync,
+     onAddSlots,
+     onAddBack,
+     onAddBackToSlots,
 diff --git a/src/context/SettingsContext.ts b/src/context/SettingsContext.ts
 index 5bb33ae..4ffe9ea 100644
 --- a/src/context/SettingsContext.ts
@@ -440,15 +845,15 @@ index ebaf1bf..4f51f42 100644
  export const TITLE_BAR_ID = "app-title-bar";
 diff --git a/src/hooks/useDeckLink.ts b/src/hooks/useDeckLink.ts
 new file mode 100644
-index 0000000..65e9250
+index 0000000..f402354
 --- /dev/null
 +++ b/src/hooks/useDeckLink.ts
-@@ -0,0 +1,119 @@
-+import { useRef, useState } from "react";
+@@ -0,0 +1,129 @@
++import { useContext, useRef, useState } from "react";
 +
 +import { toaster } from "@/components/ui/toaster";
 +
-+import type { SlotInputData } from "@/context/ImagesContext";
++import { ImagesContext, type SlotInputData } from "@/context/ImagesContext";
 +import { FOIL_DESKTOP } from "@/desktop/window";
 +import { scryfallClient } from "@/queries/scryfallClient";
 +import {
@@ -458,7 +863,7 @@ index 0000000..65e9250
 +  type Print,
 +} from "@/utils/archidekt";
 +
-+async function load(id: string, signal: AbortSignal) {
++export async function loadDeck(id: string, signal: AbortSignal) {
 +  const r = await fetch("/native/archidekt/" + id, {
 +    method: "POST",
 +    headers: { "X-Foil-Action": "1" },
@@ -482,10 +887,11 @@ index 0000000..65e9250
 +    const result = (await response.json()) as { data: Print[] };
 +    prints.push(...result.data);
 +  }
-+  return assemble(deck, prints);
++  return assemble(deck, prints, id);
 +}
 +
 +export function useDeckLink(add: (slots: SlotInputData[]) => void) {
++  const { sortedSlots } = useContext(ImagesContext);
 +  const [busy, setBusy] = useState(false);
 +  const controller = useRef<AbortController | null>(null);
 +  const cancel = () => {
@@ -512,11 +918,20 @@ index 0000000..65e9250
 +      });
 +      return true;
 +    }
++    if (sortedSlots.some((slot) => slot.source?.deck === id)) {
++      toaster.create({
++        type: "info",
++        title: "Deck already linked",
++        description:
++          "Use Refresh from Archidekt in the sidebar to update this deck and keep your swaps.",
++      });
++      return true;
++    }
 +    if (controller.current) return true;
 +    const current = new AbortController();
 +    controller.current = current;
 +    setBusy(true);
-+    void load(id, current.signal)
++    void loadDeck(id, current.signal)
 +      .then((result) => {
 +        if (!form.isConnected || current.signal.aborted) return;
 +        add(result.slotItems);
@@ -643,23 +1058,25 @@ index b5d139d..3b414db 100644
    // Backward-compatible imageMatrix (flat images per page)
    const imageMatrix = pages.map((p) => p.items.map((item) => item.image));
 diff --git a/src/hooks/useTransfer.ts b/src/hooks/useTransfer.ts
-index b5fa96b..5a60117 100644
+index b5fa96b..5d6acb2 100644
 --- a/src/hooks/useTransfer.ts
 +++ b/src/hooks/useTransfer.ts
-@@ -151,7 +151,8 @@ export function useTransfer() {
+@@ -151,7 +151,9 @@ export function useTransfer() {
  
        const slots: BundleProjectInput["slots"] = [];
        for (const slot of project.slots) {
 -        const slotIds: { front: string | null; back: string | null } = {
 +        const slotIds: BundleProjectInput["slots"][number] = {
++          source: slot.source,
 +          isFoil: slot.isFoil,
            front: null,
            back: null,
          };
-@@ -330,6 +331,7 @@ export function useTransfer() {
+@@ -330,6 +332,8 @@ export function useTransfer() {
      for (const project of preview.projects) {
        const resolvedName = projectNameMap.get(project.name) ?? project.name;
        const slots: SlotInputData[] = project.slots.map((slot) => ({
++        source: slot.source,
 +        isFoil: slot.isFoil,
          front: slot.front ? (resolvedImages.get(slot.front) ?? null) : null,
          back: slot.back ? (resolvedImages.get(slot.back) ?? null) : null,
@@ -873,10 +1290,10 @@ index 0000000..e21e261
 +});
 diff --git a/src/utils/archidekt.ts b/src/utils/archidekt.ts
 new file mode 100644
-index 0000000..7ea70cf
+index 0000000..a6a6068
 --- /dev/null
 +++ b/src/utils/archidekt.ts
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,90 @@
 +import type { SlotInputData } from "@/context/ImagesContext";
 +
 +export function archidektID(input: string) {
@@ -895,14 +1312,25 @@ index 0000000..7ea70cf
 +}
 +
 +export type Deck = {
-+  Cards: { ID: string; Name: string; Quantity: number; Foil: boolean }[];
++  Title?: string;
++  Cards: {
++    Entry?: number;
++    ID: string;
++    Name: string;
++    Quantity: number;
++    Foil: boolean;
++  }[];
 +  Excluded: number;
 +  Unsupported: number;
 +};
 +type Face = { name: string; image_uris?: { png?: string } };
-+export type Print = Face & { id: string; card_faces?: Face[] };
++export type Print = Face & {
++  id: string;
++  oracle_id?: string;
++  card_faces?: Face[];
++};
 +
-+export function assemble(deck: Deck, prints: Print[]) {
++export function assemble(deck: Deck, prints: Print[], deckID?: string) {
 +  const byID = new Map(prints.map((card) => [card.id, card]));
 +  const slotItems: SlotInputData[] = [];
 +  let foils = 0,
@@ -923,7 +1351,23 @@ index 0000000..7ea70cf
 +    }
 +    if (line.Foil) foils += line.Quantity;
 +    for (let i = 0; i < line.Quantity; i++)
-+      slotItems.push({ front, back, isFoil: line.Foil });
++      slotItems.push({
++        front,
++        back,
++        isFoil: line.Foil,
++        ...(deckID
++          ? {
++              source: {
++                deck: deckID,
++                title: deck.Title || "Deck " + deckID,
++                entry: String(line.Entry || ""),
++                printing: line.ID,
++                oracle: card?.oracle_id || "",
++                name: card?.name || line.Name,
++              },
++            }
++          : {}),
++      });
 +  }
 +  if (!slotItems.length)
 +    throw new Error(
@@ -1119,27 +1563,321 @@ index 0000000..5e07315
 +    })),
 +  ];
 +}
+diff --git a/src/utils/sync-deck.test.ts b/src/utils/sync-deck.test.ts
+new file mode 100644
+index 0000000..3ebca4c
+--- /dev/null
++++ b/src/utils/sync-deck.test.ts
+@@ -0,0 +1,96 @@
++import { expect, it } from "vitest";
++
++import type { SlotInputData } from "@/context/ImagesContext";
++
++import { planSync } from "./sync-deck";
++
++const card = (
++  entry: string,
++  printing: string,
++  foil = false,
++  name = "Island",
++  deck = "3",
++): SlotInputData => ({
++  source: { deck, entry, printing, name, oracle: name, title: "Lands" },
++  front: { uri: "https://cards.scryfall.io/" + printing + ".png", name },
++  back: null,
++  isFoil: foil,
++});
++const mpc = { id: "custom", query: "island", name: "Water.png" };
++it("keeps both custom faces through printing, finish and row changes", () => {
++  const prior = {
++    ...card("1", "a"),
++    front: mpc,
++    back: { ...mpc, id: "reverse" },
++  };
++  const result = planSync([prior], [card("2", "b", true)], "3");
++  expect(result.next[0]).toMatchObject({
++    front: mpc,
++    back: prior.back,
++    isFoil: true,
++    source: { entry: "2", printing: "b" },
++  });
++  expect(result.preserved).toBe(1);
++  expect(prior.isFoil).toBe(false);
++});
++it("reserves distinct art by row even when API order changes", () => {
++  const a = { ...card("1", "a"), front: mpc },
++    b = { ...card("2", "b"), front: { ...mpc, id: "second" } };
++  const result = planSync([a, b], [card("2", "b"), card("1", "a", true)], "3");
++  expect(result.next[0]).toMatchObject({ isFoil: true, front: mpc });
++  expect(result.next[1].front).toBe(b.front);
++});
++it("retains the swapped copy when quantity falls, adds the requested stock print when it grows", () => {
++  const plain = card("1", "a"),
++    custom = { ...plain, front: mpc };
++  const less = planSync([plain, custom], [card("1", "a")], "3");
++  expect(less.next[0].front).toBe(mpc);
++  expect(less.removedCustom).toBe(0);
++  const more = planSync(less.next, [card("1", "a"), card("1", "a")], "3");
++  expect(more.added).toBe(1);
++  expect(more.next[1].front).toEqual(plain.front);
++});
++it("never transfers art to a new card using the same row or touches unrelated slots", () => {
++  const local = { front: mpc, back: null };
++  const other = card("2", "a", false, "Island", "9");
++  const result = planSync(
++    [{ ...card("1", "a"), front: mpc }, local, other],
++    [card("1", "c", false, "Plains")],
++    "3",
++  );
++  expect(result.removedCustom).toBe(1);
++  expect(result.next).toEqual([local, other, card("1", "c", false, "Plains")]);
++});
++it("updates unmodified prints and is idempotent", () => {
++  const result = planSync([card("1", "a")], [card("1", "b")], "3");
++  expect(result.next[0]).toEqual(card("1", "b"));
++  expect(planSync(result.next, [card("1", "b")], "3").changed).toBe(false);
++});
++it("links older projects by MPCFill query and leaves unknown cards alone", () => {
++  const extra = { front: { ...mpc, query: "other" }, back: null };
++  const r = planSync(
++    [{ front: mpc, back: null }, extra],
++    [card("1", "b", true)],
++    "3",
++    true,
++  );
++  expect(r.next[0]).toMatchObject({
++    source: { deck: "3" },
++    front: mpc,
++    isFoil: true,
++  });
++  expect(r.unmatched).toBe(1);
++  expect(r.next[1]).toBe(extra);
++});
++it("blocks an empty, unrelated or wrong-deck refresh", () => {
++  expect(() => planSync([card("1", "a")], [], "3")).toThrow();
++  expect(() => planSync([card("1", "a")], [card("1", "b")], "7")).toThrow();
++  expect(() =>
++    planSync(
++      [{ front: mpc, back: null }],
++      [card("1", "b", false, "Plains")],
++      "3",
++      true,
++    ),
++  ).toThrow();
++});
+diff --git a/src/utils/sync-deck.ts b/src/utils/sync-deck.ts
+new file mode 100644
+index 0000000..8de54a0
+--- /dev/null
++++ b/src/utils/sync-deck.ts
+@@ -0,0 +1,171 @@
++import type {
++  SlotInputData,
++  ImageData,
++  DeckSource,
++} from "@/context/ImagesContext";
++import { normalizeMpcFillQuery } from "@/queries/mpcfill/normalize-query";
++
++const custom = (image: ImageData | null) =>
++  !!image && ("id" in image || "file" in image);
++const swapped = (slot: SlotInputData) =>
++  custom(slot.front) || custom(slot.back);
++const identity = (s: DeckSource) => s.oracle || s.name.toLowerCase();
++const equalCard = (a: DeckSource, b: DeckSource) =>
++  a.oracle && b.oracle
++    ? a.oracle === b.oracle
++    : a.name.toLowerCase() === b.name.toLowerCase();
++const firstName = (s: string) => normalizeMpcFillQuery(s.split(" // ")[0]);
++const imageName = (image: ImageData | null) =>
++  image && "name" in image
++    ? ("query" in image && image.query) ||
++      image.name.replace(/\.(png|webp|jpe?g)$/i, "")
++    : "";
++const isFinish = (a: SlotInputData, b: SlotInputData) =>
++  !!a.isFoil === !!b.isFoil;
++
++export function planSync(
++  current: SlotInputData[],
++  fresh: SlotInputData[],
++  deck: string,
++  link = false,
++) {
++  if (!fresh.length || fresh.some((s) => s.source?.deck !== deck))
++    throw new Error("No matching deck data. Your project is unchanged.");
++  const title = fresh[0].source!.title;
++  const old = current.filter((s) =>
++    link ? !s.source && !!s.front : s.source?.deck === deck,
++  );
++  const pending = new Set(fresh);
++  const matches = new Map<SlotInputData, SlotInputData>();
++  const names = new Map<string, Set<string>>();
++  for (const s of fresh) {
++    const src = s.source!;
++    const name = firstName(src.name);
++    if (!names.has(name)) names.set(name, new Set());
++    names.get(name)!.add(identity(src));
++  }
++  // Reserve copies with custom faces before consuming the remaining quantities.
++  const ranked = [...old].sort(
++    (a, b) => Number(swapped(b)) - Number(swapped(a)),
++  );
++  function match(test: (a: SlotInputData, b: SlotInputData) => boolean) {
++    for (const a of ranked) {
++      if (matches.has(a)) continue;
++      for (const b of pending) {
++        if (test(a, b)) {
++          matches.set(a, b);
++          pending.delete(b);
++          break;
++        }
++      }
++    }
++  }
++  if (link) {
++    const exact = (a: SlotInputData, b: SlotInputData) =>
++      !!a.front &&
++      "uri" in a.front &&
++      a.front.uri.includes("/" + b.source!.printing + ".");
++    const legacy = (a: SlotInputData, b: SlotInputData) => {
++      const label = firstName(imageName(a.front));
++      return (
++        !!label &&
++        names.get(label)?.size === 1 &&
++        label === firstName(b.source!.name)
++      );
++    };
++    for (const customOnly of [true, false]) {
++      for (const test of [exact, legacy]) {
++        match(
++          (a, b) => (!customOnly || swapped(a)) && isFinish(a, b) && test(a, b),
++        );
++        match((a, b) => (!customOnly || swapped(a)) && test(a, b));
++      }
++    }
++    if (!matches.size)
++      throw new Error(
++        "No matching cards. Check the deck URL or import it into a new project.",
++      );
++  } else {
++    const same = (a: SlotInputData, b: SlotInputData) =>
++      equalCard(a.source!, b.source!);
++    const row = (a: SlotInputData, b: SlotInputData) =>
++      same(a, b) && !!a.source!.entry && a.source!.entry === b.source!.entry;
++    const print = (a: SlotInputData, b: SlotInputData) =>
++      same(a, b) && a.source!.printing === b.source!.printing;
++    for (const customOnly of [true, false]) {
++      for (const test of [row, print, same]) {
++        match(
++          (a, b) => (!customOnly || swapped(a)) && isFinish(a, b) && test(a, b),
++        );
++        match((a, b) => (!customOnly || swapped(a)) && test(a, b));
++      }
++    }
++  }
++  const changes: string[] = [];
++  let preserved = 0,
++    removed = 0,
++    unmatched = 0,
++    updated = 0,
++    removedCustom = 0;
++  const next: SlotInputData[] = [];
++  for (const a of current) {
++    const b = matches.get(a);
++    if (!b) {
++      if (a.source?.deck === deck && !link) {
++        removed++;
++        if (swapped(a)) removedCustom++;
++        changes.push(
++          "Remove · " +
++            a.source.name +
++            (swapped(a) ? " (custom art saved in backup)" : ""),
++        );
++        continue;
++      }
++      if (link && !a.source && a.front) {
++        unmatched++;
++        changes.push(
++          "Keep unlinked · " + (imageName(a.front) || "Local image"),
++        );
++      }
++      next.push(a);
++      continue;
++    }
++    const src = b.source!;
++    const changedPrint = !!a.source && a.source.printing !== src.printing;
++    const fields = [];
++    if (!isFinish(a, b)) fields.push(b.isFoil ? "foil" : "regular");
++    if (changedPrint) fields.push("printing");
++    if (swapped(a)) preserved++;
++    if (fields.length || link) {
++      updated++;
++      changes.push(
++        (link ? "Link" : "Update") +
++          " · " +
++          src.name +
++          (fields.length ? " → " + fields.join(", ") : "") +
++          (swapped(a) ? " · keep custom art" : ""),
++      );
++    }
++    next.push({
++      ...b,
++      front: !changedPrint || custom(a.front) ? a.front : b.front,
++      back: !changedPrint || custom(a.back) ? a.back : b.back,
++    });
++  }
++  for (const b of pending) {
++    changes.push("Add · " + b.source!.name + (b.isFoil ? " (foil)" : ""));
++    next.push(b);
++  }
++  return {
++    next,
++    changes,
++    title,
++    added: pending.size,
++    removed,
++    updated,
++    preserved,
++    removedCustom,
++    unmatched,
++    changed: !!(updated || removed || pending.size),
++  };
++}
 diff --git a/src/utils/transfer/build-bundle.ts b/src/utils/transfer/build-bundle.ts
-index cc31678..51ec319 100644
+index cc31678..ff78af4 100644
 --- a/src/utils/transfer/build-bundle.ts
 +++ b/src/utils/transfer/build-bundle.ts
-@@ -44,7 +44,7 @@ export type BundlePresetInput = {
+@@ -44,7 +44,12 @@ export type BundlePresetInput = {
  
  export type BundleProjectInput = {
    name: string;
 -  slots: { front: string | null; back: string | null }[];
-+  slots: { isFoil?: boolean; front: string | null; back: string | null }[];
++  slots: {
++    source?: import("@/context/ImagesContext").DeckSource;
++    isFoil?: boolean;
++    front: string | null;
++    back: string | null;
++  }[];
  };
  
  export type BuildBundleInput = {
 diff --git a/src/utils/transfer/schema.ts b/src/utils/transfer/schema.ts
-index e15b181..a0ea096 100644
+index e15b181..818dd3b 100644
 --- a/src/utils/transfer/schema.ts
 +++ b/src/utils/transfer/schema.ts
-@@ -80,6 +80,7 @@ export const BundlePresetSchema = zod.object({
+@@ -80,6 +80,17 @@ export const BundlePresetSchema = zod.object({
  export type BundlePreset = zod.infer<typeof BundlePresetSchema>;
  
  export const BundleSlotSchema = zod.object({
++  source: zod
++    .object({
++      deck: zod.string().regex(/^[1-9]\d{0,15}$/),
++      title: zod.string(),
++      entry: zod.string(),
++      printing: zod.string(),
++      oracle: zod.string(),
++      name: zod.string(),
++    })
++    .optional(),
 +  isFoil: zod.boolean().optional(),
    front: zod.string().nullable(),
    back: zod.string().nullable(),
