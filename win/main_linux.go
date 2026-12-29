@@ -5,4 +5,4 @@ import (
 	"net/http"
 )
 
-func main() { status.Store("Test"); log.Fatal(http.ListenAndServe(addr, handler())) }
+func main() { updates = newManager("test", false); log.Fatal(http.ListenAndServe(addr, handler())) }

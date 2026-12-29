@@ -20,6 +20,8 @@ mkdir out
 )
 (
   cd win
+  node -p "require('../original/package.json').version" > upstream.txt
+  cp ../RELEASE.md notes.txt
   sed -i "s/^const build = 120$/const build = $GITHUB_RUN_ID/" update.go
   grep -qx "const build = $GITHUB_RUN_ID" update.go
   go run github.com/akavel/rsrc@v0.10.2 -ico ../original/src-tauri/icons/icon.ico -o app_windows_amd64.syso

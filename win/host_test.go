@@ -41,36 +41,102 @@ func TestBridge(t *testing.T) {
 	}
 	upstream.Transport = nil
 }
-func TestUpdates(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+func TestCycle(t *testing.T) {
+	pub, key, _ := ed25519.GenerateKey(rand.Reader)
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "old.exe")
-	os.WriteFile(exe, []byte("original"), 0600)
-	c := channel{dir, pub}
-	for _, test := range []string{"downgrade", "forged", "damaged", "good"} {
-		m := manifest{Build: build + 1, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("new")))}
-		if test == "downgrade" {
-			m.Build--
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0600); err != nil {
+			t.Fatal(err)
 		}
-		m.Signature = ed25519.Sign(priv, []byte(fmt.Sprintf("PMP-Foil-win64/%d/%s", m.Build, m.SHA256)))
-		if test == "forged" {
-			m.Signature[0] ^= 1
-		}
+	}
+	write(exe, "old")
+	a := newManager(exe, false)
+	a.source = channel{dir, pub}
+	sign := func(n int, body string) manifest {
+		m := manifest{Build: n, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(body))), Version: "1.3", Upstream: "v2.4.8", Notes: "Notes"}
+		m.Signature = ed25519.Sign(key, []byte(fmt.Sprintf("PMP-Foil-win64/%d/%s", n, m.SHA256)))
+		m.Details = ed25519.Sign(key, []byte(fmt.Sprintf("%d\n%s\n%s\n%s\n%s", n, m.SHA256, m.Version, m.Upstream, m.Notes)))
+		return m
+	}
+	run := func(m manifest, phase string) {
 		b, _ := json.Marshal(m)
-		os.WriteFile(filepath.Join(dir, "foil.json"), b, 0600)
-		file := "new"
-		if test == "damaged" {
-			file = "corrupt"
+		write(filepath.Join(dir, "foil.json"), string(b))
+		if !a.begin() || a.begin() {
+			t.Fatal("parallel check allowed")
 		}
-		os.WriteFile(filepath.Join(dir, "PrintMyProxy-Foil.exe"), []byte(file), 0600)
-		result := c.check(exe)
-		contents, _ := os.ReadFile(exe)
-		want := "original"
-		if test == "good" {
-			want = "new"
+		a.check()
+		if a.Phase != phase {
+			t.Fatalf("%+v", a.snapshot())
 		}
-		if string(contents) != want {
-			t.Fatal(test, result)
-		}
+	}
+	run(sign(build-1, "old"), "current")
+	run(sign(build, "old"), "current")
+	if a.Checked == "" || newManager(exe, false).Checked != a.Checked {
+		t.Fatal("did not persist time")
+	}
+	m := sign(build+1, "new")
+	m.Notes = "forged"
+	run(m, "error")
+	m = sign(build+1, "new")
+	m.Signature[0] ^= 1
+	run(m, "error")
+	m = sign(build+1, "new")
+	write(filepath.Join(dir, "PrintMyProxy-Foil.exe"), "bad")
+	run(m, "error")
+	write(filepath.Join(dir, "PrintMyProxy-Foil.exe"), "new")
+	run(m, "ready")
+	if a.Bytes != 3 || a.begin() || digest(exe) == m.SHA256 {
+		t.Fatal("stage")
+	}
+	write(exe+".pending", "bad")
+	if a.apply() == nil {
+		t.Fatal("tampered after staging")
+	}
+	write(exe+".pending", "new")
+	if a.apply() != nil || digest(exe) != m.SHA256 || digest(exe+".previous") != sign(build, "old").SHA256 {
+		t.Fatal("install")
+	}
+	prior := sign(build-1, "old")
+	b, _ := json.Marshal(prior)
+	write(exe+".previous.json", string(b))
+	if a.prior().Build != build-1 {
+		t.Fatal("rollback")
+	}
+	write(exe+".previous", "fake")
+	if a.prior().Build != 0 {
+		t.Fatal("unsafe rollback")
+	}
+	if newManager(exe, true).begin() {
+		t.Fatal("paused")
+	}
+}
+func TestV12(t *testing.T) {
+	a := newManager("sample", false)
+	var m manifest
+	json.Unmarshal(legacy, &m)
+	if !m.authentic(a.source.Key) || m.Build != 52612609872 {
+		t.Fatal("invalid 1.2")
+	}
+}
+func TestActions(t *testing.T) {
+	a := newManager("sample", false)
+	called := make(chan string, 1)
+	a.exit = func(s string) { called <- s }
+	request := func(action, origin string) int {
+		r := httptest.NewRequest("POST", "http://"+addr+"/native/update/"+action, nil)
+		r.Header.Set("Origin", origin)
+		r.Header.Set("X-Foil-Action", "1")
+		w := httptest.NewRecorder()
+		a.action(w, r)
+		return w.Code
+	}
+	if request("check", "https://example.org") != 403 || request("restart", "http://"+addr) != 409 || request("rollback", "http://"+addr) != 409 {
+		t.Fatal("guard")
+	}
+	a.Phase = "ready"
+	if request("restart", "http://"+addr) != 202 || <-called != "restart" || request("restart", "http://"+addr) != 409 {
+		t.Fatal("restart")
 	}
 }

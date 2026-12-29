@@ -1,4 +1,4 @@
-# Print My Proxy · Foil Edition 1.2
+# Print My Proxy · Foil Edition 1.3
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
@@ -10,7 +10,7 @@ Paste an Archidekt text export with *F* or ★F★ finish markers. Fronts-only i
 
 ## How updates work
 
-The app checks this repository on startup. It only stages a higher build with a verified signature and matching SHA-256. Save, close and reopen when prompted. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 1.3 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
@@ -18,4 +18,4 @@ Only the publish job can write releases. It runs independently of the upstream b
 
 ## Reproduce
 
-Use the repository revision and upstream revision listed in a release. Clone upstream into original, check out that upstream SHA and run bash tools/build.sh from this repository on Linux with Node 24, Go 1.25+, Git, npm and GITHUB_RUN_ID set to the decimal build number. The result is in out. Releases also provide modified application source. The Go host and automation are in this repository. License notices are included under notices.
+Use the repository revision and upstream revision listed in a release. Clone upstream into original, check out that upstream SHA and run bash tools/build.sh from this repository on Linux with Node 24, Go 1.25+, Git, npm and GITHUB_RUN_ID set to the decimal build number. For local tests, copy RELEASE.md to win/notes.txt and put the upstream package version in win/upstream.txt. The result is in out. Releases also provide modified application source. The Go host and automation are in this repository. License notices are included under notices.

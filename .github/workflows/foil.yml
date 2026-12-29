@@ -70,6 +70,7 @@ jobs:
           path: out
       - run: node tools/sign.mjs
         env:
+          UPSTREAM_VERSION: ${{ needs.select.outputs.tag }}
           FOIL_KEY: ${{ secrets.FOIL_KEY }}
       - name: Publish verified build
         env:
@@ -82,4 +83,7 @@ jobs:
           previous=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[]|select(.draft==false and .prerelease==false)][0].tag_name // ""')
           if [ -n "$previous" ]; then test "$GITHUB_RUN_ID" -gt "${previous##*-}"; fi
           tag="foil-$BASE-$REV-$GITHUB_SHA-$GITHUB_RUN_ID"
-          gh release create "$tag" out/PrintMyProxy-Foil.exe out/modified-source.tar.gz out/foil.json win/channel.json --target "$GITHUB_SHA" --latest --title "Foil Edition 1.2 · $BASE · build $GITHUB_RUN_ID" --notes "Built from alex-taxiera/proxy-print@$REV with the Foil Edition patch. Windows x64. The desktop host and build scripts are in the repository at $GITHUB_SHA."
+          cat RELEASE.md > notes.txt
+          echo >> notes.txt
+          echo "Built from alex-taxiera/proxy-print@$REV and Foil Edition $GITHUB_SHA." >> notes.txt
+          gh release create "$tag" out/PrintMyProxy-Foil.exe out/modified-source.tar.gz out/foil.json win/channel.json --target "$GITHUB_SHA" --latest --title "Foil Edition 1.3 · $BASE · build $GITHUB_RUN_ID" --notes-file notes.txt

@@ -82,33 +82,33 @@ diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/Upda
 index 5484f0b..3b77926 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
-@@ -5,7 +5,7 @@ import { LuDownload } from "react-icons/lu";
+@@ -5,7 +5,9 @@ import { LuDownload } from "react-icons/lu";
  import { toaster } from "@/components/ui/toaster";
  
  import { checkForUpdate, installUpdate } from "@/desktop/updater";
 -import { IS_DESKTOP } from "@/desktop/window";
++import { useContext } from "react";
++import { ImagesContext } from "@/context/ImagesContext";
 +import { FOIL_DESKTOP, IS_DESKTOP } from "@/desktop/window";
  
  /**
   * Shows nothing until the desktop app finds a newer release, then offers to
-@@ -34,6 +34,23 @@ export const UpdateButton = () => {
+@@ -34,6 +36,21 @@ export const UpdateButton = () => {
      },
    });
  
-+  const { data: status } = useQuery({
++  const { isProjectDirty } = useContext(ImagesContext);
++  const { data: state } = useQuery({
 +    queryKey: ["foil", "updates"],
 +    enabled: FOIL_DESKTOP,
-+    queryFn: async () => await (await fetch("/native/status")).text(),
-+    refetchInterval: 15000,
++    queryFn: async () => (await (await fetch("/native/status")).json()) as {Phase: string},
++    refetchInterval: 3000,
 +  });
 +  if (FOIL_DESKTOP) {
 +    return (
-+      <Button
-+        size="xs"
-+        variant="outline"
-+        onClick={() => window.alert(status || "Checking for updates…")}
-+      >
-+        {status?.startsWith("Ready") ? "Restart to update" : "Foil 1.2"}
++      <Button size="xs" variant="outline" data-foil-dirty={String(isProjectDirty)}
++        onClick={() => window.dispatchEvent(new Event("foil-updates"))}>
++        {state?.Phase === "ready" ? "Restart to update" : state?.Phase === "downloading" ? "Downloading…" : "Foil 1.3 · Updates"}
 +      </Button>
 +    );
 +  }
