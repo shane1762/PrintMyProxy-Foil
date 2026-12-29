@@ -1118,7 +1118,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..0e479b1 100644
+index 5484f0b..7ea7d6c 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -1160,7 +1160,7 @@ index 5484f0b..0e479b1 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 1.8 · Updates"}
++            : "Foil 1.8.1 · Updates"}
 +      </Button>
 +    );
 +  }

@@ -24,7 +24,8 @@ mkdir out
   cp ../RELEASE.md notes.txt
   sed -i "s/^const build = 120$/const build = $GITHUB_RUN_ID/" update.go
   grep -qx "const build = $GITHUB_RUN_ID" update.go
-  go run github.com/akavel/rsrc@v0.10.2 -ico ../original/src-tauri/icons/icon.ico -o app_windows_amd64.syso
+  go run github.com/akavel/rsrc@v0.10.2 -manifest app.manifest -ico ../original/src-tauri/icons/icon.ico -o app_windows_amd64.syso
   go test -buildvcs=false ./...
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w -H windowsgui" -o ../out/PrintMyProxy-Foil.exe .
+  grep -aFq "<dpiAwareness" ../out/PrintMyProxy-Foil.exe
 )
