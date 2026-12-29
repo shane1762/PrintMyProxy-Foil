@@ -49,37 +49,177 @@ index dd35406..c6b7ab2 100644
        {/* Numbered pages need more room than a phone has, so fall back to a
            "3 of 12" readout on narrow screens. */}
 diff --git a/src/components/DecklistDialog.tsx b/src/components/DecklistDialog.tsx
-index fd0cf75..1cf75af 100644
+index fd0cf75..d67c26e 100644
 --- a/src/components/DecklistDialog.tsx
 +++ b/src/components/DecklistDialog.tsx
-@@ -92,6 +92,10 @@ export const DecklistDialog = ({ children, ...props }: DecklistDialogProps) => {
+@@ -23,6 +23,7 @@ import {
+ import { Field, FieldLabel } from "@/components/ui/field";
+ 
+ import { ImagesContext } from "@/context/ImagesContext";
++import { useDeckLink } from "@/hooks/useDeckLink";
+ import {
+   showDecklistImportError,
+   useGetCardsForDecklist,
+@@ -37,6 +38,9 @@ export type DecklistDialogProps = React.ComponentProps<typeof DialogRoot>;
+ export const DecklistDialog = ({ children, ...props }: DecklistDialogProps) => {
+   const { onAdd, onAddSlots, onError, isLoadingProject } =
+     useContext(ImagesContext);
++  const link = useDeckLink((slots) =>
++    onAddSlots(slots, undefined, { upscaleCached: true }),
++  );
+   const isMutating = useIsMutating({
+     mutationKey: getScryfallCardsCollectionQueryKey(),
+   });
+@@ -51,6 +55,8 @@ export const DecklistDialog = ({ children, ...props }: DecklistDialogProps) => {
+     const formData = new FormData(event.target);
+     const decklist = formData.get("decklist") as string;
+ 
++    if (link.submit(decklist, event.currentTarget, () => dialog.setOpen(false)))
++      return;
+     if (decklist) {
+       let result;
+       try {
+@@ -70,10 +76,16 @@ export const DecklistDialog = ({ children, ...props }: DecklistDialogProps) => {
+     }
+   };
+ 
+-  const isSubmitting = !!isMutating;
++  const isSubmitting = !!isMutating || link.busy;
+ 
+   return (
+-    <DialogRoot {...props}>
++    <DialogRoot
++      {...props}
++      onOpenChange={(e) => {
++        if (!e.open) link.cancel();
++        props.onOpenChange?.(e);
++      }}
++    >
+       {children}
+       <DialogContext>
+         {(store) => (
+@@ -92,8 +104,13 @@ export const DecklistDialog = ({ children, ...props }: DecklistDialogProps) => {
                      <VisuallyHidden asChild>
                        <FieldLabel>Decklist</FieldLabel>
                      </VisuallyHidden>
 +                    <small>
-+                      Archidekt · Cards marked *F* or ★F★ print on separate
-+                      sheets at the end.
++                      Paste an Archidekt deck URL to import automatically with
++                      selected art and foils, or enter a text list.
 +                    </small>
                      <Textarea
                        name="decklist"
++                      onPaste={link.paste}
                        rows={4}
+                       onKeyDown={(event) => {
+                         if (event.key === "Enter" && event.shiftKey) {
+@@ -101,7 +118,7 @@ export const DecklistDialog = ({ children, ...props }: DecklistDialogProps) => {
+                           event.currentTarget.form?.requestSubmit();
+                         }
+                       }}
+-                      placeholder={`1 Black Lotus\n1 Llanowar Elves (FDN) 429\n1 Lava Spike (UMA)\n1 Lightning Bolt (SLP)`}
++                      placeholder={`https://archidekt.com/decks/…\n\n1 Black Lotus\n1 Llanowar Elves (FDN) 429\n1 Lava Spike (UMA)\n1 Lightning Bolt (SLP)`}
+                     />
+                   </Field>
+                 </VStack>
+@@ -120,7 +137,11 @@ export const DecklistDialog = ({ children, ...props }: DecklistDialogProps) => {
+                     disabled={isLoadingProject}
+                     loading={isSubmitting || isLoadingProject}
+                     loadingText={
+-                      isLoadingProject ? "Loading project..." : "Submitting..."
++                      link.busy
++                        ? "Importing Archidekt…"
++                        : isLoadingProject
++                          ? "Loading project..."
++                          : "Submitting..."
+                     }
+                   >
+                     Submit
 diff --git a/src/components/Empty.tsx b/src/components/Empty.tsx
-index f14587c..d6e3317 100644
+index f14587c..7122b13 100644
 --- a/src/components/Empty.tsx
 +++ b/src/components/Empty.tsx
-@@ -92,6 +92,10 @@ export const Empty = () => {
+@@ -12,6 +12,7 @@ import { useContext } from "react";
+ import { Field, FieldLabel } from "@/components/ui/field";
+ 
+ import { ImagesContext } from "@/context/ImagesContext";
++import { useDeckLink } from "@/hooks/useDeckLink";
+ import {
+   showDecklistImportError,
+   useGetCardsForDecklist,
+@@ -25,6 +26,9 @@ import { UpscaleSetting } from "./UpscaleSetting";
+ export const Empty = () => {
+   const { onAdd, onAddSlots, onError, isLoadingProject } =
+     useContext(ImagesContext);
++  const link = useDeckLink((slots) =>
++    onAddSlots(slots, undefined, { upscaleCached: true }),
++  );
+   const isMutating = useIsMutating({
+     mutationKey: getScryfallCardsCollectionQueryKey(),
+   });
+@@ -36,6 +40,7 @@ export const Empty = () => {
+     const formData = new FormData(event.target);
+     const decklist = formData.get("decklist") as string;
+ 
++    if (link.submit(decklist, event.currentTarget)) return;
+     if (decklist) {
+       let result;
+       try {
+@@ -53,7 +58,7 @@ export const Empty = () => {
+       result.errors.forEach(onError);
+     }
+   };
+-  const isSubmittingDecklist = !!isMutating;
++  const isSubmittingDecklist = !!isMutating || link.busy;
+   return (
+     <VStack
+       margin="auto"
+@@ -92,8 +97,13 @@ export const Empty = () => {
              <FieldLabel>
                Or import a decklist from your favorite deck builder!
              </FieldLabel>
 +            <small>
-+              Archidekt · Cards marked *F* or ★F★ print on separate sheets at
-+              the end.
++              Paste an Archidekt deck URL to import automatically with selected
++              art and foils, or enter a text list.
 +            </small>
              <Textarea
                name="decklist"
++              onPaste={link.paste}
                width="80"
+               maxWidth="full"
+               rows={4}
+@@ -103,7 +113,7 @@ export const Empty = () => {
+                   event.currentTarget.form?.requestSubmit();
+                 }
+               }}
+-              placeholder={`1 Black Lotus\n1 Llanowar Elves (FDN) 429\n1 Lava Spike (UMA)\n1 Lightning Bolt (SLP)`}
++              placeholder={`https://archidekt.com/decks/…\n\n1 Black Lotus\n1 Llanowar Elves (FDN) 429\n1 Lava Spike (UMA)\n1 Lightning Bolt (SLP)`}
+             />
+           </Field>
+           <SimpleGrid
+@@ -126,11 +136,20 @@ export const Empty = () => {
+             disabled={isLoadingProject}
+             loading={isSubmittingDecklist || isLoadingProject}
+             loadingText={
+-              isLoadingProject ? "Loading project..." : "Submitting..."
++              link.busy
++                ? "Importing Archidekt…"
++                : isLoadingProject
++                  ? "Loading project..."
++                  : "Submitting..."
+             }
+           >
+             Submit
+           </Button>
++          {link.busy && (
++            <Button type="button" variant="ghost" onClick={link.cancel}>
++              Cancel import
++            </Button>
++          )}
+         </form>
+       </VStack>
+     </VStack>
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..3b77926 100644
+index 5484f0b..4fb3535 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -5,7 +5,9 @@ import { LuDownload } from "react-icons/lu";
@@ -108,7 +248,7 @@ index 5484f0b..3b77926 100644
 +    return (
 +      <Button size="xs" variant="outline" data-foil-dirty={String(isProjectDirty)}
 +        onClick={() => window.dispatchEvent(new Event("foil-updates"))}>
-+        {state?.Phase === "ready" ? "Restart to update" : state?.Phase === "downloading" ? "Downloading…" : "Foil 1.3 · Updates"}
++        {state?.Phase === "ready" ? "Restart to update" : state?.Phase === "downloading" ? "Downloading…" : "Foil 1.4 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -298,6 +438,131 @@ index ebaf1bf..4f51f42 100644
  
  /** The element id of the header row that doubles as the window's title bar. */
  export const TITLE_BAR_ID = "app-title-bar";
+diff --git a/src/hooks/useDeckLink.ts b/src/hooks/useDeckLink.ts
+new file mode 100644
+index 0000000..65e9250
+--- /dev/null
++++ b/src/hooks/useDeckLink.ts
+@@ -0,0 +1,119 @@
++import { useRef, useState } from "react";
++
++import { toaster } from "@/components/ui/toaster";
++
++import type { SlotInputData } from "@/context/ImagesContext";
++import { FOIL_DESKTOP } from "@/desktop/window";
++import { scryfallClient } from "@/queries/scryfallClient";
++import {
++  archidektID,
++  assemble,
++  type Deck,
++  type Print,
++} from "@/utils/archidekt";
++
++async function load(id: string, signal: AbortSignal) {
++  const r = await fetch("/native/archidekt/" + id, {
++    method: "POST",
++    headers: { "X-Foil-Action": "1" },
++    signal,
++  });
++  if (!r.ok) throw new Error((await r.text()).trim());
++  const deck = (await r.json()) as Deck;
++  const ids = [...new Set(deck.Cards.map((card) => card.ID))];
++  const prints: Print[] = [];
++  for (let i = 0; i < ids.length; i += 75) {
++    signal.throwIfAborted();
++    const response = await scryfallClient.post(
++      "https://api.scryfall.com/cards/collection",
++      { identifiers: ids.slice(i, i + 75).map((id) => ({ id })) },
++      { signal },
++    );
++    if (!response.ok)
++      throw new Error(
++        "Scryfall couldn't retrieve the exact printings. Please retry.",
++      );
++    const result = (await response.json()) as { data: Print[] };
++    prints.push(...result.data);
++  }
++  return assemble(deck, prints);
++}
++
++export function useDeckLink(add: (slots: SlotInputData[]) => void) {
++  const [busy, setBusy] = useState(false);
++  const controller = useRef<AbortController | null>(null);
++  const cancel = () => {
++    controller.current?.abort();
++    controller.current = null;
++    setBusy(false);
++  };
++  const submit = (input: string, form: HTMLFormElement, done?: () => void) => {
++    const id = archidektID(input);
++    if (!id) {
++      if (/^(?:https?:\/\/|(?:www\.)?archidekt\.com\/)/i.test(input.trim())) {
++        toaster.create({
++          type: "error",
++          title: "Paste a single Archidekt deck URL or a text decklist.",
++        });
++        return true;
++      }
++      return false;
++    }
++    if (!FOIL_DESKTOP) {
++      toaster.create({
++        type: "error",
++        title: "Open Foil Edition to import a link.",
++      });
++      return true;
++    }
++    if (controller.current) return true;
++    const current = new AbortController();
++    controller.current = current;
++    setBusy(true);
++    void load(id, current.signal)
++      .then((result) => {
++        if (!form.isConnected || current.signal.aborted) return;
++        add(result.slotItems);
++        done?.();
++        toaster.create({
++          type: result.missing ? "warning" : "success",
++          title: "Archidekt · " + result.slotItems.length + " cards imported",
++          description: result.summary,
++          duration: result.missing ? 12000 : 6500,
++        });
++      })
++      .catch((error: unknown) => {
++        if (!current.signal.aborted && form.isConnected)
++          toaster.create({
++            type: "error",
++            title: "Archidekt import failed",
++            description:
++              error instanceof Error
++                ? error.message
++                : "Check your connection and try again.",
++          });
++      })
++      .finally(() => {
++        if (controller.current === current) {
++          controller.current = null;
++          setBusy(false);
++        }
++      });
++    return true;
++  };
++  const paste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
++    const el = e.currentTarget;
++    const text = e.clipboardData.getData("text/plain").trim();
++    if (
++      !archidektID(text) ||
++      !el.form ||
++      el.value.slice(0, el.selectionStart).trim() ||
++      el.value.slice(el.selectionEnd).trim()
++    )
++      return;
++    e.preventDefault();
++    el.value = text;
++    el.form.requestSubmit();
++  };
++  return { paste, submit, busy, cancel };
++}
 diff --git a/src/hooks/useGetCardsForDecklist.ts b/src/hooks/useGetCardsForDecklist.ts
 index 7935d6a..2680d6d 100644
 --- a/src/hooks/useGetCardsForDecklist.ts
@@ -528,6 +793,153 @@ index 8ce02f8..0ba116b 100644
            return await invoke<unknown>("mpcfill_request", {
              baseUrl: serverUrl,
              endpoint,
+diff --git a/src/utils/archidekt.test.ts b/src/utils/archidekt.test.ts
+new file mode 100644
+index 0000000..e21e261
+--- /dev/null
++++ b/src/utils/archidekt.test.ts
+@@ -0,0 +1,72 @@
++import { expect, it } from "vitest";
++
++import { archidektID, assemble } from "./archidekt";
++
++it("accepts a shared Archidekt link with a slug and query", () => {
++  expect(
++    archidektID(
++      " https://www.archidekt.com/decks/21579073/my_deck?share=1#cards ",
++    ),
++  ).toBe("21579073");
++  expect(archidektID("archidekt.com/decks/32/")).toBe("32");
++  for (const bad of [
++    "https://archidekt.com.example.org/decks/123",
++    "1x Island",
++    "https://archidekt.com/decks/32\n2 Island",
++    "https://other.com/decks/1",
++    "https://archidekt.com/decks/abc",
++  ])
++    expect(archidektID(bad)).toBeNull();
++});
++it("matches by printing ID despite reordered responses and mixed finishes", () => {
++  const row = { Name: "Island", ID: "b", Quantity: 1, Foil: false };
++  const deck = {
++    Excluded: 0,
++    Unsupported: 0,
++    Cards: [
++      row,
++      { ...row, ID: "a", Quantity: 2, Foil: true },
++      { ...row, Foil: true },
++      { ...row, ID: "missing" },
++    ],
++  };
++  const results = assemble(
++    deck,
++    ["a", "b"].map((id) => ({ id, name: "Island", image_uris: { png: id } })),
++  );
++  expect(
++    results.slotItems.map((x) => [
++      x.front && "uri" in x.front && x.front.uri,
++      x.isFoil,
++    ]),
++  ).toEqual([
++    ["b", false],
++    ["a", true],
++    ["a", true],
++    ["b", true],
++  ]);
++  expect(results.missing).toBe(1);
++});
++it("keeps both faces in a single foil slot", () => {
++  const deck = {
++    Excluded: 1,
++    Unsupported: 0,
++    Cards: [{ Name: "Test", ID: "x", Quantity: 1, Foil: true }],
++  };
++  const card = {
++    name: "Test",
++    id: "x",
++    card_faces: ["front", "back"].map((name) => ({
++      name,
++      image_uris: { png: name },
++    })),
++  };
++  expect(assemble(deck, [card]).slotItems).toEqual([
++    {
++      front: { name: "front", uri: "front" },
++      back: { name: "back", uri: "back" },
++      isFoil: true,
++    },
++  ]);
++  expect(() => assemble(deck, [])).toThrow("No cards were added");
++});
+diff --git a/src/utils/archidekt.ts b/src/utils/archidekt.ts
+new file mode 100644
+index 0000000..7ea70cf
+--- /dev/null
++++ b/src/utils/archidekt.ts
+@@ -0,0 +1,63 @@
++import type { SlotInputData } from "@/context/ImagesContext";
++
++export function archidektID(input: string) {
++  const text = input.trim();
++  if (
++    !/^(?:https?:\/\/)?(?:www\.)?archidekt\.com\/decks\//i.test(text) ||
++    /\s/.test(text)
++  )
++    return null;
++  try {
++    const u = new URL(/^https?:/i.test(text) ? text : "https://" + text);
++    return /^\/decks\/([1-9]\d{0,15})(?:\/|$)/i.exec(u.pathname)?.[1] ?? null;
++  } catch {
++    return null;
++  }
++}
++
++export type Deck = {
++  Cards: { ID: string; Name: string; Quantity: number; Foil: boolean }[];
++  Excluded: number;
++  Unsupported: number;
++};
++type Face = { name: string; image_uris?: { png?: string } };
++export type Print = Face & { id: string; card_faces?: Face[] };
++
++export function assemble(deck: Deck, prints: Print[]) {
++  const byID = new Map(prints.map((card) => [card.id, card]));
++  const slotItems: SlotInputData[] = [];
++  let foils = 0,
++    missing = deck.Unsupported;
++  const names = new Set<string>();
++  function image(face?: Face) {
++    const uri = face?.image_uris?.png;
++    return face && uri ? { uri, name: face.name } : null;
++  }
++  for (const line of deck.Cards) {
++    const card = byID.get(line.ID);
++    const front = image(card) ?? image(card?.card_faces?.[0]);
++    const back = card?.image_uris ? null : image(card?.card_faces?.[1]);
++    if (!front) {
++      missing += line.Quantity;
++      names.add(line.Name);
++      continue;
++    }
++    if (line.Foil) foils += line.Quantity;
++    for (let i = 0; i < line.Quantity; i++)
++      slotItems.push({ front, back, isFoil: line.Foil });
++  }
++  if (!slotItems.length)
++    throw new Error(
++      "Scryfall could not find images for these exact printings. No cards were added.",
++    );
++  const counts = [slotItems.length - foils + " regular", foils + " foil"];
++  if (deck.Excluded) counts.push(deck.Excluded + " outside the main deck");
++  if (missing) counts.push(missing + " unsupported or missing exact prints");
++  return {
++    slotItems,
++    missing,
++    summary:
++      counts.join(" · ") +
++      (names.size ? " — " + [...names].slice(0, 5).join(", ") : ""),
++  };
++}
 diff --git a/src/utils/parse-decklist.test.ts b/src/utils/parse-decklist.test.ts
 index 2adcc2e..09b94d6 100644
 --- a/src/utils/parse-decklist.test.ts

@@ -1,3 +1,3 @@
-Foil Edition 1.3 adds an update panel with manual checks, hourly background checks, installed and available builds, the upstream version, last successful check, download progress and release notes. Restart from the panel to apply a verified download. Roll back to a verified previous build when one is available.
+Foil Edition 1.4 imports public Archidekt deck links. Paste a deck URL into an empty decklist field to load it automatically. Existing projects append the incoming cards. The importer uses the exact Scryfall printing ID for each card, preserves quantities and foil or etched finishes, and keeps double-faced cards paired. Foils start on a fresh sheet.
 
-Coming from 1.2? Open the app, wait for “Restart to update”, save your project, then close and reopen. For a new installation, download PrintMyProxy-Foil.exe into a writable folder.
+Commanders are included. Sideboards, Maybeboards and excluded categories are skipped. Check the import summary for missing printings or unsupported custom cards. Private decks still need a marked text export.

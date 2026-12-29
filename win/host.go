@@ -78,6 +78,8 @@ func handler() http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		switch {
+		case strings.HasPrefix(r.URL.Path, "/native/archidekt/"):
+			archidekt(w, r)
 		case strings.HasPrefix(r.URL.Path, "/native/mpcfill/"):
 			bridge(w, r)
 		case r.URL.Path == "/native/status":
