@@ -11,6 +11,45 @@ index b99237c..9a49e8a 100644
      <meta
        name="description"
        content="Lay out and print proxy playing cards at home, with bleed, cut guides, duplex alignment and auto-cutter support."
+diff --git a/src/Layout.tsx b/src/Layout.tsx
+index 87345e6..0f932bd 100644
+--- a/src/Layout.tsx
++++ b/src/Layout.tsx
+@@ -7,8 +7,10 @@ import { ZoomControls } from "@/components/Preview/ZoomControls";
+ import { Sidebar } from "@/components/Sidebar";
+ 
+ import { Empty } from "./components/Empty";
++import { Workspace } from "./components/Workspace";
+ import { ImagesContext } from "./context/ImagesContext";
+ import { PreviewContext } from "./context/PreviewContext";
++import { FOIL_DESKTOP } from "./desktop/window";
+ 
+ const Preview = await import("@/components/Preview").then((mod) => mod.Preview);
+ 
+@@ -17,9 +19,8 @@ export const Layout = () => {
+   const { viewportRef } = useContext(PreviewContext);
+   const hasPreview = images.length > 0 || imagesWithError.length > 0;
+ 
+-  return (
++  const editor = (
+     <>
+-      <Header />
+       <HStack
+         as="main"
+         alignItems="stretch"
+@@ -40,4 +41,12 @@ export const Layout = () => {
+       <BottomBar />
+     </>
+   );
++  return FOIL_DESKTOP ? (
++    <Workspace>{editor}</Workspace>
++  ) : (
++    <>
++      <Header />
++      {editor}
++    </>
++  );
+ };
 diff --git a/src/components/BottomBar/PaginationControls.tsx b/src/components/BottomBar/PaginationControls.tsx
 index dd35406..c6b7ab2 100644
 --- a/src/components/BottomBar/PaginationControls.tsx
@@ -266,10 +305,10 @@ index f14587c..7122b13 100644
      </VStack>
 diff --git a/src/components/Header/Accessories.tsx b/src/components/Header/Accessories.tsx
 new file mode 100644
-index 0000000..6f451c6
+index 0000000..adc296b
 --- /dev/null
 +++ b/src/components/Header/Accessories.tsx
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,620 @@
 +import { Button, HStack, Stack, Text, Input, Box } from "@chakra-ui/react";
 +import { useQueryClient } from "@tanstack/react-query";
 +import { useContext, useState, useEffect, useRef } from "react";
@@ -300,6 +339,7 @@ index 0000000..6f451c6
 +import { useArt } from "@/utils/artwork";
 +import { labelCanvas, saveLabels } from "@/utils/box-label";
 +import { getImageName } from "@/utils/change-print-queue";
++import { useLaunch } from "@/utils/workspace";
 +
 +import {
 +  MpcFillPrintings,
@@ -869,6 +909,7 @@ index 0000000..6f451c6
 +}
 +export function Accessories() {
 +  const [open, show] = useState(false);
++  useLaunch("accessories", () => show(true));
 +  return (
 +    <>
 +      <Button variant="ghost" size="sm" onClick={() => show(true)}>
@@ -1201,10 +1242,10 @@ index 0000000..4eccc89
 +}
 diff --git a/src/components/Header/Artwork.tsx b/src/components/Header/Artwork.tsx
 new file mode 100644
-index 0000000..dbaadfd
+index 0000000..734de27
 --- /dev/null
 +++ b/src/components/Header/Artwork.tsx
-@@ -0,0 +1,387 @@
+@@ -0,0 +1,389 @@
 +import {
 +  Button,
 +  HStack,
@@ -1234,6 +1275,7 @@ index 0000000..dbaadfd
 +  getImageName,
 +  type CardFace,
 +} from "@/utils/change-print-queue";
++import { useLaunch } from "@/utils/workspace";
 +
 +import { Filters } from "../Preview/Card/ArtControls";
 +import { ChangePrintDialog } from "../Preview/Card/ChangePrintDialog";
@@ -1527,6 +1569,7 @@ index 0000000..dbaadfd
 +  const [open, show] = useState(false),
 +    [inspect, tab] = useState(0),
 +    [row, edit] = useState<Row>();
++  useLaunch("artwork", () => show(true));
 +  return (
 +    <>
 +      <Button size="sm" variant="ghost" onClick={() => show(true)}>
@@ -1594,10 +1637,10 @@ index 0000000..dbaadfd
 +}
 diff --git a/src/components/Header/DeckChecks.tsx b/src/components/Header/DeckChecks.tsx
 new file mode 100644
-index 0000000..79d3725
+index 0000000..81e4fa8
 --- /dev/null
 +++ b/src/components/Header/DeckChecks.tsx
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,542 @@
 +import { Button, HStack, Text, VStack, Badge } from "@chakra-ui/react";
 +import { useContext, useEffect, useMemo, useRef, useState } from "react";
 +
@@ -1621,6 +1664,7 @@ index 0000000..79d3725
 +  type ReadResult,
 +  type Link,
 +} from "@/utils/deck-checks";
++import { launch, useLaunch, useScan } from "@/utils/workspace";
 +
 +import { DeckSync } from "../Sidebar/DeckSync";
 +import { AccountDecks } from "./AccountDecks";
@@ -1647,7 +1691,7 @@ index 0000000..79d3725
 +  const [open, setOpen] = useState(
 +    () =>
 +      Object.keys(projects).length > 0 &&
-+      localStorage.getItem("foil.libraryHome") !== "off",
++      localStorage.getItem("foil.libraryHome") === "on",
 +  );
 +  const [drafts, setDrafts] = useState(0);
 +  useEffect(() => {
@@ -1657,7 +1701,7 @@ index 0000000..79d3725
 +    return () => window.removeEventListener("foil-drafts", count);
 +  }, []);
 +  const [home, setHome] = useState(
-+    () => localStorage.getItem("foil.libraryHome") !== "off",
++    () => localStorage.getItem("foil.libraryHome") === "on",
 +  );
 +  const [running, setRunning] = useState(false);
 +  const [checked, setChecked] = useState("");
@@ -1761,6 +1805,26 @@ index 0000000..79d3725
 +  const complete = new Set(
 +    links.filter((l) => results.has(l.deck)).map((l) => l.deck),
 +  ).size;
++  useEffect(() => {
++    useScan.setState({ results, running, complete, total });
++  }, [results, running, complete, total]);
++  function screen(view: string) {
++    setLibrary(view !== "account" && view !== "checks");
++    setBrowse(view === "account");
++    setBatch(view === "sync");
++    setQueue(view === "queue" ? "saved" : view === "all" ? "all" : null);
++    setOpen(true);
++  }
++  useLaunch("decks", () => screen("library"));
++  useLaunch("account", () => screen("account"));
++  useLaunch("queue", () => screen("queue"));
++  useLaunch("all", () => screen("all"));
++  useLaunch("checks", () => screen("checks"));
++  useLaunch("sync", () => screen("sync"));
++  function enter() {
++    setOpen(false);
++    launch("studio");
++  }
 +  function choose(link: Link) {
 +    if (activeProjectName !== link.project) {
 +      if (
@@ -1774,7 +1838,7 @@ index 0000000..79d3725
 +        return;
 +      void loadProject(link.project);
 +    }
-+    setOpen(false);
++    enter();
 +    setReview(link);
 +  }
 +  function row(l: (typeof rows)[number]) {
@@ -1980,7 +2044,7 @@ index 0000000..79d3725
 +              <Library
 +                results={results}
 +                review={choose}
-+                close={() => setOpen(false)}
++                close={enter}
 +                account={() => {
 +                  setLibrary(false);
 +                  setBrowse(true);
@@ -1989,7 +2053,7 @@ index 0000000..79d3725
 +            ) : browse && open ? (
 +              <AccountDecks
 +                review={choose}
-+                close={() => setOpen(false)}
++                close={enter}
 +                recheck={() => {
 +                  if (!controller.current) void checkAll();
 +                }}
@@ -2121,10 +2185,10 @@ index 0000000..79d3725
 +}
 diff --git a/src/components/Header/Foils.tsx b/src/components/Header/Foils.tsx
 new file mode 100644
-index 0000000..884e257
+index 0000000..b8db9e1
 --- /dev/null
 +++ b/src/components/Header/Foils.tsx
-@@ -0,0 +1,706 @@
+@@ -0,0 +1,708 @@
 +import {
 +  Button,
 +  Text,
@@ -2179,6 +2243,7 @@ index 0000000..884e257
 +  type Paper,
 +} from "@/utils/print-profile";
 +import { progressEvents } from "@/utils/progress-events";
++import { useLaunch } from "@/utils/workspace";
 +
 +import { getGeneratePdfBlocker } from "../BottomBar/generate-pdf-blocker";
 +
@@ -2762,6 +2827,7 @@ index 0000000..884e257
 +  const { sortedSlots, isRendering } = useContext(ImagesContext);
 +  const actual = sortedSlots.filter((v) => v.front || v.back),
 +    n = actual.filter((v) => v.isFoil).length;
++  useLaunch("foils", () => toggle(true));
 +  return (
 +    <>
 +      <Button
@@ -2869,10 +2935,10 @@ index 9a58612..cd1b2ee 100644
          </HStack>
 diff --git a/src/components/Header/Library.tsx b/src/components/Header/Library.tsx
 new file mode 100644
-index 0000000..7a7d48c
+index 0000000..d0f6f53
 --- /dev/null
 +++ b/src/components/Header/Library.tsx
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,501 @@
 +import { useState, useContext, useMemo, useEffect } from "react";
 +import {
 +  LuSearch,
@@ -2952,6 +3018,9 @@ index 0000000..7a7d48c
 +    loadProject,
 +    deleteProject,
 +  } = useContext(ImagesContext);
++  const [size, resize] = useState(
++    () => Number(localStorage.getItem("foil.deckSize")) || 280,
++  );
 +  const [view, setView] = useState("All decks"),
 +    [query, setQuery] = useState(""),
 +    [folder, setFolder] = useState(""),
@@ -3060,6 +3129,21 @@ index 0000000..7a7d48c
 +        </label>
 +      </div>
 +      <div className="lib-bar">
++        <label>
++          Size{" "}
++          <input
++            aria-label="Deck thumbnail size"
++            type="range"
++            min="230"
++            max="440"
++            step="10"
++            value={size}
++            onChange={(e) => {
++              resize(+e.target.value);
++              localStorage.setItem("foil.deckSize", e.target.value);
++            }}
++          />
++        </label>
 +        <strong>
 +          {visible.length} {visible.length === 1 ? "project" : "projects"}
 +        </strong>
@@ -3126,9 +3210,25 @@ index 0000000..7a7d48c
 +          )}
 +        </div>
 +      )}
-+      <div className="lib-grid">
++      <div
++        className="lib-grid"
++        style={
++          {
++            gridTemplateColumns:
++              "repeat(auto-fill,minmax(min(" + size + "px,100%),1fr))",
++            "--cover-size": size * 0.56 + "px",
++          } as React.CSSProperties
++        }
++      >
 +        {visible.map((r) => (
-+          <article key={r.name} aria-label={r.name}>
++          <article
++            onContextMenu={(e) => {
++              e.preventDefault();
++              edit(r.name);
++            }}
++            key={r.name}
++            aria-label={r.name}
++          >
 +            <Cover row={r} />
 +            {!r.backup && (
 +              <button
@@ -4305,10 +4405,10 @@ index 0000000..612cb09
 +}
 diff --git a/src/components/Header/Printer.tsx b/src/components/Header/Printer.tsx
 new file mode 100644
-index 0000000..76f21a3
+index 0000000..bbdc054
 --- /dev/null
 +++ b/src/components/Header/Printer.tsx
-@@ -0,0 +1,519 @@
+@@ -0,0 +1,521 @@
 +import {
 +  Button,
 +  Stack,
@@ -4351,6 +4451,7 @@ index 0000000..76f21a3
 +  type Paper,
 +  type Profile,
 +} from "@/utils/print-profile";
++import { useLaunch } from "@/utils/workspace";
 +
 +function Setup({ close }: { close: () => void }) {
 +  const { profiles, active } = useProfiles();
@@ -4804,6 +4905,7 @@ index 0000000..76f21a3
 +export function Printer() {
 +  const [open, show] = useState(false);
 +  const active = useProfiles((s) => s.active);
++  useLaunch("printer", () => show(true));
 +  return (
 +    <>
 +      <Button
@@ -6418,7 +6520,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..b43ff3a 100644
+index 5484f0b..86da02a 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -6460,7 +6562,7 @@ index 5484f0b..b43ff3a 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 2.9 · Updates"}
++            : "Foil 3.0 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -6469,7 +6571,7 @@ index 5484f0b..b43ff3a 100644
    }
 diff --git a/src/components/Header/library.css b/src/components/Header/library.css
 new file mode 100644
-index 0000000..1f54af2
+index 0000000..7919aea
 --- /dev/null
 +++ b/src/components/Header/library.css
 @@ -0,0 +1,241 @@
@@ -6565,7 +6667,7 @@ index 0000000..1f54af2
 +  background: var(--chakra-colors-bg-panel);
 +}
 +.lib-cover {
-+  height: 128px;
++  height: var(--cover-size, 128px);
 +  background: radial-gradient(ellipse at 24% 0%, #444b80, #1d2036 85%);
 +  display: grid;
 +  place-items: center;
@@ -6823,12 +6925,305 @@ index e34fe24..860548b 100644
      return null;
    }
  
+diff --git a/src/components/Organizer.tsx b/src/components/Organizer.tsx
+new file mode 100644
+index 0000000..80694db
+--- /dev/null
++++ b/src/components/Organizer.tsx
+@@ -0,0 +1,287 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { useState, useContext, useEffect } from "react";
++import { LuGripVertical, LuEllipsis, LuLock } from "react-icons/lu";
++
++import {
++  ImagesContext,
++  type CardSlot,
++  type Image,
++} from "@/context/ImagesContext";
++import { getQueryKeyForImage, type ImageQueryData } from "@/queries/images";
++import { finishFor } from "@/utils/finishes";
++import { describe } from "@/utils/print-history";
++
++import { Zoom } from "./Preview/Card/ArtControls";
++import { ChangePrintDialog } from "./Preview/Card/ChangePrintDialog";
++import {
++  DialogRoot,
++  DialogContent,
++  DialogHeader,
++  DialogTitle,
++  DialogBody,
++  DialogCloseTrigger,
++} from "./ui/dialog";
++
++function Thumb({ face }: { face: Image }) {
++  const client = useQueryClient();
++  const [url, set] = useState("");
++  useEffect(() => {
++    const key = getQueryKeyForImage(face);
++    let link = "",
++      last: Blob | undefined;
++    function refresh() {
++      const data = client.getQueryData<ImageQueryData>(key);
++      if (!data || data.data === last) return;
++      if (link) URL.revokeObjectURL(link);
++      last = data.data;
++      link = URL.createObjectURL(last);
++      set(link);
++    }
++    refresh();
++    const unsub = client.getQueryCache().subscribe((e) => {
++      if (
++        e.type === "updated" &&
++        e.query === client.getQueryCache().find({ queryKey: key, exact: true })
++      )
++        refresh();
++    });
++    return () => {
++      unsub();
++      if (link) URL.revokeObjectURL(link);
++    };
++  }, [client, face]);
++  return url ? (
++    <img loading="lazy" src={url} alt="" />
++  ) : (
++    <span>Preview unavailable</span>
++  );
++}
++
++export function Organizer() {
++  const {
++    sortedSlots: slots,
++    onReorderSlots,
++    saveProject,
++    activeProjectName,
++    isProjectDirty,
++    lockArt,
++    updateFinishes,
++    isRendering,
++  } = useContext(ImagesContext);
++  const [size, resize] = useState(
++    () => Number(localStorage.getItem("foil.thumb")) || 185,
++  );
++  const [menu, more] = useState(""),
++    [view, show] = useState(""),
++    [swap, edit] = useState(""),
++    [drag, start] = useState(""),
++    [over, hover] = useState(""),
++    [msg, say] = useState("");
++  const current = slots.find((s) => s.id === view);
++  function move(id: string, v: CardSlot) {
++    const i = slots.findIndex((s) => s.id === id),
++      j = slots.indexOf(v);
++    if (i < 0 || i === j || isRendering) return;
++    if (!!slots[i].isFoil !== !!v.isFoil) {
++      say("Move within the same finish, or change the card’s finish first.");
++      return;
++    }
++    onReorderSlots([id], j);
++    say(
++      "Moved " +
++        describe(slots[i]).name +
++        " to position " +
++        (j + 1) +
++        ". Save your project to keep the new order.",
++    );
++  }
++  function menuItems(v: CardSlot, i: number) {
++    return (
++      <div className="org-menu" onClick={() => more("")}>
++        <button onClick={() => show(v.id)}>View full size</button>
++        {v.front && (
++          <button disabled={!!v.artLocked} onClick={() => edit(v.id)}>
++            Change print
++          </button>
++        )}
++        <button onClick={() => lockArt?.([v.id], !v.artLocked)}>
++          {v.artLocked ? "Unlock" : "Lock"} artwork
++        </button>
++        <button
++          onClick={() =>
++            updateFinishes?.(
++              new Map([
++                [
++                  v.id,
++                  {
++                    source: v.source,
++                    ...finishFor(v, v.isFoil ? "regular" : "foil", {}),
++                  },
++                ],
++              ]),
++            )
++          }
++        >
++          Make {v.isFoil ? "regular" : "foil"}
++        </button>
++        {[-1, 1].map((d) => (
++          <button
++            key={d}
++            disabled={!slots[i + d] || !!slots[i + d]?.isFoil !== !!v.isFoil}
++            onClick={() => move(v.id, slots[i + d])}
++          >
++            {d === 1 ? "Move later" : "Move earlier"}
++          </button>
++        ))}
++      </div>
++    );
++  }
++  return (
++    <section
++      className="ws-page"
++      onClick={() => more("")}
++      onKeyDown={(e) => {
++        if (e.key === "Escape") more("");
++      }}
++    >
++      <div className="ws-title">
++        <h2>Organize cards</h2>
++        {activeProjectName && (
++          <button
++            className="ws-btn"
++            disabled={isRendering || !isProjectDirty}
++            onClick={() => void saveProject(activeProjectName)}
++          >
++            Save changes
++          </button>
++        )}
++        <label>
++          Thumbnail size{" "}
++          <input
++            aria-label="Card thumbnail size"
++            type="range"
++            min={145}
++            max={355}
++            step={10}
++            value={size}
++            onChange={(e) => {
++              resize(+e.target.value);
++              localStorage.setItem("foil.thumb", e.target.value);
++            }}
++          />
++        </label>
++      </div>
++      <p role="status">
++        {msg ||
++          (slots.length
++            ? "Drag cards within a finish. Right-click a card for artwork, foil and order options."
++            : "Import a deck in Print Studio to organize its cards.")}
++      </p>
++      <div
++        className="org-grid"
++        style={{
++          gridTemplateColumns:
++            "repeat(auto-fill,minmax(min(" + size + "px,100%),1fr))",
++        }}
++      >
++        {slots.map((v, i) => {
++          const face = v.front ?? v.back;
++          const name = describe(v).name;
++          return (
++            <article
++              key={v.id}
++              data-over={over === v.id}
++              draggable={!isRendering}
++              onDragStart={(e) => {
++                start(v.id);
++                more("");
++                e.dataTransfer.setData("text/plain", v.id);
++                e.dataTransfer.effectAllowed = "move";
++              }}
++              onDragOver={(e) => {
++                if (drag) {
++                  e.preventDefault();
++                  hover(v.id);
++                }
++              }}
++              onDrop={(e) => {
++                if (drag) {
++                  e.preventDefault();
++                  move(drag, v);
++                  hover("");
++                  start("");
++                }
++              }}
++              onDragEnd={() => {
++                start("");
++                hover("");
++              }}
++              onContextMenu={(e) => {
++                e.preventDefault();
++                more(v.id);
++              }}
++            >
++              <button
++                className="org-image"
++                disabled={!face}
++                onClick={() => show(v.id)}
++                aria-label={"View " + name}
++              >
++                {face ? <Thumb face={face} /> : <span>Empty slot</span>}
++              </button>
++              <div>
++                <LuGripVertical />
++                <b>{name}</b>
++                {v.artLocked && <LuLock />}
++                <button
++                  aria-label={"Options for " + name}
++                  onClick={(e) => {
++                    e.stopPropagation();
++                    more(menu === v.id ? "" : v.id);
++                  }}
++                >
++                  <LuEllipsis />
++                </button>
++              </div>
++              <small>
++                {i + 1} · {v.isFoil ? "Foil" : "Regular"}
++              </small>
++              {menu === v.id && face && menuItems(v, i)}
++            </article>
++          );
++        })}
++      </div>
++      <DialogRoot
++        size="xl"
++        scrollBehavior="inside"
++        open={!!current}
++        onOpenChange={(e) => {
++          if (!e.open) show("");
++        }}
++      >
++        <DialogContent>
++          <DialogHeader>
++            <DialogTitle>{current && describe(current).name}</DialogTitle>
++          </DialogHeader>
++          <DialogBody>
++            {current &&
++              [current.front, current.back].map(
++                (face, i) => face && <Zoom key={i} pick={{ front: face }} />,
++              )}
++          </DialogBody>
++          <DialogCloseTrigger />
++        </DialogContent>
++      </DialogRoot>
++      {swap && (
++        <ChangePrintDialog
++          initialSlotId={swap}
++          face="front"
++          open
++          onOpenChange={(e) => {
++            if (!e.open) edit("");
++          }}
++        />
++      )}
++    </section>
++  );
++}
 diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
 new file mode 100644
-index 0000000..6e55125
+index 0000000..0f5ee0c
 --- /dev/null
 +++ b/src/components/Preflight.tsx
-@@ -0,0 +1,968 @@
+@@ -0,0 +1,969 @@
 +import {
 +  Button,
 +  Stack,
@@ -6999,7 +7394,8 @@ index 0000000..6e55125
 +    async function draw() {
 +      const c = ref.current!;
 +      const { points, angle, w, h, W, H } = geometry(p, s);
-+      const scale = Math.min(2200 / W, 3200 / H);
++      const pixels = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1));
++      const scale = pixels * Math.min(2200 / W, 3200 / H);
 +      c.width = Math.round(W * scale);
 +      c.height = Math.round(H * scale);
 +      const ctx = c.getContext("2d")!;
@@ -9115,6 +9511,1624 @@ index 0ca785b..e1d6814 100644
      </VStack>
      <SettingsForm />
    </VStack>
+diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
+new file mode 100644
+index 0000000..ae34d6c
+--- /dev/null
++++ b/src/components/Workspace.tsx
+@@ -0,0 +1,818 @@
++import { useQuery } from "@tanstack/react-query";
++import {
++  useContext,
++  useState,
++  useEffect,
++  useRef,
++  useMemo,
++  type ReactNode,
++} from "react";
++import {
++  LuHouse,
++  LuLayers,
++  LuPalette,
++  LuPrinter,
++  LuListOrdered,
++  LuLibrary,
++  LuSettings,
++  LuSparkles,
++  LuPackage,
++  LuBell,
++  LuSearch,
++  LuPanelLeft,
++  LuArrowRight,
++  LuSlidersHorizontal,
++  LuRefreshCw,
++  LuCloudDownload,
++  LuHistory,
++  LuLayoutGrid,
++  LuChevronRight,
++  LuX,
++  LuMoon,
++  LuSun,
++  LuBookOpen,
++  LuPlus,
++  LuCheck,
++  LuKeyboard,
++  LuFolderOpen,
++} from "react-icons/lu";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { useDownloadProgressStore } from "@/store/downloadProgressStore";
++import { libraryRows, backupName } from "@/utils/library";
++import { progressEvents, type ProgressData } from "@/utils/progress-events";
++import {
++  actions,
++  launch,
++  useLaunch,
++  useScan,
++  shortcut,
++  recent,
++  inventory,
++} from "@/utils/workspace";
++
++import { Accessories } from "./Header/Accessories";
++import { Artwork } from "./Header/Artwork";
++import { DeckChecks } from "./Header/DeckChecks";
++import { Foils } from "./Header/Foils";
++import { PrintCenter } from "./Header/PrintCenter";
++import { Printer } from "./Header/Printer";
++import { Recovery } from "./Header/Recovery";
++import { SocialLinks } from "./Header/SocialLinks";
++import { UpdateButton } from "./Header/UpdateButton";
++import { Organizer } from "./Organizer";
++import { WorkspaceArt } from "./WorkspaceArt";
++import { useColorMode } from "./ui/color-mode";
++import { toaster } from "./ui/toaster";
++import "./workspace.css";
++
++const nav = [
++  ["home", "Home", LuHouse],
++  ["decks", "Decks", LuLayers],
++  ["artwork", "Artwork", LuPalette],
++  ["studio", "Print Studio", LuPrinter],
++  ["queue", "Print Queue", LuListOrdered],
++  ["collection", "Collection", LuLibrary],
++  ["foils", "Foils", LuSparkles],
++  ["accessories", "Accessories", LuPackage],
++  ["settings", "Settings", LuSettings],
++] as const;
++const pages = ["home", "studio", "collection", "settings", "organize"];
++const widgets = [
++  "Quick start",
++  "Printing statistics",
++  "Recent decks",
++  "Deck updates",
++];
++function pref<T>(name: string, initial: T) {
++  try {
++    return (
++      (JSON.parse(
++        localStorage.getItem("foil.ws." + name) ?? "null",
++      ) as T | null) ?? initial
++    );
++  } catch {
++    return initial;
++  }
++}
++function write(name: string, v: unknown) {
++  try {
++    localStorage.setItem("foil.ws." + name, JSON.stringify(v));
++  } catch {
++    return;
++  }
++}
++type Notice = { id: string; title: string; body: string; when: number };
++function useActivity() {
++  const [log, set] = useState<Notice[]>([]),
++    [seen, mark] = useState(0);
++  const [progress, update] = useState<ProgressData>();
++  useEffect(() => {
++    const listen = toaster.subscribe(
++      (t: {
++        id: string;
++        title?: unknown;
++        description?: unknown;
++        type?: string;
++      }) => {
++        if (typeof t.title !== "string" || !t.title || t.type === "loading")
++          return;
++        const n = {
++          id: t.id,
++          title: t.title,
++          body: typeof t.description === "string" ? t.description : "",
++          when: Date.now(),
++        };
++        set((old) => [n, ...old.filter((x) => x.id !== n.id)].slice(0, 50));
++      },
++    );
++    function tick(d: ProgressData | void) {
++      if (d) update(d);
++    }
++    function done() {
++      update(undefined);
++    }
++    progressEvents.on("progress", tick);
++    progressEvents.on("complete", done);
++    return () => {
++      listen();
++      progressEvents.off("progress", tick);
++      progressEvents.off("complete", done);
++    };
++  }, []);
++  return { log, mark, seen, progress, clear: () => set([]) };
++}
++function Collection({
++  open,
++}: {
++  open: (name: string, print?: boolean) => void;
++}) {
++  const { projects } = useContext(ImagesContext);
++  const [q, find] = useState(""),
++    [finish, select] = useState("All finishes"),
++    [deck, choose] = useState("");
++  const owned = useMemo(() => inventory(projects), [projects]);
++  const rows = owned.filter(
++    (v) =>
++      (!deck || deck === v.deck) &&
++      (finish === "All finishes" || v.foil === (finish === "Foil")) &&
++      [v.deck, v.name, v.version]
++        .join(" ")
++        .toLowerCase()
++        .includes(q.toLowerCase()),
++  );
++  return (
++    <section className="ws-page">
++      <div className="ws-title">
++        <h2>Collection</h2>
++        <button className="ws-btn" onClick={() => launch("decks")}>
++          Manage decks
++        </button>
++      </div>
++      <p>
++        Physical copies marked printed in Print center or the queue. Includes
++        archived decks and excludes sync backups.
++      </p>
++      <div className="ws-filters">
++        <input
++          placeholder="Search cards or printings"
++          value={q}
++          onChange={(e) => find(e.target.value)}
++        />
++        <select
++          aria-label="Collection deck"
++          value={deck}
++          onChange={(e) => choose(e.target.value)}
++        >
++          <option value="">All decks</option>
++          {[...new Set(owned.map((v) => v.deck))].map((d) => (
++            <option key={d}>{d}</option>
++          ))}
++        </select>
++        <select
++          aria-label="Collection finish"
++          value={finish}
++          onChange={(e) => select(e.target.value)}
++        >
++          {["All finishes", "Regular", "Foil"].map((f) => (
++            <option key={f}>{f}</option>
++          ))}
++        </select>
++      </div>
++      <div className="ws-block">
++        <h3>{rows.reduce((n, r) => n + r.qty, 0)} physical copies</h3>
++        {!rows.length && (
++          <p className="ws-empty">
++            {owned.length
++              ? "No matching copies."
++              : "Open a saved deck in Print center and mark the cards you have printed."}
++          </p>
++        )}
++        {rows.map((r, i) => (
++          <button key={i} className="ws-row" onClick={() => open(r.deck, true)}>
++            <strong>{r.qty}×</strong>
++            <span>
++              <b>{r.name}</b>
++              <small>{r.version}</small>
++            </span>
++            <em>{r.foil ? "Foil" : "Regular"}</em>
++            {r.deck}
++            <LuChevronRight />
++          </button>
++        ))}
++      </div>
++    </section>
++  );
++}
++
++export function Workspace({ children }: { children: ReactNode }) {
++  const {
++    projects,
++    activeProjectName: name,
++    sortedSlots,
++    loadProject,
++    isProjectDirty,
++    isRendering,
++    isLoadingProject,
++  } = useContext(ImagesContext);
++  const [page, set] = useState("home"),
++    [compact, fold] = useState<boolean>(() => pref("compact", false)),
++    [panel, show] = useState(""),
++    [term, search] = useState("");
++  const [hidden, hide] = useState<string[]>(() => pref("widgets", []));
++  const current = sortedSlots.length && name && !backupName(name) ? name : "";
++  const history = useMemo(() => {
++    const previous = pref<string[]>("recent", []);
++    return current ? recent(previous, current) : previous;
++  }, [current]);
++  const { colorMode, toggleColorMode } = useColorMode();
++  const scan = useScan(),
++    activity = useActivity(),
++    downloads = useDownloadProgressStore();
++  const field = useRef<HTMLInputElement>(null);
++  const { data: status } = useQuery({
++    queryKey: ["foil", "updates"],
++    queryFn: async () =>
++      (await (await fetch("/native/status")).json()) as {
++        Phase: string;
++        Message: string;
++        Bytes: number;
++        Total: number;
++      },
++    refetchInterval: 3000,
++  });
++  const rows = useMemo(
++    () => libraryRows(projects, scan.results).filter((r) => !r.backup),
++    [projects, scan.results],
++  );
++  const live = rows.filter((r) => !r.meta.archived),
++    changed = live.filter((r) => r.status === "changed"),
++    failed = live.filter((r) => r.status === "error");
++  const latest = [...live]
++    .sort(
++      (a, b) =>
++        (history.indexOf(a.name) + 1 || 999) -
++          (history.indexOf(b.name) + 1 || 999) || b.synced - a.synced,
++    )
++    .slice(0, 5);
++  const owned = useMemo(() => inventory(projects), [projects]);
++  const pending = live.reduce((n, r) => n + r.pending, 0);
++  const busy = isRendering || isLoadingProject;
++  const update = status?.Phase === "ready";
++  const title = nav.find(([id]) => id === page)?.[1] ?? "Organize cards";
++  useEffect(() => {
++    if (current) write("recent", history);
++  }, [current, history]);
++  useLaunch("studio", () => set("studio"));
++  function go(id: string) {
++    if (busy && id !== "search") return;
++    show("");
++    if (id !== "search") field.current?.blur();
++    if (pages.includes(id)) set(id);
++    else if (id === "search") {
++      field.current?.focus();
++      field.current?.select();
++      show("search");
++    } else if (!busy) launch(id);
++  }
++  function open(n: string, print = false) {
++    if (busy) return;
++    if (name !== n || !sortedSlots.length) {
++      if (
++        isProjectDirty &&
++        !window.confirm("Discard unsaved changes and open " + n + "?")
++      )
++        return;
++      void loadProject(n);
++    }
++    go("studio");
++    if (print)
++      window.dispatchEvent(new CustomEvent("foil-print", { detail: n }));
++  }
++  useEffect(() => {
++    function keys(e: KeyboardEvent) {
++      if (
++        document.querySelector(
++          '[role="dialog"][data-state="open"],dialog[open]',
++        )
++      )
++        return;
++      if (e.key === "Escape") {
++        show("");
++        field.current?.blur();
++        return;
++      }
++      if (
++        e.repeat ||
++        e.shiftKey ||
++        e.isComposing ||
++        e.getModifierState("AltGraph")
++      )
++        return;
++      const action = shortcut(e.key, e.altKey, e.ctrlKey || e.metaKey);
++      if (action) {
++        e.preventDefault();
++        go(action);
++      }
++    }
++    window.addEventListener("keydown", keys);
++    return () => window.removeEventListener("keydown", keys);
++  });
++  function changeWidget(w: string) {
++    const v = hidden.includes(w)
++      ? hidden.filter((x) => x !== w)
++      : [...hidden, w];
++    hide(v);
++    write("widgets", v);
++  }
++  const results = rows.filter((r) =>
++    r.search.includes(term.trim().toLowerCase()),
++  );
++  const activityText =
++    activity.progress?.phase ??
++    (downloads.pending
++      ? "Loading artwork"
++      : scan.running
++        ? "Checking decks"
++        : status?.Phase === "downloading"
++          ? "Downloading update"
++          : "");
++  const ratio = activity.progress
++    ? Number(activity.progress.progress) /
++      (activity.progress.totalProgressAmount || 100)
++    : downloads.pending
++      ? downloads.done / (downloads.done + downloads.pending)
++      : scan.running
++        ? scan.complete / scan.total
++        : Number(status?.Bytes) / Number(status?.Total);
++  const badge =
++    activity.log.some((n) => n.when > activity.seen) ||
++    update ||
++    changed.length > 0 ||
++    failed.length > 0;
++  const customize = (
++    <div className="ws-choices">
++      {widgets.map((w) => (
++        <label key={w}>
++          <input
++            type="checkbox"
++            checked={!hidden.includes(w)}
++            onChange={() => changeWidget(w)}
++          />
++          {w}
++        </label>
++      ))}
++    </div>
++  );
++  const stats = [
++    ["Saved decks", live.length, LuLayers, "decks"],
++    ["Ready to print", pending, LuPrinter, "queue"],
++    [
++      "Printed copies",
++      owned.reduce((n, r) => n + r.qty, 0),
++      LuCheck,
++      "collection",
++    ],
++    [
++      "Printed foils",
++      owned.reduce((n, r) => n + (r.foil ? r.qty : 0), 0),
++      LuSparkles,
++      "collection",
++    ],
++  ] as const;
++  const row = (r: (typeof rows)[number]) => (
++    <button key={r.name} className="ws-row" onClick={() => open(r.name)}>
++      <i
++        style={
++          r.cover ? { backgroundImage: "url(" + r.cover + ")" } : undefined
++        }
++      >
++        {!r.cover && <LuLayers />}
++      </i>
++      <span>
++        <b>{r.name}</b>
++        <small>
++          {r.cards} cards · {r.foils} foil{r.meta.archived ? " · Archived" : ""}
++        </small>
++      </span>
++      {r.pending > 0 && <em>{r.pending} pending</em>}
++      <LuChevronRight />
++    </button>
++  );
++  return (
++    <div
++      className={"ws " + (compact ? "ws-small" : "")}
++      data-foil-dirty={String(isProjectDirty)}
++      data-view={page}
++    >
++      <div hidden>
++        <DeckChecks />
++        <Artwork />
++        <Foils />
++        <Accessories />
++        <Printer />
++        <Recovery />
++        <PrintCenter />
++      </div>
++      <aside className="ws-rail">
++        <div className="ws-brand">
++          <i>
++            <LuLayers size={23} />
++          </i>
++          <span>
++            Print My Proxy<small>FOIL EDITION 3.0</small>
++          </span>
++        </div>
++        <nav aria-label="Workspace">
++          {nav.map(([id, label, Icon], i) => (
++            <button
++              key={id}
++              disabled={busy}
++              title={label}
++              aria-label={label}
++              className={i === 6 ? "ws-sep" : ""}
++              aria-current={page === id ? "page" : undefined}
++              onClick={() => go(id)}
++            >
++              <Icon />
++              <span>{label}</span>
++              {id === "decks" && !!changed.length && <b>{changed.length}</b>}
++            </button>
++          ))}
++        </nav>
++        <button
++          className="ws-collapse"
++          title={compact ? "Expand navigation" : "Collapse navigation"}
++          aria-label={compact ? "Expand navigation" : "Collapse navigation"}
++          onClick={() => {
++            fold(!compact);
++            write("compact", !compact);
++          }}
++        >
++          <LuPanelLeft />
++          <span>Collapse sidebar</span>
++        </button>
++      </aside>
++      <div className="ws-main">
++        <div className="ws-top">
++          <strong>{title}</strong>
++          <label className="ws-search">
++            <LuSearch />
++            <input
++              ref={field}
++              type="search"
++              value={term}
++              onFocus={() => show("search")}
++              onClick={() => show("search")}
++              placeholder="Search decks and cards"
++              onChange={(e) => {
++                search(e.target.value);
++                show("search");
++              }}
++              onKeyDown={(e) => {
++                if (e.key === "Enter" && results.length) open(results[0].name);
++              }}
++            />
++            <kbd>Ctrl K</kbd>
++          </label>
++          {activityText && (
++            <div className="ws-progress" role="status">
++              {activityText}
++              <progress max={1} value={ratio > 0 ? ratio : undefined} />
++            </div>
++          )}
++          {update && (
++            <button className="ws-btn" onClick={() => go("updates")}>
++              Update ready
++            </button>
++          )}
++          <button
++            aria-label="Toggle theme"
++            title="Toggle theme"
++            onClick={toggleColorMode}
++          >
++            {colorMode === "dark" ? <LuSun /> : <LuMoon />}
++          </button>
++          <button
++            aria-label="Notifications"
++            title="Notifications"
++            onClick={() => {
++              activity.mark(Date.now());
++              show(panel === "notifications" ? "" : "notifications");
++            }}
++          >
++            <LuBell />
++            {badge && <i />}
++          </button>
++        </div>
++        {panel && (
++          <>
++            <div className="ws-shade" onClick={() => show("")} />
++            <div className={"ws-popup ws-" + panel}>
++              <div className="ws-title">
++                <h3>
++                  {panel === "search"
++                    ? "Saved decks"
++                    : panel === "notifications"
++                      ? "Notifications"
++                      : "Customize Home"}
++                </h3>
++                <button aria-label="Close panel" onClick={() => show("")}>
++                  <LuX />
++                </button>
++              </div>
++              {panel === "custom" ? (
++                customize
++              ) : panel === "search" ? (
++                results.length ? (
++                  results.map(row)
++                ) : (
++                  <p>No matching saved decks.</p>
++                )
++              ) : (
++                <>
++                  <button className="ws-row" onClick={() => go("updates")}>
++                    <LuCloudDownload />
++                    <span>
++                      <b>Foil Edition 3.0</b>
++                      <small>{status?.Message || "Check for updates"}</small>
++                    </span>
++                    <LuChevronRight />
++                  </button>
++                  <button className="ws-row" onClick={() => go("checks")}>
++                    <LuRefreshCw />
++                    <span>
++                      Archidekt
++                      <small>
++                        {changed.length} to sync · {failed.length} unavailable
++                      </small>
++                    </span>
++                    <LuChevronRight />
++                  </button>
++                  {activity.log.map((n) => (
++                    <div className="ws-row" key={n.id}>
++                      <span>
++                        <b>{n.title}</b>
++                        <small>{n.body}</small>
++                      </span>
++                      <small>{new Date(n.when).toLocaleTimeString()}</small>
++                    </div>
++                  ))}
++                  {!!activity.log.length && (
++                    <button className="ws-btn" onClick={activity.clear}>
++                      Clear activity
++                    </button>
++                  )}
++                </>
++              )}
++            </div>
++          </>
++        )}
++        <div className="ws-body">
++          <div
++            className="ws-editor"
++            inert={page !== "studio"}
++            style={{ visibility: page === "studio" ? "visible" : "hidden" }}
++          >
++            <div className="ws-tools">
++              <b>
++                {name || "Current project"}
++                {isProjectDirty ? " •" : ""}
++              </b>
++              <button onClick={() => go("organize")}>
++                <LuLayoutGrid />
++                Organize
++              </button>
++              <button onClick={() => go("printer")}>
++                <LuSlidersHorizontal />
++                Calibration
++              </button>
++              {name && projects[name] && !backupName(name) && (
++                <button onClick={() => open(name, true)}>Print center</button>
++              )}
++            </div>
++            {children}
++          </div>
++          {page === "home" && (
++            <section className="ws-page">
++              <div className="ws-title">
++                <h2>Overview</h2>
++                <button className="ws-btn" onClick={() => show("custom")}>
++                  <LuSlidersHorizontal />
++                  Customize
++                </button>
++              </div>
++              {!hidden.includes(widgets[0]) && (
++                <div className="ws-hero">
++                  <WorkspaceArt />
++                  <div>
++                    <small>PRINT STUDIO</small>
++                    <h2>
++                      {sortedSlots.length
++                        ? "Continue printing"
++                        : "Start a print project"}
++                    </h2>
++                    <p>
++                      {sortedSlots.length
++                        ? (name || "Current project") +
++                          " · " +
++                          sortedSlots.length +
++                          " slots"
++                        : "Import a deck, choose artwork and prepare your sheets."}
++                    </p>
++                    <div>
++                      <button onClick={() => go("studio")}>
++                        {sortedSlots.length ? <LuPrinter /> : <LuPlus />}
++                        {sortedSlots.length
++                          ? "Resume project"
++                          : "Open Print Studio"}
++                      </button>
++                      <button onClick={() => go("account")}>
++                        <LuCloudDownload />
++                        Archidekt
++                      </button>
++                    </div>
++                  </div>
++                </div>
++              )}
++              {!hidden.includes(widgets[1]) && (
++                <div className="ws-stats">
++                  {stats.map(([label, value, Icon, action]) => (
++                    <button key={label} onClick={() => go(action)}>
++                      <i>
++                        <Icon />
++                      </i>
++                      <span>
++                        <small>{label}</small>
++                        <b>{value.toLocaleString()}</b>
++                      </span>
++                    </button>
++                  ))}
++                </div>
++              )}
++              <div className="ws-columns">
++                {!hidden.includes(widgets[2]) && (
++                  <div className="ws-block">
++                    <div className="ws-title">
++                      <h3>
++                        <LuHistory />
++                        Recent decks
++                      </h3>
++                      <button onClick={() => go("decks")}>
++                        View all <LuArrowRight />
++                      </button>
++                    </div>
++                    {latest.length ? (
++                      latest.map(row)
++                    ) : (
++                      <div className="ws-empty">
++                        <LuFolderOpen />
++                        <b>No saved decks yet</b>
++                        <p>Saved projects will appear here.</p>
++                        <button className="ws-btn" onClick={() => go("studio")}>
++                          Import a deck
++                        </button>
++                      </div>
++                    )}
++                  </div>
++                )}
++                {!hidden.includes(widgets[3]) && (
++                  <div className="ws-block">
++                    <div className="ws-title">
++                      <h3>
++                        <LuRefreshCw />
++                        Deck updates
++                      </h3>
++                      <button onClick={() => go("checks")}>
++                        Review <LuArrowRight />
++                      </button>
++                    </div>
++                    {changed.concat(failed).map((r) => (
++                      <button
++                        key={r.name}
++                        className="ws-row"
++                        onClick={() => go("checks")}
++                      >
++                        <span>{r.name}</span>
++                        <em>
++                          {r.status === "changed"
++                            ? "Needs sync"
++                            : "Unavailable"}
++                        </em>
++                      </button>
++                    ))}
++                    {!changed.length && !failed.length && (
++                      <div className="ws-empty">
++                        <LuBookOpen />
++                        <b>
++                          {scan.running
++                            ? "Checking Archidekt…"
++                            : !scan.total
++                              ? "Connect your decks"
++                              : scan.complete === scan.total
++                                ? "All decks in sync"
++                                : "Ready to check"}
++                        </b>
++                        <p>
++                          {scan.total
++                            ? scan.complete +
++                              " of " +
++                              scan.total +
++                              " links checked"
++                            : "Import from your Archidekt library to track changes."}
++                        </p>
++                      </div>
++                    )}
++                    <button
++                      className="ws-btn ws-full"
++                      onClick={() => go(scan.total ? "sync" : "account")}
++                    >
++                      {scan.total ? "Sync All" : "My Archidekt decks"}
++                      <LuChevronRight />
++                    </button>
++                  </div>
++                )}
++              </div>
++              {hidden.length === 4 && (
++                <p>Choose Customize to show dashboard sections.</p>
++              )}
++            </section>
++          )}
++          {page === "collection" && <Collection open={open} />}
++          {page === "organize" && <Organizer />}
++          {page === "settings" && (
++            <section className="ws-page">
++              <h2>Settings</h2>
++              <div className="ws-columns">
++                <div className="ws-block">
++                  <h3>Printing & maintenance</h3>
++                  {(
++                    [
++                      ["ET-8550 printer profiles", "printer", LuPrinter],
++                      ["Foil settings", "foils", LuSparkles],
++                      ["Backups & recovery", "recovery", LuHistory],
++                      ["Archidekt account", "account", LuBookOpen],
++                      ["Automatic updates", "updates", LuCloudDownload],
++                    ] as const
++                  ).map(([label, id, Icon]) => (
++                    <button key={id} className="ws-row" onClick={() => go(id)}>
++                      <Icon />
++                      <span>{label}</span>
++                      <LuChevronRight />
++                    </button>
++                  ))}
++                  <div className="ws-tools">
++                    <UpdateButton />
++                    <SocialLinks />
++                  </div>
++                </div>
++                <div className="ws-block">
++                  <h3>Appearance</h3>
++                  <button className="ws-row" onClick={toggleColorMode}>
++                    <LuSun />
++                    Use {colorMode === "dark" ? "light" : "dark"} theme
++                  </button>
++                  <h3>Home dashboard</h3>
++                  {customize}
++                </div>
++                <div className="ws-block">
++                  <h3>
++                    <LuKeyboard />
++                    Keyboard shortcuts
++                  </h3>
++                  <p>Ctrl + K Search saved decks</p>
++                  {Object.entries(actions).map(([k, v]) => (
++                    <p key={k}>
++                      Alt + {k.toUpperCase()}{" "}
++                      {nav.find((x) => x[0] === v)?.[1] ?? "Organize cards"}
++                    </p>
++                  ))}
++                </div>
++              </div>
++            </section>
++          )}
++        </div>
++      </div>
++    </div>
++  );
++}
+diff --git a/src/components/WorkspaceArt.tsx b/src/components/WorkspaceArt.tsx
+new file mode 100644
+index 0000000..fe602fd
+--- /dev/null
++++ b/src/components/WorkspaceArt.tsx
+@@ -0,0 +1,127 @@
++export function WorkspaceArt() {
++  return (
++    <svg className="ws-art" viewBox="0 0 460 236" aria-hidden="true">
++      <defs>
++        {["#d58067", "#5fbeb2", "#8c85e5"].map((c, i) => (
++          <linearGradient key={i} id={"sky" + i} x2="0" y2="1">
++            <stop stopColor="#151839" />
++            <stop offset=".64" stopColor={c} />
++            <stop offset="1" stopColor="#ffdea4" />
++          </linearGradient>
++        ))}
++        <linearGradient id="edge" x2="1" y2="1">
++          <stop stopColor="#ffecb5" />
++          <stop offset=".5" stopColor="#98704b" />
++          <stop offset="1" stopColor="#fae1a1" />
++        </linearGradient>
++      </defs>
++      <g stroke="#c5bffb" opacity=".27" fill="none">
++        {[140, 152, 190, 203].map((r) => (
++          <circle key={r} cx="238" cy="175" r={r} />
++        ))}
++        <path d="M18 187L360 12 413 149 135 28Z" />
++      </g>
++      {Array.from({ length: 67 }, (_, i) => (
++        <circle
++          key={i}
++          cx={(i * 173) % 457}
++          cy={(i * i * 19) % 233}
++          r={i % 4 === 0 ? 1.4 : 0.7}
++          fill="#fff2ce"
++          opacity=".7"
++        />
++      ))}
++      {[0, 1, 2].map((i) => (
++        <g
++          key={i}
++          transform={
++            [
++              "translate(61 65) rotate(-19 73 112)",
++              "translate(248 63) rotate(20 73 112)",
++              "translate(152 17) rotate(-3 73 112)",
++            ][i]
++          }
++        >
++          <rect
++            width="151"
++            height="212"
++            rx="11"
++            fill="#101529"
++            stroke="url(#edge)"
++            strokeWidth="2"
++          />
++          <rect
++            x="8"
++            y="8"
++            width="135"
++            height="196"
++            rx="6"
++            fill={"url(#sky" + i + ")"}
++          />
++          <g fill="#fff3c9">
++            {Array.from({ length: 20 }, (_, j) => (
++              <circle
++                key={j}
++                cx={15 + ((j * 47) % 121)}
++                cy={14 + ((j * j * 13) % 75)}
++                r={j % 3 === 1 ? 1 : 0.55}
++              />
++            ))}
++          </g>
++          <circle cx="76" cy="82" r={i === 2 ? 36 : 24} fill="#ffdda4" />
++          <circle
++            cx="76"
++            cy="82"
++            r="44"
++            stroke="#ffe1ac"
++            strokeWidth=".6"
++            fill="none"
++          />
++          <path
++            d="M8 132L36 91 49 110 78 73 117 121 143 95V198H8Z"
++            fill="#4c456d"
++          />
++          <path d="M8 147L47 118 71 120 91 108 143 146V200H8Z" fill="#292b51" />
++          {i === 2 && (
++            <path
++              fill="#242340"
++              d="M48 126V95H54V79L58 62 62 79V90H68V62L75 31 82 62V86H89V75L94 56 98 75V101H102V127Z"
++            />
++          )}
++          <path
++            fill="#ffd69e"
++            d="M73 68h3v8h-3zM78 86h2v7h-2zM57 86h2v5h-2zM74 121Q106 132 75 142T85 164L95 181H48Q33 164 64 150T74 121"
++          />
++          <path
++            d="M8 120Q30 154 53 158L79 179 111 150 143 126V201H8Z"
++            fill="#11182e"
++          />
++          {[13, 24, 34, 120, 130, 139].map((x, j) => (
++            <path
++              key={x}
++              d="M0 0L-7 29H-4L-9 41H9L4 29H7Z"
++              fill="#11182e"
++              transform={"translate(" + x + " " + (106 + (j % 4) * 9) + ")"}
++            />
++          ))}
++          <rect
++            x="12"
++            y="12"
++            width="127"
++            height="188"
++            rx="4"
++            fill="none"
++            stroke="#ffe0aa"
++            strokeWidth=".9"
++          />
++          <path
++            d="M74 163L81 176 94 182 81 188 74 199 68 188 55 182 68 176Z"
++            stroke="#efc98c"
++            fill="#1c1e39"
++          />
++          <path fill="#ffe4a0" d="M74 172L79 182 74 191 69 182Z" />
++        </g>
++      ))}
++    </svg>
++  );
++}
+diff --git a/src/components/workspace.css b/src/components/workspace.css
+new file mode 100644
+index 0000000..14f6498
+--- /dev/null
++++ b/src/components/workspace.css
+@@ -0,0 +1,655 @@
++.ws {
++  --surface: #fff;
++  --base: #f4f5fa;
++  --ink: #20253a;
++  --muted: #657089;
++  --line: #dee2ee;
++  --accent: #5944c1;
++  --tint: #eeebff;
++  --rail: 218px;
++  color: var(--ink);
++  display: flex;
++  height: 100dvh;
++  min-height: 0;
++  background: var(--base);
++  font-size: 14px;
++  -webkit-font-smoothing: auto;
++}
++.dark .ws {
++  --surface: #1c2132;
++  --base: #131724;
++  --ink: #eff2ff;
++  --muted: #a9b2cc;
++  --line: #31384d;
++  --accent: #bcafff;
++  --tint: #312c52;
++}
++.ws-small {
++  --rail: 70px;
++}
++.ws :is(button, select) {
++  cursor: pointer;
++}
++.ws button:disabled {
++  cursor: not-allowed;
++  opacity: 0.52;
++}
++.ws :is(button, input, select):focus-visible {
++  outline: 2px solid #968afa;
++  outline-offset: 3px;
++}
++.ws :is(.ws-rail, .ws-page, .ws-top, .ws-popup, .ws-tools) svg {
++  width: 19px;
++  height: 19px;
++  flex-shrink: 0;
++  stroke-width: 1.8;
++}
++.ws :is(.ws-rail, .ws-page, .ws-top, .ws-popup, .ws-tools) button {
++  display: inline-flex;
++  align-items: center;
++  gap: 9px;
++  text-align: left;
++  font-weight: 550;
++}
++.ws-rail {
++  width: var(--rail);
++  flex: none;
++  color: #c6cbe0;
++  background: linear-gradient(180deg, #161b31, #1d213b 80%, #171c32);
++  display: flex;
++  flex-direction: column;
++  overflow: auto;
++  padding: 0 13px;
++}
++.ws-brand,
++.ws-rail button {
++  display: flex;
++  align-items: center;
++  gap: 11px;
++  border-radius: 9px;
++}
++.ws-brand {
++  min-height: 89px;
++  padding-left: 6px;
++  color: white;
++  font-size: 16px;
++  letter-spacing: -0.4px;
++  font-weight: 700;
++  line-height: 1.35;
++}
++.ws-brand small {
++  display: block;
++  letter-spacing: 1.6px;
++  font-weight: 600;
++  font-size: 9px;
++  color: #b3b5de;
++  margin-top: 4px;
++}
++.ws-brand i,
++.ws-stats i,
++.ws-row i {
++  display: grid;
++  place-items: center;
++  width: 37px;
++  height: 37px;
++  border-radius: 10px;
++  background: linear-gradient(135deg, #9184fc, #5644bc);
++  color: white;
++  flex: none;
++}
++.ws-brand i svg {
++  width: 23px !important;
++  height: 23px !important;
++}
++.ws-rail button {
++  width: 100%;
++  padding: 12px;
++  margin-bottom: 5px;
++  white-space: nowrap;
++}
++.ws-rail button:hover {
++  background: #ffffff10;
++  color: white;
++}
++.ws-rail button[aria-current] {
++  background: #5949c5;
++  color: white;
++  box-shadow: 0 3px 14px #11122a40;
++}
++.ws-rail b {
++  margin-left: auto;
++  background: #ffffff20;
++  padding: 0 6px;
++  border-radius: 5px;
++}
++.ws-rail .ws-sep {
++  margin-top: 24px;
++}
++.ws-rail .ws-collapse {
++  margin-top: auto;
++  margin-bottom: 14px;
++  font-size: 13px;
++}
++.ws-small .ws-rail :is(span, b) {
++  display: none;
++}
++.ws-small .ws-brand {
++  padding: 0;
++  justify-content: center;
++}
++.ws-main,
++.ws-editor {
++  display: flex;
++  flex-direction: column;
++  min-width: 0;
++  flex: 1;
++  min-height: 0;
++}
++.ws-top,
++.ws-tools,
++.ws-title,
++.ws-filters {
++  display: flex;
++  align-items: center;
++  gap: 14px;
++}
++.ws-top {
++  height: 65px;
++  flex: none;
++  padding: 0 clamp(15px, 3vw, 50px);
++  background: var(--surface);
++  border-bottom: 1px solid var(--line);
++  position: relative;
++  z-index: 8;
++}
++.ws-top strong {
++  font-size: 16px;
++  letter-spacing: -0.3px;
++  margin-right: auto;
++}
++.ws-search,
++.ws-btn,
++.ws-filters :is(input, select),
++.ws-tools button {
++  display: flex;
++  align-items: center;
++  gap: 9px;
++  border: 1px solid var(--line);
++  padding: 8px 13px;
++  background: var(--surface);
++  border-radius: 9px;
++  font-size: 13px;
++  min-width: 0;
++}
++.ws-search {
++  width: min(35vw, 410px);
++  background: var(--base);
++  color: var(--muted);
++}
++.ws-search input {
++  background: transparent;
++  min-width: 0;
++  flex: 1;
++  color: var(--ink);
++  outline: none !important;
++}
++.ws-search:focus-within {
++  border-color: var(--accent);
++}
++.ws-search kbd {
++  font-size: 11px;
++  border: 1px solid var(--line);
++  padding: 1px 6px;
++  border-radius: 4px;
++  background: var(--surface);
++}
++.ws-top button,
++.ws-title button {
++  position: relative;
++  color: var(--muted);
++  padding: 8px;
++  border-radius: 8px;
++}
++.ws-top button i {
++  width: 8px;
++  height: 8px;
++  border-radius: 50%;
++  background: #ee865a;
++  position: absolute;
++  right: 5px;
++  top: 5px;
++}
++.ws-progress {
++  font-size: 11px;
++  max-width: 160px;
++}
++.ws-progress progress {
++  display: block;
++  width: 100%;
++  accent-color: var(--accent);
++  height: 6px;
++}
++.ws-shade {
++  position: fixed;
++  inset: 0;
++  background: #11163044;
++  z-index: 6;
++}
++.ws-popup {
++  position: absolute;
++  right: 3vw;
++  top: 58px;
++  border-radius: 14px;
++  width: min(480px, 88vw);
++  max-height: 76vh;
++  overflow: auto;
++  z-index: 9;
++  border: 1px solid var(--line);
++  background: var(--surface);
++  box-shadow: 0 12px 45px #0b133132;
++  padding: 20px;
++}
++.ws-popup.ws-custom {
++  top: 120px;
++  width: 280px;
++}
++.ws-body {
++  flex: 1;
++  min-height: 0;
++  position: relative;
++  isolation: isolate;
++}
++.ws-editor,
++.ws-page {
++  position: absolute;
++  inset: 0;
++}
++.ws-tools {
++  background: var(--surface);
++  border-bottom: 1px solid var(--line);
++  padding: 8px 14px;
++  gap: 7px;
++  flex-wrap: wrap;
++}
++.ws-tools b {
++  flex: 1;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++.ws-tools button {
++  padding: 5px 10px;
++}
++.ws-page {
++  padding: clamp(18px, 2.6vw, 42px) clamp(18px, 3.3vw, 56px) 60px;
++  overflow: auto;
++  max-width: 1540px;
++  margin: auto;
++  display: flex;
++  flex-direction: column;
++  gap: 22px;
++}
++.ws-page > * {
++  flex: none;
++}
++.ws-title {
++  justify-content: space-between;
++}
++.ws-page h2 {
++  font-size: clamp(24px, 2.3vw, 34px);
++  letter-spacing: -1px;
++  line-height: 1.2;
++  font-weight: 680;
++}
++.ws :is(.ws-page, .ws-popup) h3 {
++  font-size: 16px;
++  letter-spacing: -0.3px;
++  font-weight: 650;
++  display: flex;
++  gap: 9px;
++  align-items: center;
++}
++.ws-title .ws-btn,
++.ws-btn {
++  color: var(--ink);
++  padding: 8px 13px;
++}
++.ws :is(.ws-title, .ws-tools, .ws-top, .ws-block, .ws-popup) button:hover,
++.ws-btn:hover,
++.org-grid button:not(.org-image):hover {
++  background: var(--tint);
++  color: var(--accent);
++}
++.ws-hero {
++  position: relative;
++  background:
++    radial-gradient(ellipse at 83% 120%, #8464c9, transparent 54%),
++    linear-gradient(115deg, #202244, #373564 65%, #232648);
++  color: #fff;
++  overflow: hidden;
++  border-radius: 18px;
++  min-height: 210px;
++  display: flex;
++  align-items: center;
++  padding: clamp(24px, 3vw, 44px);
++}
++.ws .ws-page .ws-hero .ws-art {
++  position: absolute;
++  right: 0;
++  bottom: 0;
++  width: 48%;
++  height: auto;
++  max-height: 100%;
++  pointer-events: none;
++}
++.ws-hero > div {
++  position: relative;
++  width: 58%;
++  max-width: 590px;
++}
++.ws-hero small {
++  font-size: 10px;
++  letter-spacing: 2.2px;
++  font-weight: 700;
++  color: #d0c9ff;
++}
++.ws-hero h2 {
++  margin: 7px 0 8px;
++  font-size: clamp(24px, 2.6vw, 39px);
++}
++.ws-hero p {
++  color: #dddff4;
++  line-height: 1.55;
++  overflow-wrap: anywhere;
++}
++.ws-hero button {
++  border-radius: 8px;
++  padding: 10px 14px;
++  background: white;
++  color: #252444;
++  font-size: 13px;
++  margin: 22px 10px 0 0;
++}
++.ws-hero button + button {
++  color: white;
++  background: #ffffff10;
++  box-shadow: inset 0 0 0 1px #ffffff50;
++}
++.ws-hero button:hover {
++  background: #d9d3ff;
++  color: #211d4a;
++}
++.ws-stats,
++.ws-columns,
++.org-grid {
++  display: grid;
++  gap: 16px;
++  grid-template-columns: repeat(4, minmax(0, 1fr));
++}
++.ws-stats button,
++.ws-block,
++.org-grid article {
++  background: var(--surface);
++  border: 1px solid var(--line);
++  border-radius: 14px;
++  padding: 20px;
++  box-shadow: 0 2px 4px #121a3a03;
++  min-width: 0;
++}
++.ws-stats button {
++  gap: 14px !important;
++  padding: clamp(14px, 1.6vw, 25px);
++}
++.ws-stats button:hover,
++.org-grid article:hover {
++  border-color: var(--accent);
++}
++.ws-stats small,
++.ws-row small,
++.ws-page > p,
++.ws-block p,
++.ws-empty p,
++.org-grid small {
++  display: block;
++  color: var(--muted);
++  font-size: 13px;
++  font-weight: 450;
++}
++.ws-stats b {
++  display: block;
++  font-size: 26px;
++  font-weight: 650;
++  line-height: 1.2;
++  margin-top: 4px;
++  letter-spacing: -0.7px;
++}
++.ws-stats i {
++  color: #6650c0;
++  background: #eee9ff;
++  width: 42px;
++  height: 42px;
++  border-radius: 12px;
++}
++.ws-stats button:nth-child(2) i {
++  color: #265da0;
++  background: #e1efff;
++}
++.ws-stats button:nth-child(3) i {
++  color: #197965;
++  background: #ddf5ed;
++}
++.ws-stats button:nth-child(4) i {
++  color: #a55829;
++  background: linear-gradient(130deg, #ffeedb, #efdfff);
++}
++.ws-columns {
++  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
++  align-items: start;
++}
++.ws-block .ws-title button {
++  font-size: 12px;
++  color: var(--accent);
++}
++.ws-block .ws-title button svg {
++  width: 14px;
++}
++.ws-block > .ws-title,
++.ws-block > h3,
++.ws-popup > .ws-title {
++  margin-bottom: 13px;
++}
++.ws-block > p {
++  margin: 6px 0;
++}
++.ws-empty {
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  flex-direction: column;
++  text-align: center;
++  gap: 6px;
++  padding: 21px 5px;
++  border-top: 1px solid var(--line);
++}
++.ws-empty > svg {
++  width: 30px !important;
++  height: 30px !important;
++  color: var(--accent);
++  margin-bottom: 6px;
++}
++.ws-empty button {
++  margin-top: 10px;
++}
++.ws-full {
++  width: 100%;
++  justify-content: center;
++}
++.ws-row {
++  display: flex;
++  align-items: center;
++  gap: 12px !important;
++  border-top: 1px solid var(--line);
++  padding: 13px 4px;
++  width: 100%;
++  font-size: 13px;
++  overflow-wrap: anywhere;
++}
++.ws-row span {
++  flex: 1;
++  min-width: 0;
++}
++.ws-row small {
++  font-size: 12px;
++  margin-top: 3px;
++}
++.ws-row i {
++  background-size: cover;
++  width: 54px;
++  height: 44px;
++}
++.ws-row em {
++  font-size: 11px;
++  font-style: normal;
++  border-radius: 5px;
++  padding: 4px 8px;
++  background: var(--tint);
++  color: var(--accent);
++}
++.ws-choices {
++  display: grid;
++  gap: 12px;
++}
++.ws-choices input {
++  margin-right: 9px;
++  accent-color: var(--accent);
++}
++.ws-filters {
++  flex-wrap: wrap;
++}
++.ws-filters input {
++  flex: 1;
++}
++.org-grid article {
++  padding: 10px;
++  position: relative;
++  cursor: grab;
++}
++.org-grid article[data-over="true"] {
++  outline: 3px solid var(--accent);
++}
++.org-image {
++  width: 100%;
++  aspect-ratio: 63/88;
++  overflow: hidden;
++  border-radius: 9px;
++  justify-content: center;
++  background: var(--base);
++}
++.org-image img {
++  width: 100%;
++  height: 100%;
++  object-fit: cover;
++  pointer-events: none;
++}
++.org-grid article > div:not(.org-menu) {
++  display: flex;
++  align-items: center;
++  gap: 4px;
++  margin: 6px 0;
++  font-size: 13px;
++}
++.org-grid b {
++  flex: 1;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++.org-menu {
++  position: absolute;
++  inset: auto 5px 5px;
++  display: grid;
++  padding: 6px;
++  background: var(--surface);
++  border: 1px solid var(--line);
++  box-shadow: 0 6px 20px #0003;
++  border-radius: 9px;
++  font-size: 12px;
++}
++.org-menu button {
++  padding: 7px;
++}
++@media (max-width: 1120px) {
++  .ws-stats {
++    grid-template-columns: repeat(2, minmax(0, 1fr));
++  }
++  .ws-rail {
++    padding-inline: 8px;
++  }
++  .ws:not(.ws-small) {
++    --rail: 188px;
++  }
++  .ws-hero > div {
++    width: 65%;
++  }
++  .ws-hero button {
++    padding: 9px;
++  }
++  .ws .ws-page .ws-hero .ws-art {
++    right: -4%;
++  }
++}
++@media (max-width: 920px) {
++  .ws:not(.ws-small) {
++    --rail: 66px;
++  }
++  .ws-rail :is(span, b),
++  .ws-search kbd,
++  .ws-collapse,
++  .ws-top strong {
++    display: none !important;
++  }
++  .ws-brand {
++    justify-content: center;
++    padding: 0;
++  }
++  .ws-columns {
++    grid-template-columns: 1fr;
++  }
++  .ws-search {
++    width: auto;
++    flex: 1;
++  }
++  .ws-hero > div {
++    width: 70%;
++  }
++  .ws .ws-page .ws-hero .ws-art {
++    right: -9%;
++  }
++  .ws-page {
++    gap: 14px;
++  }
++  .ws-top {
++    height: 54px;
++  }
++}
++@media (max-width: 670px) {
++  .ws .ws-page .ws-hero .ws-art,
++  .ws-stats i {
++    display: none;
++  }
++  .ws-hero > div {
++    width: 100%;
++  }
++  .ws-stats {
++    gap: 8px;
++  }
++  .ws-top {
++    gap: 4px;
++  }
++  .ws-tools b {
++    display: none;
++  }
++  .ws-page {
++    padding: 12px;
++  }
++}
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
 index c6be4ba..d690f59 100644
 --- a/src/context/ImagesContext.ts
@@ -9449,6 +11463,19 @@ index 179d583..9ef5634 100644
      onRemoveBack,
      onRemoveBackFromSlots,
      onFlipSlots,
+diff --git a/src/context/PreviewContext.ts b/src/context/PreviewContext.ts
+index 8969b16..6792b12 100644
+--- a/src/context/PreviewContext.ts
++++ b/src/context/PreviewContext.ts
+@@ -1,7 +1,7 @@
+ import { RefObject, createContext, createRef } from "react";
+ 
+ /** Steps the +/- buttons and the zoom menu offer. 1 = actual print size. */
+-export const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.5, 2];
++export const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+ 
+ export type PreviewContextValue = {
+   /** 1-based, already clamped to the number of available pages */
 diff --git a/src/context/SettingsContext.ts b/src/context/SettingsContext.ts
 index 5bb33ae..4ffe9ea 100644
 --- a/src/context/SettingsContext.ts
@@ -9858,10 +11885,10 @@ index b5d139d..f06d8be 100644
    const imageMatrix = pages.map((p) => p.items.map((item) => item.image));
 diff --git a/src/hooks/useRecovery.ts b/src/hooks/useRecovery.ts
 new file mode 100644
-index 0000000..a5cf853
+index 0000000..993a553
 --- /dev/null
 +++ b/src/hooks/useRecovery.ts
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,211 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { nanoid } from "nanoid";
 +import { useContext, useState, useRef, useEffect } from "react";
@@ -10051,6 +12078,9 @@ index 0000000..a5cf853
 +  useEffect(() => {
 +    function key(e: KeyboardEvent) {
 +      if (
++        document.querySelector(
++          '.ws:not([data-view="studio"]):not([data-view="organize"])',
++        ) ||
 +        e.defaultPrevented ||
 +        e.altKey ||
 +        !(e.ctrlKey || e.metaKey) ||
@@ -15083,6 +17113,130 @@ index e15b181..f62b8b9 100644
    format: zod.literal("proxy-print/bundle"),
    formatVersion: zod.literal(FORMAT_VERSION),
    presets: zod.array(BundlePresetSchema).optional(),
+diff --git a/src/utils/workspace.test.ts b/src/utils/workspace.test.ts
+new file mode 100644
+index 0000000..d83c589
+--- /dev/null
++++ b/src/utils/workspace.test.ts
+@@ -0,0 +1,31 @@
++import { it, expect } from "vitest";
++
++import { record } from "./print-history";
++import { inventory, shortcut, recent } from "./workspace";
++
++it("tracks only confirmed prints and skips backups while retaining archived inventory", () => {
++  const slot = { front: { id: "abc", name: "Dragon" }, back: null };
++  const deck = { slots: [slot, slot, { ...slot, isFoil: true }] };
++  const pdf = record(deck, "PDF", [0, 1, 2], []);
++  expect(inventory({ pdf })).toEqual([]);
++  const saved = record(pdf, "Printed", [0, 1, 2], []);
++  const rows = inventory({
++    Deck: { ...saved, library: { archived: true } },
++    "Deck · before sync 2": saved,
++  });
++  expect(rows.map((x) => [x.deck, x.foil, x.qty])).toEqual([
++    ["Deck", false, 2],
++    ["Deck", true, 1],
++  ]);
++  expect(inventory({ Deck: record(saved, "Undo", [], []) })).toEqual([]);
++});
++it("keeps the most recently opened deck first without duplicates", () => {
++  expect(recent(["Storm", "Sauron"], "Sauron")).toEqual(["Sauron", "Storm"]);
++  expect(recent(Array<string>(35).fill("x"), "New")).toHaveLength(30);
++});
++it("reserves navigation for explicit modifier keys", () => {
++  expect(shortcut("k", false, true)).toBe("search");
++  expect(shortcut("O", true, false)).toBe("organize");
++  expect(shortcut("d", false, false)).toBeUndefined();
++  expect(shortcut("q", true, true)).toBeUndefined();
++});
+diff --git a/src/utils/workspace.ts b/src/utils/workspace.ts
+new file mode 100644
+index 0000000..732090d
+--- /dev/null
++++ b/src/utils/workspace.ts
+@@ -0,0 +1,81 @@
++import { useEffect } from "react";
++import { create } from "zustand";
++
++import type { ProjectsMap } from "@/context/ImagesContext";
++
++import type { ReadResult } from "./deck-checks";
++import { backupName } from "./library";
++
++type Scan = {
++  results: Map<string, ReadResult>;
++  running: boolean;
++  complete: number;
++  total: number;
++};
++export const useScan = create<Scan>(() => ({
++  results: new Map(),
++  running: false,
++  complete: 0,
++  total: 0,
++}));
++export function launch(name: string) {
++  window.dispatchEvent(new Event("foil-" + name));
++}
++export function useLaunch(name: string, open: () => void) {
++  useEffect(() => {
++    window.addEventListener("foil-" + name, open);
++    return () => window.removeEventListener("foil-" + name, open);
++  }, [name, open]);
++}
++export function inventory(projects: ProjectsMap) {
++  return Object.entries(projects)
++    .filter(([n]) => !backupName(n))
++    .flatMap(([deck, p]) => {
++      const seen = new Map<
++        string,
++        {
++          deck: string;
++          name: string;
++          version: string;
++          foil: boolean;
++          qty: number;
++          when: number;
++        }
++      >();
++      for (const c of p.printLog?.owned ?? []) {
++        const key = JSON.stringify([c.identity, c.art, c.foil]);
++        const old = seen.get(key);
++        if (old) {
++          old.qty++;
++          old.when = Math.max(old.when, c.when ?? 0);
++        } else
++          seen.set(key, {
++            deck,
++            name: c.name,
++            version: c.version,
++            foil: c.foil,
++            qty: 1,
++            when: c.when ?? 0,
++          });
++      }
++      return Array.from(seen.values());
++    });
++}
++export function recent(names: string[], name: string) {
++  return [name, ...names.filter((n) => n !== name)].slice(0, 30);
++}
++export const actions = {
++  h: "home",
++  d: "decks",
++  a: "artwork",
++  p: "studio",
++  q: "queue",
++  c: "collection",
++  s: "settings",
++  o: "organize",
++} as const;
++export function shortcut(key: string, alt: boolean, ctrl: boolean) {
++  if (ctrl && !alt && key.toLowerCase() === "k") return "search";
++  if (!ctrl && alt && Object.hasOwn(actions, key.toLowerCase()))
++    return actions[key.toLowerCase() as keyof typeof actions];
++}
 diff --git a/vite.config.ts b/vite.config.ts
 index e635594..17d236e 100644
 --- a/vite.config.ts

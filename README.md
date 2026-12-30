@@ -1,4 +1,4 @@
-# Print My Proxy · Foil Edition 2.9
+# Print My Proxy · Foil Edition 3.0
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
@@ -6,9 +6,18 @@ Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxier
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
 
+## Foil Edition 3.0 · Desktop redesign
+
+- Start on Home with recent decks, Archidekt changes and print statistics. Choose Customize to show or hide sections.
+- Collapse the sidebar, switch between light and dark themes, and use the bell to review activity and progress. Windows remembers the window size and position.
+- Press Ctrl+K to search saved decks, folders and card names. Settings lists navigation shortcuts and brings together printer profiles, backups and updates.
+- Open Print Studio and press Alt+O to organize cards. Resize thumbnails, drag cards within the same finish, or right-click to inspect a card, change artwork or move it. Save the project to keep edits.
+- Inspect high-resolution artwork and zoom the sheet preview up to 400%. Print Queue handles multi-deck jobs.
+- Collection counts copies marked printed in saved projects, including archived decks. It excludes automatic sync backups. Exporting a PDF alone does not add copies.
+
 ## Advanced foil management in Foil Edition 2.9
 
-Open Foils in the top bar. No rules or brightness boost are enabled by default.
+Open Foils in the sidebar. No rules or brightness boost are enabled by default.
 
 - Cards lets you toggle individual copies or select a filtered group. Follow import follows the source finish even when a rule matches. Use rules clears a manual choice. Save your project to keep overrides. Archidekt refresh and Sync All preserve overrides for matching copies.
 - Rules sets device-wide preferences for new linked imports and syncs. Commander and basic land choices take priority over rarity. The optional preset foils commanders and mythics, makes rares and basic lands regular, and follows Archidekt for the rest. For older projects, load deck details first, then apply rules to the open deck.
@@ -146,7 +155,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 2.9 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 3.0 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"golang.org/x/sys/windows"
+	"os"
+	"path/filepath"
 	"unsafe"
 )
 
@@ -31,6 +34,9 @@ func desktopSize() (uint, uint) {
 // recommendation on WM_DPICHANGED so that WM_SIZE uses the new pixel bounds.
 func watchDisplay(hwnd uintptr) {
 	callback := windows.NewCallback(func(h, msg, wp, lp, id, ref uintptr) uintptr {
+		if msg == 0x10 || msg == 2 || msg == 0x232 {
+			savePlacement(h)
+		}
 		if msg == 0x02e0 && lp != 0 {
 			rect := *(*screenRect)(unsafe.Pointer(lp))
 			if rect.right > rect.left && rect.bottom > rect.top {
@@ -43,4 +49,47 @@ func watchDisplay(hwnd uintptr) {
 		return r
 	})
 	controlsDPI.NewProc("SetWindowSubclass").Call(hwnd, callback, 1, 0)
+}
+
+// Persist the normal placement (workspace coordinates), even when closed maximized.
+// SetWindowPlacement lets Windows bring a window from a disconnected display back on screen.
+type placement struct {
+	Length, Flags, Show      uint32
+	MinX, MinY, MaxX, MaxY   int32
+	Left, Top, Right, Bottom int32
+}
+
+func placementFile() string {
+	return filepath.Join(os.Getenv("LOCALAPPDATA"), "PrintMyProxyFoil", "window.json")
+}
+func restorePlacement(hwnd uintptr) {
+	var p placement
+	data, e := os.ReadFile(placementFile())
+	if e != nil || json.Unmarshal(data, &p) != nil || !p.valid() {
+		return
+	}
+	p.Length = uint32(unsafe.Sizeof(p))
+	p.Flags = 0
+	if p.Show != 3 {
+		p.Show = 1
+	}
+	user32DPI.NewProc("SetWindowPlacement").Call(hwnd, uintptr(unsafe.Pointer(&p)))
+}
+func savePlacement(hwnd uintptr) {
+	var p placement
+	p.Length = uint32(unsafe.Sizeof(p))
+	ok, _, _ := user32DPI.NewProc("GetWindowPlacement").Call(hwnd, uintptr(unsafe.Pointer(&p)))
+	if ok == 0 || !p.valid() {
+		return
+	}
+	if p.Show == 2 && p.Flags&2 != 0 {
+		p.Show = 3
+	}
+	if data, e := json.Marshal(p); e == nil {
+		_ = os.WriteFile(placementFile(), data, 0600)
+	}
+}
+func (p placement) valid() bool {
+	w, h := int64(p.Right)-int64(p.Left), int64(p.Bottom)-int64(p.Top)
+	return w >= 480 && h >= 320 && w <= 32768 && h <= 32768
 }
