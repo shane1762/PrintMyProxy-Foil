@@ -1,10 +1,20 @@
-# Print My Proxy · Foil Edition 2.8
+# Print My Proxy · Foil Edition 2.9
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Advanced foil management in Foil Edition 2.9
+
+Open Foils in the top bar. No rules or brightness boost are enabled by default.
+
+- Cards lets you toggle individual copies or select a filtered group. Follow import follows the source finish even when a rule matches. Use rules clears a manual choice. Save your project to keep overrides. Archidekt refresh and Sync All preserve overrides for matching copies.
+- Rules sets device-wide preferences for new linked imports and syncs. Commander and basic land choices take priority over rarity. The optional preset foils commanders and mythics, makes rares and basic lands regular, and follows Archidekt for the rest. For older projects, load deck details first, then apply rules to the open deck.
+- Print profiles stores separate regular and foil settings. Copy an ET-8550 preset, capture the editor layout, adjust color or save a calibration chart. Test foil under your laminate before picking a sample. Holographic brightness compensation starts at zero. Set Windows driver options manually.
+- Separate PDFs exports the open project as regular or foil through preflight. Load the matching layout first if the paper sizes or print modes differ. Loading changes the editor layout. Combined PDFs use the current layout and apply the appropriate color settings per page.
+- In Sheet preview, select a foil page to simulate holographic laminate and adjust the tilt. Simulation is illustrative and excluded from the PDF. Costs itemizes regular stock, foil stock, laminate and ink. Set laminate to zero for pre-foiled paper.
 
 ## Advanced artwork management in Foil Edition 2.8
 
@@ -136,7 +146,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 2.8 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 2.9 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 

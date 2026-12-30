@@ -2119,11 +2119,723 @@ index 0000000..79d3725
 +    </>
 +  );
 +}
+diff --git a/src/components/Header/Foils.tsx b/src/components/Header/Foils.tsx
+new file mode 100644
+index 0000000..884e257
+--- /dev/null
++++ b/src/components/Header/Foils.tsx
+@@ -0,0 +1,706 @@
++import {
++  Button,
++  Text,
++  Stack,
++  HStack,
++  Input,
++  Box,
++  SimpleGrid,
++} from "@chakra-ui/react";
++import { useContext, useState } from "react";
++
++import {
++  DialogRoot,
++  DialogContent,
++  DialogHeader,
++  DialogCloseTrigger,
++  DialogTitle,
++  DialogBody,
++} from "@/components/ui/dialog";
++
++import { usePreflight } from "@/components/Preflight";
++
++import { ImagesContext, type CardSlot } from "@/context/ImagesContext";
++import { PreviewContext } from "@/context/PreviewContext";
++import { SettingsSchema } from "@/context/SettingsContext";
++import { loadDeck } from "@/hooks/useDeckLink";
++import { useGeneratePdf } from "@/hooks/useGeneratePdf";
++import { usePreviewData } from "@/hooks/usePreviewData";
++import { useCardSizeRedrawStore } from "@/store/cardSizeRedrawStore";
++import { useDownloadProgressStore } from "@/store/downloadProgressStore";
++import { useSettingsStore } from "@/store/settingsStore";
++import { calibrationPdf, sample } from "@/utils/calibration";
++import {
++  categories,
++  groups,
++  finishFor,
++  original,
++  type Choice,
++  type Rules,
++} from "@/utils/finishes";
++import { describe } from "@/utils/print-history";
++import {
++  useProfiles,
++  finishTone,
++  controls,
++  papers,
++  layout,
++  neutral,
++  factory,
++  grid,
++  type Profile,
++  type Paper,
++} from "@/utils/print-profile";
++import { progressEvents } from "@/utils/progress-events";
++
++import { getGeneratePdfBlocker } from "../BottomBar/generate-pdf-blocker";
++
++type Kind = "regular" | "foil";
++const choices = ["foil", "regular", "source", "rule"] as const;
++const text = {
++  foil: "Foil",
++  regular: "Regular",
++  source: "Follow import",
++  rule: "Use rules",
++};
++function Cards({ rulesTab }: { rulesTab: boolean }) {
++  const { sortedSlots, updateFinishes } = useContext(ImagesContext);
++  const cards = sortedSlots.filter((s) => s.front || s.back);
++  const rules = useProfiles((s) => s.rules) ?? {};
++  const [term, search] = useState(""),
++    [category, filter] = useState("All cards"),
++    [ids, select] = useState<string[]>([]),
++    [page, jump] = useState(0),
++    [busy, wait] = useState(false),
++    [note, say] = useState("");
++  const list = cards.filter(
++    (v) =>
++      describe(v).name.toLowerCase().includes(term.trim().toLowerCase()) &&
++      (category === "All cards" ||
++        (category === "Foils" && v.isFoil) ||
++        (category === "Regular" && !v.isFoil) ||
++        (category === "Overrides" && v.finish && v.finish.mode !== "rule") ||
++        groups(v).some((x) => x === category)),
++  );
++  function apply(slots: CardSlot[], mode: Choice | "rule", preserve = false) {
++    const target = slots.filter(
++      (v) => !preserve || !v.finish || v.finish.mode === "rule",
++    );
++    updateFinishes?.(
++      new Map(
++        target.map((v) => [
++          v.id,
++          { source: v.source, ...finishFor(v, mode, rules) },
++        ]),
++      ),
++    );
++    say(
++      target.length +
++        " copies updated · Save the project to keep these changes.",
++    );
++    select([]);
++    jump(0);
++  }
++  async function details() {
++    wait(true);
++    say("Loading Archidekt details…");
++    try {
++      const patches = new Map<
++        string,
++        Pick<CardSlot, "source" | "finish" | "isFoil">
++      >();
++      for (const id of new Set(
++        cards.flatMap((v) => (v.source ? [v.source.deck] : [])),
++      )) {
++        const result = await loadDeck(id, AbortSignal.timeout(30000));
++        for (const v of cards) {
++          const src = v.source;
++          if (!src || src.deck !== id) continue;
++          const match = result.slotItems.find(
++            (x) =>
++              x.source?.printing === src.printing &&
++              (!src.entry || x.source?.entry === src.entry),
++          )?.source;
++          if (match)
++            patches.set(v.id, {
++              source: {
++                ...src,
++                leader: match.leader,
++                commander: match.commander,
++                rarity: match.rarity,
++              },
++              isFoil: v.isFoil,
++              finish: v.finish,
++            });
++        }
++      }
++      updateFinishes?.(patches);
++      say(
++        "Matched " +
++          patches.size +
++          " linked copies. Sync changed printings before applying rules.",
++      );
++    } catch {
++      say("Could not load deck details. No changes made.");
++    } finally {
++      wait(false);
++    }
++  }
++  const selected = cards.filter((v) => ids.includes(v.id));
++  const missing = cards.filter((v) => v.source && !v.source.rarity).length;
++  const button = (rule: Choice | "rule") => (
++    <Button
++      key={rule}
++      size="xs"
++      variant="outline"
++      disabled={!selected.length}
++      onClick={() => apply(selected, rule)}
++    >
++      {text[rule]}
++    </Button>
++  );
++  function save(next: Rules) {
++    useProfiles.setState({ rules: next });
++    say(
++      "Rules saved on this device for new Archidekt imports and syncs. Apply them below to update the open project.",
++    );
++  }
++  return (
++    <Stack gap="3">
++      {rulesTab ? (
++        <>
++          <Text fontSize="sm">
++            Automatic finishes for linked cards. Manual choices win. Commander
++            and basic land rules take priority over rarity. Unmatched cards
++            follow the imported finish.
++          </Text>
++          <SimpleGrid columns={2} gap="2">
++            {categories.map((c) => (
++              <HStack
++                key={c}
++                justify="space-between"
++                borderWidth="1px"
++                rounded="md"
++                p="2"
++              >
++                <Text>
++                  {c} ({cards.filter((v) => groups(v).includes(c)).length})
++                </Text>
++                <select
++                  aria-label={c + " rule"}
++                  value={rules[c] ?? "source"}
++                  onChange={(e) =>
++                    save({ ...rules, [c]: e.target.value as Choice })
++                  }
++                >
++                  <option value="source">No rule</option>
++                  <option value="foil">Foil</option>
++                  <option value="regular">Regular</option>
++                </select>
++              </HStack>
++            ))}
++          </SimpleGrid>
++          <HStack wrap="wrap">
++            <Button
++              size="sm"
++              variant="outline"
++              onClick={() =>
++                save({
++                  Commander: "foil",
++                  Mythic: "foil",
++                  Rare: "regular",
++                  "Basic land": "regular",
++                })
++              }
++            >
++              Commander + mythic preset
++            </Button>
++            <Button size="sm" variant="ghost" onClick={() => save({})}>
++              Clear rules
++            </Button>
++          </HStack>
++          <Text fontSize="sm">
++            {missing} linked copies without rarity data. Load details for older
++            projects. Local cards can be assigned manually.
++          </Text>
++          <HStack wrap="wrap">
++            <Button
++              variant="outline"
++              size="sm"
++              disabled={busy || !cards.some((v) => v.source)}
++              onClick={details}
++            >
++              Load deck details
++            </Button>
++            <Button
++              size="sm"
++              disabled={busy || !cards.length}
++              onClick={() => apply(cards, "rule", true)}
++            >
++              Apply rules to deck
++            </Button>
++          </HStack>
++        </>
++      ) : (
++        <>
++          <HStack wrap="wrap">
++            <Input
++              size="sm"
++              w="235px"
++              placeholder="Find a card"
++              value={term}
++              onChange={(e) => {
++                search(e.target.value);
++                jump(0);
++                select([]);
++              }}
++            />
++            <select
++              aria-label="Finish filter"
++              value={category}
++              onChange={(e) => {
++                filter(e.target.value);
++                jump(0);
++                select([]);
++              }}
++            >
++              {[
++                "All cards",
++                "Foils",
++                "Regular",
++                "Overrides",
++                ...categories,
++              ].map((c) => (
++                <option key={c}>{c}</option>
++              ))}
++            </select>
++            <Button size="xs" onClick={() => select(list.map((v) => v.id))}>
++              Select filtered ({list.length})
++            </Button>
++            <Button size="xs" variant="ghost" onClick={() => select([])}>
++              Clear selection
++            </Button>
++          </HStack>
++          <HStack wrap="wrap">
++            <Text fontSize="sm">{selected.length} selected</Text>
++            {choices.map(button)}
++          </HStack>
++          <Text fontSize="xs">
++            Follow import keeps the original finish even when a rule matches.
++            Use rules clears a manual choice. Changes stay local.
++          </Text>
++          {list.slice(page * 15, page * 15 + 15).map((v) => (
++            <HStack key={v.id} gap="3" borderTopWidth="1px" pt="2" wrap="wrap">
++              <input
++                type="checkbox"
++                aria-label={"Select " + describe(v).name}
++                checked={ids.includes(v.id)}
++                onChange={(e) =>
++                  select(
++                    e.target.checked
++                      ? [...ids, v.id]
++                      : ids.filter((id) => id !== v.id),
++                  )
++                }
++              />
++              <Box flex="1">
++                <Text fontWeight="medium">{describe(v).name}</Text>
++                <Text fontSize="xs">
++                  #{v.position + 1} · {describe(v).version} ·{" "}
++                  {groups(v).join(" · ")} · Imported{" "}
++                  {original(v) ? "foil" : "regular"}
++                </Text>
++              </Box>
++              <select
++                aria-label={"Finish for " + describe(v).name}
++                value={v.finish?.mode ?? ""}
++                onChange={(e) => apply([v], e.target.value as Choice | "rule")}
++              >
++                {!v.finish && (
++                  <option value="" disabled>
++                    Imported
++                  </option>
++                )}
++                {choices.map((c) => (
++                  <option key={c} value={c}>
++                    {text[c]}
++                  </option>
++                ))}
++              </select>
++              <Button
++                w="84px"
++                size="xs"
++                aria-label={"Toggle " + describe(v).name}
++                variant={v.isFoil ? "solid" : "outline"}
++                colorPalette={v.isFoil ? "purple" : "gray"}
++                onClick={() => apply([v], v.isFoil ? "regular" : "foil")}
++              >
++                {v.isFoil ? "Foil" : "Regular"}
++              </Button>
++            </HStack>
++          ))}
++          {list.length > 15 && (
++            <HStack>
++              <Button size="xs" disabled={!page} onClick={() => jump(page - 1)}>
++                Previous cards
++              </Button>
++              <Text>
++                {page + 1} / {Math.ceil(list.length / 15)}
++              </Text>
++              <Button
++                size="xs"
++                disabled={(page + 1) * 15 >= list.length}
++                onClick={() => jump(page + 1)}
++              >
++                Next cards
++              </Button>
++            </HStack>
++          )}
++        </>
++      )}
++      <Text role="status" fontSize="sm">
++        {note}
++      </Text>
++    </Stack>
++  );
++}
++function Profiles() {
++  const p = useProfiles(),
++    settings = useSettingsStore((v) => v.settings);
++  const [kind, choose] = useState<Kind>("foil"),
++    [busy, wait] = useState(false),
++    [note, say] = useState(""),
++    [chart, show] = useState<ReturnType<typeof grid>>();
++  const selected = p[kind],
++    paper = selected?.paper ?? p.active ?? papers[0];
++  const profile = selected?.profile ??
++    (p.active && p.profiles[p.active]) ?? {
++      ...factory(paper),
++      page: layout(settings),
++      tone: neutral,
++    };
++  const foil = kind === "foil";
++  function change(next: Profile | null, name = paper) {
++    useProfiles.setState({
++      [kind]: next ? { paper: name, profile: next } : null,
++    });
++    show(undefined);
++    say("Saved on this device.");
++  }
++  async function calibrate() {
++    wait(true);
++    say("");
++    try {
++      const tone = finishTone(foil);
++      await calibrationPdf(
++        sample(null, profile),
++        { ...profile, tone },
++        kind + "-" + paper,
++        false,
++      );
++      show(grid(tone, false));
++      say(
++        "Print at 100%. For foil, apply the intended laminate before choosing a sample. The chosen brightness includes compensation.",
++      );
++    } catch (e) {
++      say(e instanceof Error ? e.message : "Calibration export failed.");
++    } finally {
++      wait(false);
++    }
++  }
++  return (
++    <Stack gap="3">
++      <HStack>
++        {(["regular", "foil"] as const).map((k) => (
++          <Button
++            key={k}
++            size="sm"
++            disabled={busy}
++            variant={kind === k ? "solid" : "outline"}
++            onClick={() => {
++              choose(k);
++              show(undefined);
++              say("");
++            }}
++          >
++            {k === "foil" ? "Foil profile" : "Regular profile"}
++          </Button>
++        ))}
++      </HStack>
++      <fieldset disabled={busy}>
++        <Stack gap="3">
++          <Text fontSize="sm">
++            Copy a paper preset from ET-8550, then adjust this finish
++            independently. Changes save immediately. Windows driver settings
++            must be set at print time.
++          </Text>
++          <HStack wrap="wrap">
++            <select
++              aria-label="Copy paper profile"
++              value={selected?.paper ?? ""}
++              onChange={(e) => {
++                const name = e.target.value as Paper;
++                change(name ? (p.profiles[name] ?? factory(name)) : null, name);
++              }}
++            >
++              <option value="">Follow editor</option>
++              {papers.map((n) => (
++                <option key={n}>{n}</option>
++              ))}
++            </select>
++            <Button
++              size="xs"
++              variant="outline"
++              onClick={() => change({ ...profile, page: layout(settings) })}
++            >
++              Capture editor layout
++            </Button>
++            <Button size="xs" variant="outline" onClick={() => change(null)}>
++              Follow editor
++            </Button>
++          </HStack>
++          <Text fontSize="sm">
++            {profile.page.pageWidth} × {profile.page.pageHeight}{" "}
++            {profile.page.unit} · {profile.page.printMode} · {profile.feed} ·{" "}
++            {profile.media} · {profile.quality}
++          </Text>
++          {controls.map((k) => (
++            <HStack key={k}>
++              <Text minW="135px" textTransform="capitalize">
++                {k}
++              </Text>
++              <input
++                style={{ flex: 1 }}
++                aria-label={kind + " " + k}
++                type="range"
++                min={k === "sharpening" ? 0 : -50}
++                max={k === "sharpening" ? 100 : 50}
++                value={profile.tone[k]}
++                onChange={(e) =>
++                  change({
++                    ...profile,
++                    tone: { ...profile.tone, [k]: +e.target.value },
++                  })
++                }
++              />
++              <Text w="40px">{profile.tone[k]}</Text>
++            </HStack>
++          ))}
++          {foil && (
++            <>
++              <HStack>
++                <Text>Holo brightness boost</Text>
++                <input
++                  aria-label="Holo brightness boost"
++                  type="range"
++                  min="0"
++                  max="50"
++                  value={p.compensation ?? 0}
++                  onChange={(e) => {
++                    useProfiles.setState({ compensation: +e.target.value });
++                    show(undefined);
++                  }}
++                />
++                <Text>
++                  +{p.compensation ?? 0} · Effective brightness{" "}
++                  {finishTone(true).brightness}
++                </Text>
++              </HStack>
++              <Text fontSize="xs">
++                Boost is independent of paper selection. Start at zero and
++                calibrate for your laminate. Combined brightness is capped at
++                50.
++              </Text>
++            </>
++          )}
++          <Button size="sm" onClick={calibrate}>
++            Save {kind} calibration PDF
++          </Button>
++          <Text fontSize="sm" role="status">
++            {note}
++          </Text>
++          {chart && (
++            <SimpleGrid columns={3} gap="2">
++              {chart.map((c) => (
++                <Button
++                  size="sm"
++                  key={c.id}
++                  variant="outline"
++                  onClick={() => {
++                    if (foil) useProfiles.setState({ compensation: 0 });
++                    change({ ...profile, tone: c.tone });
++                    say(
++                      "Sample " +
++                        c.id +
++                        " saved. Brightness includes any boost.",
++                    );
++                  }}
++                >
++                  {c.id} · B {c.tone.brightness} · S {c.tone.saturation}
++                </Button>
++              ))}
++            </SimpleGrid>
++          )}
++        </Stack>
++      </fieldset>
++    </Stack>
++  );
++}
++function Export({ kind }: { kind: Kind }) {
++  const { sortedSlots, isRendering, setIsRendering, isLoadingProject } =
++    useContext(ImagesContext);
++  const slots = sortedSlots.filter((v) => !!v.isFoil === (kind === "foil"));
++  const count = slots.filter((v) => v.front || v.back).length;
++  const { contentRef } = useContext(PreviewContext);
++  const { pages } = usePreviewData(slots);
++  const generate = useGeneratePdf(contentRef, slots, undefined, kind);
++  const preflight = usePreflight({ slots, pages, partial: true }, () => {
++    setIsRendering(true);
++    console.time("save");
++    progressEvents.emit("progress", { progress: 0, phase: "Initializing" });
++    void generate();
++  });
++  const blocker = getGeneratePdfBlocker({
++    isRendering,
++    isLoadingProject,
++    isLoadingImages: useDownloadProgressStore((s) => s.pending > 0),
++    isResizingCards: useCardSizeRedrawStore((s) => s.isRedrawing),
++    pages,
++  });
++  const settings = useSettingsStore((s) => s.settings),
++    p = useProfiles((s) => s[kind]);
++  const differs =
++    p &&
++    Object.entries(p.profile.page).some(
++      ([k, v]) => settings[k as keyof typeof settings] !== v,
++    );
++  const [error, say] = useState("");
++  function load() {
++    const next = SettingsSchema.safeParse({ ...settings, ...p?.profile.page });
++    if (!next.success) {
++      say("Check the profile layout before exporting.");
++      return;
++    }
++    useSettingsStore.getState().setSettings(() => next.data);
++  }
++  return (
++    <Stack borderWidth="1px" p="4" rounded="md">
++      {preflight.dialog}
++      <Text fontWeight="bold">
++        {kind === "foil" ? "Foil" : "Regular"} · {count}{" "}
++        {count === 1 ? "card" : "cards"}
++      </Text>
++      <Text fontSize="sm">
++        {p
++          ? p.paper +
++            " · " +
++            p.profile.page.pageWidth +
++            " × " +
++            p.profile.page.pageHeight +
++            " " +
++            p.profile.page.unit +
++            " · " +
++            p.profile.media
++          : "Editor layout and driver settings"}
++      </Text>
++      {differs && (
++        <Button
++          size="sm"
++          variant="outline"
++          disabled={isRendering}
++          onClick={load}
++        >
++          Load {kind} layout into editor
++        </Button>
++      )}
++      <Text fontSize="xs">
++        Current layout · {settings.pageWidth} × {settings.pageHeight}{" "}
++        {settings.unit} · {pages.length} {pages.length === 1 ? "page" : "pages"}{" "}
++        · {settings.printMode}
++      </Text>
++      <Button
++        size="sm"
++        disabled={!!blocker || !slots.length}
++        onClick={preflight.start}
++      >
++        Export {kind} PDF
++      </Button>
++      <Text fontSize="xs">{error || blocker}</Text>
++    </Stack>
++  );
++}
++export function Foils() {
++  const [open, toggle] = useState(false),
++    [tab, show] = useState("Cards");
++  const { sortedSlots, isRendering } = useContext(ImagesContext);
++  const actual = sortedSlots.filter((v) => v.front || v.back),
++    n = actual.filter((v) => v.isFoil).length;
++  return (
++    <>
++      <Button
++        size="sm"
++        variant="ghost"
++        disabled={isRendering}
++        onClick={() => toggle(true)}
++      >
++        Foils
++      </Button>
++      <DialogRoot
++        size="xl"
++        open={open}
++        scrollBehavior="inside"
++        onOpenChange={(e) => toggle(e.open)}
++      >
++        <DialogContent>
++          <DialogHeader>
++            <Stack>
++              <DialogTitle>
++                Foils · {actual.length - n} regular · {n} foil
++              </DialogTitle>
++              <HStack wrap="wrap">
++                {["Cards", "Rules", "Print profiles", "Separate PDFs"].map(
++                  (t) => (
++                    <Button
++                      size="sm"
++                      key={t}
++                      variant={tab === t ? "solid" : "outline"}
++                      disabled={isRendering}
++                      onClick={() => show(t)}
++                    >
++                      {t}
++                    </Button>
++                  ),
++                )}
++              </HStack>
++            </Stack>
++          </DialogHeader>
++          <DialogBody>
++            {open &&
++              (tab === "Separate PDFs" ? (
++                <Stack>
++                  <Text>
++                    Exports use the current editor layout with color adjustments
++                    for each finish. Load the saved layout first to change paper
++                    size or print mode. This also updates the editor.
++                  </Text>
++                  <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
++                    <Export kind="regular" />
++                    <Export kind="foil" />
++                  </SimpleGrid>
++                  <Text fontSize="sm">
++                    Use Sheet preview in preflight to simulate holographic
++                    laminate. Edit paper, laminate and ink rates under Costs.
++                  </Text>
++                </Stack>
++              ) : tab === "Print profiles" ? (
++                <Profiles />
++              ) : (
++                <Cards key={tab} rulesTab={tab === "Rules"} />
++              ))}
++          </DialogBody>
++          <DialogCloseTrigger />
++        </DialogContent>
++      </DialogRoot>
++    </>
++  );
++}
 diff --git a/src/components/Header/Header.tsx b/src/components/Header/Header.tsx
-index 9a58612..53f08cc 100644
+index 9a58612..cd1b2ee 100644
 --- a/src/components/Header/Header.tsx
 +++ b/src/components/Header/Header.tsx
-@@ -2,9 +2,15 @@ import { Box, Center, HStack } from "@chakra-ui/react";
+@@ -2,9 +2,16 @@ import { Box, Center, HStack } from "@chakra-ui/react";
  
  import { InstallAppButton } from "@/components/InstallApp/InstallAppButton";
  
@@ -2134,18 +2846,20 @@ index 9a58612..53f08cc 100644
 +import { Artwork } from "./Artwork";
  import { CommunityBanner } from "./CommunityBanner";
 +import { DeckChecks } from "./DeckChecks";
++import { Foils } from "./Foils";
 +import { PrintCenter } from "./PrintCenter";
 +import { Printer } from "./Printer";
 +import { Recovery } from "./Recovery";
  import { SocialLinks } from "./SocialLinks";
  import { UpdateButton } from "./UpdateButton";
  import { WindowControls } from "./WindowControls";
-@@ -61,6 +67,12 @@ export const Header = () => {
+@@ -61,6 +68,13 @@ export const Header = () => {
          </Box>
          <HStack gap={{ base: "1", md: "2" }}>
            <InstallAppButton />
 +          {FOIL_DESKTOP && <DeckChecks />}
 +          {FOIL_DESKTOP && <Artwork />}
++          {FOIL_DESKTOP && <Foils />}
 +          {FOIL_DESKTOP && <Accessories />}
 +          {FOIL_DESKTOP && <Printer />}
 +          {FOIL_DESKTOP && <PrintCenter />}
@@ -4116,10 +4830,10 @@ index 0000000..76f21a3
 +}
 diff --git a/src/components/Header/Recovery.tsx b/src/components/Header/Recovery.tsx
 new file mode 100644
-index 0000000..c17fb33
+index 0000000..663d192
 --- /dev/null
 +++ b/src/components/Header/Recovery.tsx
-@@ -0,0 +1,684 @@
+@@ -0,0 +1,686 @@
 +import { Button, HStack, Stack, Text, Input, Box } from "@chakra-ui/react";
 +import { useQueryClient } from "@tanstack/react-query";
 +import { get } from "idb-keyval";
@@ -4495,10 +5209,12 @@ index 0000000..c17fb33
 +                                ({
 +                                  front,
 +                                  back,
++                                  finish,
 +                                  artLocked,
 +                                  isFoil,
 +                                  source,
 +                                }) => ({
++                                  finish,
 +                                  artLocked,
 +                                  front,
 +                                  back,
@@ -5702,7 +6418,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..6b14776 100644
+index 5484f0b..b43ff3a 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -5744,7 +6460,7 @@ index 5484f0b..6b14776 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 2.8 · Updates"}
++            : "Foil 2.9 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -6109,10 +6825,10 @@ index e34fe24..860548b 100644
  
 diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
 new file mode 100644
-index 0000000..9330f75
+index 0000000..6e55125
 --- /dev/null
 +++ b/src/components/Preflight.tsx
-@@ -0,0 +1,890 @@
+@@ -0,0 +1,968 @@
 +import {
 +  Button,
 +  Stack,
@@ -6178,7 +6894,7 @@ index 0000000..9330f75
 +  type Rates,
 +} from "@/utils/preflight";
 +import { PRINT_MARGIN_MM, coveringWidthMm } from "@/utils/print-margin";
-+import { processCanvas, activeTone } from "@/utils/print-profile";
++import { processCanvas, finishTone, useProfiles } from "@/utils/print-profile";
 +import type { QueueJob } from "@/utils/print-queue";
 +
 +type Job = {
@@ -6276,6 +6992,8 @@ index 0000000..9330f75
 +  const ref = useRef<HTMLCanvasElement>(null);
 +  const client = useQueryClient();
 +  const [zoom, set] = useState(100);
++  const [simulate, toggle] = useState(false),
++    [tilt, rotate] = useState(35);
 +  useEffect(() => {
 +    let stop = false;
 +    async function draw() {
@@ -6322,7 +7040,34 @@ index 0000000..9330f75
 +        ctx.restore();
 +      }
 +      if (stop) return;
-+      processCanvas(ctx, activeTone());
++      processCanvas(ctx, finishTone(!!p.isFoil));
++      if (p.isFoil && simulate) {
++        ctx.save();
++        ctx.globalCompositeOperation = "soft-light";
++        ctx.globalAlpha = 0.82;
++        for (const [i, item] of p.items.entries()) {
++          if (!points[i] || !getIsImage(item.image)) continue;
++          ctx.save();
++          ctx.translate(points[i].x, points[i].y);
++          ctx.rotate(angle);
++          const dx = Math.cos((tilt * Math.PI) / 180) * w * 0.7,
++            dy = Math.sin((tilt * Math.PI) / 180) * h * 0.7;
++          const gradient = ctx.createLinearGradient(-dx, -dy, dx, dy);
++          [
++            "#fa75ca",
++            "#89ebff",
++            "#ffffbe",
++            "#f9a3ff",
++            "#7aa3ff",
++            "#9affda",
++            "#ffe092",
++          ].forEach((color, j) => gradient.addColorStop(j / 6, color));
++          ctx.fillStyle = gradient;
++          ctx.fillRect(-w / 2, -h / 2, w, h);
++          ctx.restore();
++        }
++        ctx.restore();
++      }
 +      ctx.strokeStyle = "#cc3838";
 +      ctx.setLineDash([1, 1]);
 +      ctx.lineWidth = 0.22;
@@ -6333,7 +7078,7 @@ index 0000000..9330f75
 +    return () => {
 +      stop = true;
 +    };
-+  }, [p, s, margin, client]);
++  }, [p, s, margin, client, simulate, tilt]);
 +  return (
 +    <Stack>
 +      <HStack>
@@ -6351,6 +7096,33 @@ index 0000000..9330f75
 +          {zoom}%
 +        </label>
 +      </HStack>
++      {p.isFoil && (
++        <HStack wrap="wrap" fontSize="sm">
++          <label>
++            <input
++              type="checkbox"
++              checked={simulate}
++              onChange={(e) => toggle(e.target.checked)}
++            />{" "}
++            Simulate holographic laminate
++          </label>
++          {simulate && (
++            <>
++              <label>
++                Tilt{" "}
++                <input
++                  type="range"
++                  min="-180"
++                  max="180"
++                  value={tilt}
++                  onChange={(e) => rotate(+e.target.value)}
++                />
++              </label>
++              <Text>Illustration only · excluded from PDF</Text>
++            </>
++          )}
++        </HStack>
++      )}
 +      <Box bg="bg.muted" overflow="auto" maxH="55vh" p="2">
 +        <canvas
 +          ref={ref}
@@ -6473,6 +7245,7 @@ index 0000000..9330f75
 +  const ctx = useContext(ImagesContext);
 +  const client = useQueryClient();
 +  const s = useSettingsStore((v) => v.settings);
++  const profiles = useProfiles();
 +  const [prices, setPrices] = useState(read);
 +  const [tab, go] = useState("Checks"),
 +    [page, jump] = useState(0);
@@ -6728,16 +7501,33 @@ index 0000000..9330f75
 +        <DialogHeader>
 +          <Stack gap="3" width="full" pr="6">
 +            <DialogTitle>Print preflight</DialogTitle>
++            {profiles.regular || profiles.foil || profiles.compensation ? (
++              <Text fontSize="xs">
++                {stats.normal > 0 &&
++                  "Regular · " +
++                    (profiles.regular?.paper ?? profiles.active ?? "Editor") +
++                    " "}
++                {stats.foil > 0 &&
++                  "Foil · " +
++                    (profiles.foil?.paper ?? profiles.active ?? "Editor") +
++                    " · Brightness compensation +" +
++                    (profiles.compensation ?? 0)}{" "}
++                · Current layout. Use Foils for separate paper layouts.
++              </Text>
++            ) : null}
 +            <SimpleGrid columns={3} gap="2">
 +              <Box>
-+                <Text fontWeight="bold">{front.length} cards</Text>
++                <Text fontWeight="bold">
++                  {front.length} {front.length === 1 ? "card" : "cards"}
++                </Text>
 +                <Text fontSize="sm">
 +                  {front.length - foil} regular · {foil} foil
 +                </Text>
 +              </Box>
 +              <Box>
 +                <Text fontWeight="bold">
-+                  {stats.normal + stats.foil} sheets
++                  {stats.normal + stats.foil}{" "}
++                  {stats.normal + stats.foil === 1 ? "sheet" : "sheets"}
 +                </Text>
 +                <Text fontSize="sm">
 +                  {stats.normal} regular · {stats.foil} foil
@@ -6751,7 +7541,8 @@ index 0000000..9330f75
 +              </Box>
 +            </SimpleGrid>
 +            <Text fontSize="sm">
-+              {pages.length} PDF pages · {stats.unused} unused spaces ·{" "}
++              {pages.length} PDF {pages.length === 1 ? "page" : "pages"} ·{" "}
++              {stats.unused} unused spaces ·{" "}
 +              {ready
 +                ? critical +
 +                  " errors · " +
@@ -6958,6 +7749,9 @@ index 0000000..9330f75
 +                  ))}
 +                </SimpleGrid>
 +                <Text>
++                  Regular stock {money(stats.normal * prices.regular)} · Foil
++                  stock {money(stats.foil * prices.foil)}
++                  <br />
 +                  Paper {money(stats.paper)} · Ink {money(stats.ink)} · Laminate{" "}
 +                  {money(stats.laminate)}
 +                </Text>
@@ -8322,14 +9116,16 @@ index 0ca785b..e1d6814 100644
      <SettingsForm />
    </VStack>
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
-index c6be4ba..7bf9ebd 100644
+index c6be4ba..d690f59 100644
 --- a/src/context/ImagesContext.ts
 +++ b/src/context/ImagesContext.ts
-@@ -31,12 +31,38 @@ export type EmptyImageData = {
+@@ -31,12 +31,41 @@ export type EmptyImageData = {
  
  export type ImageData = GoogleImageData | LocalImageData | ScryfallImageData;
  
 +export type DeckSource = {
++  rarity?: string;
++  leader?: boolean;
 +  expected?: {
 +    qty: number;
 +    foil: boolean;
@@ -8347,6 +9143,7 @@ index c6be4ba..7bf9ebd 100644
 +};
  export type SlotInputData = {
 +  source?: DeckSource;
++  finish?: import("@/utils/finishes").Finish;
 +  artLocked?: boolean;
 +  isFoil?: boolean;
    front: ImageData | null;
@@ -8364,17 +9161,18 @@ index c6be4ba..7bf9ebd 100644
    slots: SlotInputData[];
  };
  
-@@ -51,6 +77,9 @@ export type Image = BaseImage & ImageData;
+@@ -51,6 +80,10 @@ export type Image = BaseImage & ImageData;
  export type PossiblyEmptyImage = BaseImage & (ImageData | EmptyImageData);
  
  export type CardSlot = {
 +  source?: DeckSource;
++  finish?: import("@/utils/finishes").Finish;
 +  artLocked?: boolean;
 +  isFoil?: boolean;
    id: string;
    front: Image | null;
    back: Image | null;
-@@ -95,7 +124,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
+@@ -95,7 +128,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
  };
  
  export const getSortedSlots = (slots: CardSlotsMap): CardSlot[] => {
@@ -8386,16 +9184,19 @@ index c6be4ba..7bf9ebd 100644
  };
  
  export const getFronts = (slots: CardSlotsMap): Image[] => {
-@@ -172,6 +204,8 @@ export type ImagesContextValue = {
+@@ -172,6 +208,11 @@ export type ImagesContextValue = {
      face: "front" | "back",
      data: GoogleImageData,
    ) => Promise<void>;
 +  lockArt?: (ids: string[], value: boolean) => void;
++  updateFinishes?: (
++    patches: Map<string, Pick<CardSlot, "source" | "finish" | "isFoil">>,
++  ) => void;
 +  correctFinish?: (id: string, foil: boolean) => void;
    onRemoveBack: (slotId: string) => void;
    onRemoveBackFromSlots: (slotIds: string[]) => void;
    /** Swap front and back faces for slots that have their own back. */
-@@ -179,6 +213,7 @@ export type ImagesContextValue = {
+@@ -179,6 +220,7 @@ export type ImagesContextValue = {
    onInsertEmptySlot: (position: number) => void;
    onError: (image: FailedImage) => void;
    onRemove: (uuid: string) => void;
@@ -8403,7 +9204,7 @@ index c6be4ba..7bf9ebd 100644
    onClear: (uuids?: string[]) => void;
    onClearErrors: () => void;
    projects: ProjectsMap;
-@@ -212,6 +247,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
+@@ -212,6 +254,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
    onMoveSlotToAbsoluteIndex: () => {},
    onError: () => {},
    onRemove: () => {},
@@ -8412,7 +9213,7 @@ index c6be4ba..7bf9ebd 100644
    onClearErrors: () => {},
    projects: {},
 diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
-index 179d583..4d05899 100644
+index 179d583..9ef5634 100644
 --- a/src/context/ImagesProvider.tsx
 +++ b/src/context/ImagesProvider.tsx
 @@ -8,6 +8,7 @@ import {
@@ -8431,13 +9232,14 @@ index 179d583..4d05899 100644
  
  import { useImageDownloadManager } from "./ImageDownloadManager";
  import {
-@@ -237,7 +239,15 @@ export const ImagesProvider = (
+@@ -237,7 +239,16 @@ export const ImagesProvider = (
        const slotId = nanoid();
        const front = item.front ? { ...item.front, uuid: slotId } : null;
        const back = item.back ? { ...item.back, uuid: `${slotId}:back` } : null;
 -      return { id: slotId, front, back, position: 0 } satisfies CardSlot;
 +      return {
 +        id: slotId,
++        finish: item.finish,
 +        artLocked: item.artLocked,
 +        source: item.source,
 +        isFoil: item.isFoil,
@@ -8448,7 +9250,7 @@ index 179d583..4d05899 100644
      });
  
      // Trigger all downloads OUTSIDE the state updater. React may invoke state
-@@ -284,6 +294,10 @@ export const ImagesProvider = (
+@@ -284,6 +295,10 @@ export const ImagesProvider = (
    ) => {
      onAddSlots(
        data.map((item) => ({
@@ -8459,7 +9261,7 @@ index 179d583..4d05899 100644
          front: item,
          back: null,
        })),
-@@ -356,6 +370,8 @@ export const ImagesProvider = (
+@@ -356,6 +371,8 @@ export const ImagesProvider = (
      slotIds: string[],
      data: { front: ScryfallImageData; back: ScryfallImageData | null },
    ) => {
@@ -8468,7 +9270,7 @@ index 179d583..4d05899 100644
      if (!slotIds.some((slotId) => slots.has(slotId))) {
        throw new Error("That card is no longer in the project.");
      }
-@@ -381,7 +397,7 @@ export const ImagesProvider = (
+@@ -381,7 +398,7 @@ export const ImagesProvider = (
        const next = new Map(old);
        for (const slotId of slotIds) {
          const slot = next.get(slotId);
@@ -8477,7 +9279,7 @@ index 179d583..4d05899 100644
          // Keeping the uuid keeps the card's place, selection and menu state.
          next.set(slotId, {
            ...slot,
-@@ -400,6 +416,8 @@ export const ImagesProvider = (
+@@ -400,6 +417,8 @@ export const ImagesProvider = (
      face: "front" | "back",
      data: GoogleImageData,
    ) => {
@@ -8486,7 +9288,7 @@ index 179d583..4d05899 100644
      if (!slotIds.some((slotId) => slots.has(slotId))) {
        throw new Error("That card is no longer in the project.");
      }
-@@ -424,7 +442,7 @@ export const ImagesProvider = (
+@@ -424,7 +443,7 @@ export const ImagesProvider = (
        const next = new Map(old);
        for (const slotId of slotIds) {
          const slot = next.get(slotId);
@@ -8495,7 +9297,7 @@ index 179d583..4d05899 100644
          next.set(slotId, {
            ...slot,
            [face]: { ...data, uuid: getFaceUuid(slotId) },
-@@ -586,9 +604,13 @@ export const ImagesProvider = (
+@@ -586,9 +605,14 @@ export const ImagesProvider = (
      const saved = storeProjects[activeProjectName];
      if (!saved) return false;
      if (current.length !== saved.slots.length) return true;
@@ -8505,20 +9307,22 @@ index 179d583..4d05899 100644
 +      const s = saved.slots[order[i]];
        if (
 +        JSON.stringify(slot.source) !== JSON.stringify(s.source) ||
++        JSON.stringify(slot.finish) !== JSON.stringify(s.finish) ||
 +        !!slot.artLocked !== !!s.artLocked ||
 +        !!slot.isFoil !== !!s.isFoil ||
          imageKey(slot.front) !== imageKey(s.front) ||
          imageKey(slot.back) !== imageKey(s.back)
        )
-@@ -649,9 +671,67 @@ export const ImagesProvider = (
+@@ -649,9 +673,70 @@ export const ImagesProvider = (
      };
    }, [isProjectDirty]);
  
 +  const applySync = (data: SlotInputData[], backup: string) => {
 +    const before = getSortedSlots(slots).map(
-+      ({ front, back, artLocked, isFoil, source }) => ({
++      ({ front, back, finish, artLocked, isFoil, source }) => ({
 +        front,
 +        back,
++        finish,
 +        artLocked,
 +        isFoil,
 +        source,
@@ -8555,6 +9359,7 @@ index 179d583..4d05899 100644
 +        front: face("front"),
 +        back: face("back"),
 +        position,
++        finish: item.finish,
 +        artLocked: item.artLocked,
 +        source: item.source,
 +        isFoil: item.isFoil,
@@ -8572,13 +9377,14 @@ index 179d583..4d05899 100644
    const saveProject = async (name: string) => {
      const currentSlots = getSortedSlots(slots);
      const projectSlots: SlotInputData[] = currentSlots.map((slot) => ({
++      finish: slot.finish,
 +      artLocked: slot.artLocked,
 +      source: slot.source,
 +      isFoil: slot.isFoil,
        front: slot.front,
        back: slot.back,
      }));
-@@ -685,13 +765,14 @@ export const ImagesProvider = (
+@@ -685,13 +770,14 @@ export const ImagesProvider = (
    };
  
    const loadProject = async (name: string) => {
@@ -8594,7 +9400,7 @@ index 179d583..4d05899 100644
        const results = await Promise.all(
          images.map(async (image) => {
            const queryKey = getQueryKeyForImageData(image);
-@@ -742,7 +823,7 @@ export const ImagesProvider = (
+@@ -742,7 +828,7 @@ export const ImagesProvider = (
          for (const image of [slot.front, slot.back]) {
            if (!image) continue;
            const qk = getQueryKeyForImageData(image);
@@ -8603,7 +9409,7 @@ index 179d583..4d05899 100644
              void removeImageQueryData(qk);
            }
          }
-@@ -759,11 +840,26 @@ export const ImagesProvider = (
+@@ -759,11 +845,39 @@ export const ImagesProvider = (
      onClear,
      onRemove,
      onAdd,
@@ -8622,10 +9428,23 @@ index 179d583..4d05899 100644
 +        }
 +        return next;
 +      }),
++    updateFinishes: (
++      patches: Map<string, Pick<CardSlot, "source" | "finish" | "isFoil">>,
++    ) =>
++      setSlots((old) => {
++        const next = new Map(old);
++        for (const [id, patch] of patches) {
++          const slot = old.get(id);
++          if (slot) next.set(id, { ...slot, ...patch });
++        }
++        return next;
++      }),
 +    correctFinish: (id: string, foil: boolean) =>
 +      setSlots((old) => {
 +        const slot = old.get(id);
-+        return slot ? new Map(old).set(id, { ...slot, isFoil: foil }) : old;
++        return slot
++          ? new Map(old).set(id, { ...slot, finish: undefined, isFoil: foil })
++          : old;
 +      }),
      onRemoveBack,
      onRemoveBackFromSlots,
@@ -8802,7 +9621,7 @@ index 0000000..dee9963
 +  return { paste, submit, busy, cancel };
 +}
 diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
-index 101ddfe..bbcd4b4 100644
+index 101ddfe..871c114 100644
 --- a/src/hooks/useGeneratePdf.ts
 +++ b/src/hooks/useGeneratePdf.ts
 @@ -19,13 +19,16 @@ import {
@@ -8818,16 +9637,17 @@ index 101ddfe..bbcd4b4 100644
  import { workerStartError } from "@/utils/pdf-worker-start-error";
 +import { printOrder, record } from "@/utils/print-history";
  import { coveringWidthMm } from "@/utils/print-margin";
-+import { activeTone, processCanvas } from "@/utils/print-profile";
++import { finishTone, processCanvas } from "@/utils/print-profile";
  import { progressEvents } from "@/utils/progress-events";
  import PdfWorker from "@/workers/pdf-worker?worker";
  
-@@ -105,15 +108,26 @@ const decodeImage = (src: string) =>
+@@ -105,15 +108,27 @@ const decodeImage = (src: string) =>
  
  export const useGeneratePdf = (
    contentRef: React.RefObject<HTMLElement | null>,
 +  selection?: import("@/context/ImagesContext").CardSlot[],
 +  queueSaved?: () => void,
++  finishName?: "foil" | "regular",
  ) => {
    const queryClient = useQueryClient();
    const settings = useSettingsStore((s) => s.settings);
@@ -8851,24 +9671,26 @@ index 101ddfe..bbcd4b4 100644
    const cardPositionMeta = useCardPositionMeta();
  
    const generatePdf = () =>
-@@ -160,6 +174,7 @@ export const useGeneratePdf = (
+@@ -160,6 +175,9 @@ export const useGeneratePdf = (
        };
  
        // read settings
-+      const treatment = activeTone();
++      const regularTone = finishTone(false),
++        foilTone = finishTone(true),
++        foilWorkers = new WeakSet<Worker>();
        const pageHeight = Number(settings.pageHeight);
        const pageWidth = Number(settings.pageWidth);
        const guideBorderWidth = Number(settings.guidesThickness);
-@@ -170,7 +185,7 @@ export const useGeneratePdf = (
+@@ -170,7 +188,7 @@ export const useGeneratePdf = (
        const guidesThickness = guideBorderWidth;
        const guidesAtBleedEdge = settings.guidesAtBleedEdge;
        const guideLength = Number(settings.guideLength);
 -      const pdfName = `${settings.filename}.pdf`;
-+      const pdfName = `${settings.filename}${queueSaved ? "-queue" : selection ? "-selected" : ""}.pdf`;
++      const pdfName = `${settings.filename}${finishName ? "-" + finishName : queueSaved ? "-queue" : selection ? "-selected" : ""}.pdf`;
        const extendedGuidesOnly = settings.extendedGuidesOnly;
        const backPagesShowGuides = settings.backPagesShowGuides;
        const cardHeight = Number(settings.cardHeight);
-@@ -262,6 +277,10 @@ export const useGeneratePdf = (
+@@ -262,6 +280,10 @@ export const useGeneratePdf = (
  
        const loadImageData = async (image: ImageType) => {
          const queryKey = getQueryKeyForImage(image);
@@ -8879,7 +9701,20 @@ index 101ddfe..bbcd4b4 100644
          return (
            queryClient.getQueryData<ImageQueryData>(queryKey) ??
            // Not loaded yet, or its download failed earlier: try once more.
-@@ -420,6 +439,7 @@ export const useGeneratePdf = (
+@@ -270,10 +292,12 @@ export const useGeneratePdf = (
+       };
+ 
+       const processCard = async ({
++        treatment,
+         image,
+         relativeIndex,
+         effectiveBleedEdgeWidth,
+       }: {
++        treatment: typeof regularTone;
+         image: PossiblyEmptyImage;
+         relativeIndex: number;
+         effectiveBleedEdgeWidth: number;
+@@ -420,6 +444,7 @@ export const useGeneratePdf = (
                );
  
                try {
@@ -8887,7 +9722,15 @@ index 101ddfe..bbcd4b4 100644
                  imageBytes = await encodeCanvas(
                    cropCanvas,
                    mimeType,
-@@ -606,6 +626,28 @@ export const useGeneratePdf = (
+@@ -506,6 +531,7 @@ export const useGeneratePdf = (
+         });
+ 
+         processCard({
++          treatment: foilWorkers.has(worker) ? foilTone : regularTone,
+           image,
+           relativeIndex,
+           effectiveBleedEdgeWidth,
+@@ -606,6 +632,28 @@ export const useGeneratePdf = (
            settled = true;
            finish();
            resolve();
@@ -8916,6 +9759,14 @@ index 101ddfe..bbcd4b4 100644
          } catch (error) {
            console.error("Error merging PDFs", error);
            fail(error);
+@@ -822,6 +870,7 @@ export const useGeneratePdf = (
+           ? (workerIndex - 1) % basePdfPageCount
+           : undefined;
+ 
++        if (pages[workerIndex - 1]?.isFoil) foilWorkers.add(worker);
+         const pageType = pages[workerIndex - 1]?.pageType;
+         const isBack = pageType === "back";
+         const pageTransformData = {
 diff --git a/src/hooks/useGetCardsForDecklist.ts b/src/hooks/useGetCardsForDecklist.ts
 index 7935d6a..2680d6d 100644
 --- a/src/hooks/useGetCardsForDecklist.ts
@@ -9007,10 +9858,10 @@ index b5d139d..f06d8be 100644
    const imageMatrix = pages.map((p) => p.items.map((item) => item.image));
 diff --git a/src/hooks/useRecovery.ts b/src/hooks/useRecovery.ts
 new file mode 100644
-index 0000000..bd3a2c3
+index 0000000..a5cf853
 --- /dev/null
 +++ b/src/hooks/useRecovery.ts
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,208 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { nanoid } from "nanoid";
 +import { useContext, useState, useRef, useEffect } from "react";
@@ -9112,9 +9963,10 @@ index 0000000..bd3a2c3
 +  useEffect(() => {
 +    if (loading) return;
 +    const data: SlotInputData[] = getSortedSlots(slots).map(
-+      ({ front, back, artLocked, isFoil, source }) => ({
++      ({ front, back, finish, artLocked, isFoil, source }) => ({
 +        front,
 +        back,
++        finish,
 +        artLocked,
 +        isFoil,
 +        source,
@@ -9219,7 +10071,7 @@ index 0000000..bd3a2c3
 +  return { history, travel, blocked, status, error, draft: draft.current };
 +}
 diff --git a/src/hooks/useTransfer.ts b/src/hooks/useTransfer.ts
-index b5fa96b..22d9b7d 100644
+index b5fa96b..5ce2932 100644
 --- a/src/hooks/useTransfer.ts
 +++ b/src/hooks/useTransfer.ts
 @@ -1,4 +1,5 @@
@@ -9267,7 +10119,7 @@ index b5fa96b..22d9b7d 100644
  
  export type ImportPreview = ParsedBundle & {
    presetNameMap: Map<string, string>;
-@@ -141,17 +154,24 @@ export function useTransfer() {
+@@ -141,17 +154,25 @@ export function useTransfer() {
      );
    };
  
@@ -9290,13 +10142,14 @@ index b5fa96b..22d9b7d 100644
        for (const slot of project.slots) {
 -        const slotIds: { front: string | null; back: string | null } = {
 +        const slotIds: BundleProjectInput["slots"][number] = {
++          finish: slot.finish,
 +          artLocked: slot.artLocked,
 +          source: slot.source,
 +          isFoil: slot.isFoil,
            front: null,
            back: null,
          };
-@@ -168,7 +188,7 @@ export function useTransfer() {
+@@ -168,7 +189,7 @@ export function useTransfer() {
              imageInputs.set(id, {
                id,
                ref: toImageRef(image, queryData?.mimeType ?? "image/png"),
@@ -9305,7 +10158,7 @@ index b5fa96b..22d9b7d 100644
              });
            }
          }
-@@ -176,7 +196,12 @@ export function useTransfer() {
+@@ -176,7 +197,12 @@ export function useTransfer() {
          slots.push(slotIds);
        }
  
@@ -9319,7 +10172,7 @@ index b5fa96b..22d9b7d 100644
      }
  
      return {
-@@ -215,6 +240,7 @@ export function useTransfer() {
+@@ -215,6 +241,7 @@ export function useTransfer() {
      preview: ImportPreview,
      options: { overwrite: boolean; applySettings: boolean },
    ) => {
@@ -9327,7 +10180,7 @@ index b5fa96b..22d9b7d 100644
      const presetNameMap = options.overwrite
        ? resolveNameCollisions(
            [],
-@@ -230,7 +256,7 @@ export function useTransfer() {
+@@ -230,7 +257,7 @@ export function useTransfer() {
          )
        : preview.projectNameMap;
  
@@ -9336,7 +10189,7 @@ index b5fa96b..22d9b7d 100644
      const basePdfEntries: BasePdfsMap = {};
      for (const preset of preview.presets) {
        const resolvedName = presetNameMap.get(preset.name) ?? preset.name;
-@@ -307,7 +333,10 @@ export function useTransfer() {
+@@ -307,7 +334,10 @@ export function useTransfer() {
            name: ref.name,
            ...withQuery(ref.query),
          };
@@ -9348,7 +10201,7 @@ index b5fa96b..22d9b7d 100644
            await persistImageQueryData(getQueryKeyForImageData(image), {
              data: ref.blob,
              mimeType: ref.mimeType,
-@@ -316,7 +345,10 @@ export function useTransfer() {
+@@ -316,7 +346,10 @@ export function useTransfer() {
          resolvedImages.set(id, image);
        } else {
          const image: ScryfallImageData = { uri: ref.uri, name: ref.name };
@@ -9360,7 +10213,7 @@ index b5fa96b..22d9b7d 100644
            await persistImageQueryData(getQueryKeyForImageData(image), {
              data: ref.blob,
              mimeType: ref.mimeType,
-@@ -326,14 +358,21 @@ export function useTransfer() {
+@@ -326,14 +359,22 @@ export function useTransfer() {
        }
      }
  
@@ -9369,6 +10222,7 @@ index b5fa96b..22d9b7d 100644
      for (const project of preview.projects) {
        const resolvedName = projectNameMap.get(project.name) ?? project.name;
        const slots: SlotInputData[] = project.slots.map((slot) => ({
++        finish: slot.finish,
 +        artLocked: slot.artLocked,
 +        source: slot.source,
 +        isFoil: slot.isFoil,
@@ -9384,7 +10238,7 @@ index b5fa96b..22d9b7d 100644
      }
      if (Object.keys(projectEntries).length > 0) importProjects(projectEntries);
  
-@@ -343,9 +382,154 @@ export function useTransfer() {
+@@ -343,9 +384,154 @@ export function useTransfer() {
          useSettingsStore.getState().setSettings(() => settings);
        }
      }
@@ -10145,13 +10999,15 @@ index 0000000..e21e261
 +});
 diff --git a/src/utils/archidekt.ts b/src/utils/archidekt.ts
 new file mode 100644
-index 0000000..96ca4c2
+index 0000000..6a66f7a
 --- /dev/null
 +++ b/src/utils/archidekt.ts
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,115 @@
 +import type { SlotInputData } from "@/context/ImagesContext";
 +
 +import { preferred, useArt } from "./artwork";
++import { imported } from "./finishes";
++import { useProfiles } from "./print-profile";
 +
 +export function archidektID(input: string) {
 +  const text = input.trim();
@@ -10184,6 +11040,7 @@ index 0000000..96ca4c2
 +type Face = { name: string; image_uris?: { png?: string } };
 +export type Print = Face & {
 +  id: string;
++  rarity?: string;
 +  oracle_id?: string;
 +  card_faces?: Face[];
 +};
@@ -10218,6 +11075,8 @@ index 0000000..96ca4c2
 +        ...(deckID
 +          ? {
 +              source: {
++                rarity: card?.rarity,
++                leader: !!deck.Commanders?.some((c) => c.ID === line.ID),
 +                deck: deckID,
 +                expected: {
 +                  qty: line.Quantity,
@@ -10243,11 +11102,16 @@ index 0000000..96ca4c2
 +    throw new Error(
 +      "Scryfall could not find images for these exact printings. No cards were added.",
 +    );
++  const rules = useProfiles.getState().rules ?? {};
++  const prepared = slotItems.map((s) =>
++    preferred(deckID ? imported(s, rules) : s, useArt.getState()),
++  );
++  foils = prepared.filter((v) => v.isFoil).length;
 +  const counts = [slotItems.length - foils + " regular", foils + " foil"];
 +  if (deck.Excluded) counts.push(deck.Excluded + " outside the main deck");
 +  if (missing) counts.push(missing + " unsupported or missing exact prints");
 +  return {
-+    slotItems: slotItems.map((s) => preferred(s, useArt.getState())),
++    slotItems: prepared,
 +    missing,
 +    summary:
 +      counts.join(" · ") +
@@ -11042,14 +11906,15 @@ index 0000000..c84eb73
 +});
 diff --git a/src/utils/deck-checks.ts b/src/utils/deck-checks.ts
 new file mode 100644
-index 0000000..0f87b34
+index 0000000..c92a8c7
 --- /dev/null
 +++ b/src/utils/deck-checks.ts
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,124 @@
 +import type { ProjectsMap, SlotInputData } from "@/context/ImagesContext";
 +import { accountHeaders } from "@/utils/account";
 +
 +import type { Deck } from "./archidekt";
++import { original } from "./finishes";
 +
 +export type Link = {
 +  project: string;
@@ -11107,7 +11972,7 @@ index 0000000..0f87b34
 +    counts.set(key, (counts.get(key) ?? 0) + n);
 +  }
 +  for (const s of link.slots)
-+    if (s.source) count(s.source.printing, !!s.isFoil, -1);
++    if (s.source) count(s.source.printing, original(s), -1);
 +  for (const c of d.Cards) count(c.ID, c.Foil, c.Quantity);
 +  let plus = 0,
 +    minus = 0;
@@ -11168,6 +12033,221 @@ index 0000000..0f87b34
 +    if (i + 1 < unique.length)
 +      await new Promise((resolve) => setTimeout(resolve, delay));
 +  }
++}
+diff --git a/src/utils/finishes.test.ts b/src/utils/finishes.test.ts
+new file mode 100644
+index 0000000..56647de
+--- /dev/null
++++ b/src/utils/finishes.test.ts
+@@ -0,0 +1,141 @@
++import { expect, it } from "vitest";
++
++import type { SlotInputData } from "@/context/ImagesContext";
++import type { Settings } from "@/context/SettingsContext";
++
++import { planBatch } from "./batch-sync";
++import { checkLink, projectLinks } from "./deck-checks";
++import { finishFor, imported, original, type Rules } from "./finishes";
++import { audit } from "./preflight";
++import { factory, finishTone, neutral } from "./print-profile";
++import { planSync } from "./sync-deck";
++import { printerSchema } from "./transfer/portable";
++import { BundleSlotSchema } from "./transfer/schema";
++
++const card = (foil = false, printing = "one", rarity = "rare") => ({
++  front: {
++    name: "Water",
++    uri: "https://cards.scryfall.io/" + printing + ".png",
++  },
++  back: null,
++  isFoil: foil,
++  source: {
++    name: "Water",
++    title: "Deck",
++    printing,
++    oracle: "a",
++    entry: "2",
++    deck: "1",
++    rarity,
++    expected: { qty: 1, foil, total: 1 },
++  },
++});
++const rules: Rules = {
++  Commander: "foil",
++  Mythic: "foil",
++  Rare: "regular",
++  "Basic land": "regular",
++};
++it("gives commanders and basics priority over rarity, preserving source data", () => {
++  const v = card();
++  expect(
++    imported({ ...v, source: { ...v.source, leader: true } }, rules).isFoil,
++  ).toBe(true);
++  expect(imported(card(true), rules).isFoil).toBe(false);
++  expect(imported(card(false, "b", "mythic"), rules).isFoil).toBe(true);
++  expect(
++    imported(
++      {
++        ...v,
++        source: { ...v.source, name: "Snow-Covered Island", rarity: "mythic" },
++      },
++      rules,
++    ).isFoil,
++  ).toBe(false);
++  expect(imported(card(true, "x", "uncommon"), rules).isFoil).toBe(true);
++});
++it("distinguishes manual choices, automatic rules and follow import", () => {
++  const s = card(true);
++  const changed = { ...s, ...finishFor(s, "regular", rules) };
++  expect(original(changed)).toBe(true);
++  expect(finishFor(changed, "source", rules).isFoil).toBe(true);
++  expect(finishFor(changed, "rule", rules).isFoil).toBe(false);
++  expect(finishFor(changed, "rule", {}).isFoil).toBe(true);
++  const local: SlotInputData = { front: s.front, back: null, isFoil: true };
++  expect(
++    finishFor({ ...local, ...finishFor(local, "regular", rules) }, "rule", {})
++      .isFoil,
++  ).toBe(true);
++});
++it("retains manual finish and locked art on sync and handles source-only changes", () => {
++  const a = card(),
++    v = { ...a, ...finishFor(a, "foil", {}), artLocked: true };
++  const result = planSync([v], [imported(card(true, "two"), rules)], "1");
++  expect(result.changed).toBe(true);
++  expect(result.next[0]).toMatchObject({
++    front: a.front,
++    isFoil: true,
++    finish: { mode: "foil", original: true },
++  });
++  expect(planSync(result.next, [card(true, "two")], "1").changed).toBe(false);
++  expect(planSync([v], [card(true)], "1").changed).toBe(true);
++});
++it("prevents false pending sync and handles a real update in Sync All", () => {
++  const a = card(),
++    v = { ...a, ...finishFor(a, "foil", {}) };
++  const projects = { Example: { slots: [v] } };
++  const link = projectLinks(projects).links[0];
++  const read = (id: string) => ({
++    deck: {
++      Cards: [{ ID: id, Foil: false, Name: "Water", Quantity: 1 }],
++      Unsupported: 0,
++      Excluded: 0,
++    },
++  });
++  expect(checkLink(link, read("one")).status).toBe("current");
++  const batch = planBatch(
++    projects,
++    new Map([["1", read("new")]]),
++    new Map([["1", [card(false, "new")]]]),
++    null,
++  );
++  expect(batch[0].next?.[0]).toMatchObject({
++    isFoil: true,
++    source: { printing: "new" },
++  });
++});
++it("retains finish settings in backups and clamps foil brightness independently", () => {
++  const v = card(),
++    slot = { ...v, ...finishFor(v, "foil", {}), front: null, back: null };
++  expect(BundleSlotSchema.parse(slot)).toMatchObject({ finish: slot.finish });
++  const profile = {
++    ...factory("Test Print"),
++    tone: { ...neutral, brightness: 42 },
++  };
++  const store = {
++    profiles: {},
++    active: null,
++    foil: { profile, paper: "Test Print" as const },
++    rules,
++    compensation: 15,
++  };
++  expect(printerSchema.parse(store)).toEqual(store);
++  expect(finishTone(true, store).brightness).toBe(50);
++  expect(finishTone(false, store)).toEqual(neutral);
++});
++it("suppresses unintended finish warnings only for intentional differences", () => {
++  const s = card();
++  const v = {
++    ...s,
++    id: "a",
++    position: 0,
++    front: { ...s.front, uuid: "a" },
++    isFoil: true,
++  };
++  const check = (slot: typeof v) =>
++    audit([slot], new Map(), new Map(), {} as Settings).some(
++      (i) => i.fix === "foil",
++    );
++  expect(check(v)).toBe(true);
++  expect(check({ ...v, ...finishFor(s, "foil", {}) })).toBe(false);
++});
+diff --git a/src/utils/finishes.ts b/src/utils/finishes.ts
+new file mode 100644
+index 0000000..1ca04bf
+--- /dev/null
++++ b/src/utils/finishes.ts
+@@ -0,0 +1,62 @@
++import type { SlotInputData } from "@/context/ImagesContext";
++
++import { basic } from "./studio";
++
++export const categories = [
++  "Commander",
++  "Basic land",
++  "Mythic",
++  "Rare",
++  "Uncommon",
++  "Common",
++  "Special",
++  "Bonus",
++] as const;
++export type Category = (typeof categories)[number];
++export type Choice = "foil" | "regular" | "source";
++export type Rules = Partial<Record<Category, Choice>>;
++export type Finish = { mode: Choice | "rule"; original: boolean };
++export function original(s: SlotInputData) {
++  return s.source?.expected?.foil ?? s.finish?.original ?? !!s.isFoil;
++}
++export function groups(s: SlotInputData): Category[] {
++  const f = s.front,
++    name = s.source?.name ?? (f && "name" in f ? f.name : "");
++  const out: Category[] = [];
++  if (s.source?.commander !== undefined || s.source?.leader)
++    out.push("Commander");
++  if (basic(name)) out.push("Basic land");
++  const rarity = categories
++    .slice(2)
++    .find((c) => c.toLowerCase() === s.source?.rarity);
++  if (rarity) out.push(rarity);
++  return out;
++}
++export function finishFor(
++  s: SlotInputData,
++  mode: Choice | "rule",
++  rules: Rules,
++) {
++  const raw = original(s);
++  let result: Choice = mode === "rule" ? "source" : mode;
++  if (mode === "rule")
++    for (const c of groups(s)) {
++      if (rules[c] && rules[c] !== "source") {
++        result = rules[c]!;
++        break;
++      }
++    }
++  const finish: Finish | undefined =
++    mode === "rule" && result === "source"
++      ? undefined
++      : { mode, original: raw };
++  return { finish, isFoil: result === "source" ? raw : result === "foil" };
++}
++export function imported(s: SlotInputData, rules: Rules) {
++  const patch = finishFor(s, "rule", rules);
++  return patch.finish ? { ...s, ...patch } : s;
++}
++export function preserve(a: SlotInputData, b: SlotInputData) {
++  if (!a.finish || a.finish.mode === "rule") return b;
++  return { ...b, ...finishFor(b, a.finish.mode, {}) };
 +}
 diff --git a/src/utils/library.test.ts b/src/utils/library.test.ts
 new file mode 100644
@@ -11625,10 +12705,10 @@ index 0000000..e26af7e
 +});
 diff --git a/src/utils/preflight.ts b/src/utils/preflight.ts
 new file mode 100644
-index 0000000..d7cc35c
+index 0000000..080483d
 --- /dev/null
 +++ b/src/utils/preflight.ts
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,194 @@
 +import {
 +  getIsImage,
 +  type SlotInputData,
@@ -11769,7 +12849,10 @@ index 0000000..d7cc35c
 +    else if (!exp && !slot.back && src?.name.includes(" // "))
 +      issues.push({ text: label + " · check reverse or split card", slot });
 +    if (src && exp) {
-+      if (exp.foil !== !!slot.isFoil)
++      if (
++        (!slot.finish || slot.finish.mode === "source") &&
++        exp.foil !== !!slot.isFoil
++      )
 +        issues.push({
 +          text: label + " · imported as " + (exp.foil ? "foil" : "regular"),
 +          slot,
@@ -12156,10 +13239,10 @@ index 0000000..376b436
 +});
 diff --git a/src/utils/print-profile.ts b/src/utils/print-profile.ts
 new file mode 100644
-index 0000000..7f47e0e
+index 0000000..1e193f6
 --- /dev/null
 +++ b/src/utils/print-profile.ts
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,143 @@
 +import { create } from "zustand";
 +import { persist } from "zustand/middleware";
 +
@@ -12206,7 +13289,13 @@ index 0000000..7f47e0e
 +  };
 +}
 +export type Profile = ReturnType<typeof factory>;
++export type FinishProfile = { paper: Paper; profile: Profile };
 +type Store = {
++  rules?: import("./finishes").Rules;
++  regular?: FinishProfile | null;
++  foil?: FinishProfile | null;
++  compensation?: number;
++
 +  active: Paper | null;
 +  profiles: Partial<Record<Paper, Profile>>;
 +};
@@ -12218,6 +13307,17 @@ index 0000000..7f47e0e
 +export function activeTone() {
 +  const { active, profiles } = useProfiles.getState();
 +  return (active && profiles[active]?.tone) || neutral;
++}
++export function finishTone(foil: boolean, state = useProfiles.getState()) {
++  const tone =
++    (foil ? state.foil : state.regular)?.profile.tone ??
++    ((state.active && state.profiles[state.active]?.tone) || neutral);
++  return foil
++    ? {
++        ...tone,
++        brightness: Math.min(50, tone.brightness + (state.compensation ?? 0)),
++      }
++    : tone;
 +}
 +export function grid(t: Tone, detail: boolean) {
 +  return Array.from({ length: 9 }, (_, i) => {
@@ -12730,10 +13830,10 @@ index 0000000..e2f8a69
 +});
 diff --git a/src/utils/recovery.ts b/src/utils/recovery.ts
 new file mode 100644
-index 0000000..468b46d
+index 0000000..31bbb99
 --- /dev/null
 +++ b/src/utils/recovery.ts
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,166 @@
 +import { createStore, set, get, keys, del, delMany } from "idb-keyval";
 +import { nanoid } from "nanoid";
 +
@@ -12750,6 +13850,8 @@ index 0000000..468b46d
 +    slots.map((s) => [
 +      s.source,
 +      !!s.isFoil,
++      s.finish,
++      !!s.artLocked,
 +      ...[s.front, s.back].map((i) =>
 +        !i
 +          ? null
@@ -13339,16 +14441,18 @@ index 0000000..3ebca4c
 +});
 diff --git a/src/utils/sync-deck.ts b/src/utils/sync-deck.ts
 new file mode 100644
-index 0000000..b197195
+index 0000000..12b64e4
 --- /dev/null
 +++ b/src/utils/sync-deck.ts
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,191 @@
 +import type {
 +  SlotInputData,
 +  ImageData,
 +  DeckSource,
 +} from "@/context/ImagesContext";
 +import { normalizeMpcFillQuery } from "@/queries/mpcfill/normalize-query";
++
++import { original, preserve } from "./finishes";
 +
 +const custom = (image: ImageData | null) =>
 +  !!image && ("id" in image || "file" in image);
@@ -13366,7 +14470,7 @@ index 0000000..b197195
 +      image.name.replace(/\.(png|webp|jpe?g)$/i, "")
 +    : "";
 +const isFinish = (a: SlotInputData, b: SlotInputData) =>
-+  !!a.isFoil === !!b.isFoil;
++  original(a) === original(b);
 +
 +export function planSync(
 +  current: SlotInputData[],
@@ -13393,6 +14497,7 @@ index 0000000..b197195
 +  const ranked = [...old].sort(
 +    (a, b) =>
 +      Number(!!b.artLocked) - Number(!!a.artLocked) ||
++      Number(!!b.finish) - Number(!!a.finish) ||
 +      Number(swapped(b)) - Number(swapped(a)),
 +  );
 +  function match(test: (a: SlotInputData, b: SlotInputData) => boolean) {
@@ -13477,10 +14582,23 @@ index 0000000..b197195
 +      next.push(a);
 +      continue;
 +    }
++    const target = preserve(a, b);
 +    const src = b.source!;
 +    const changedPrint = !!a.source && a.source.printing !== src.printing;
 +    const fields = [];
-+    if (!isFinish(a, b)) fields.push(b.isFoil ? "foil" : "regular");
++    if (!isFinish(a, b))
++      fields.push(
++        "Archidekt " +
++          (original(b) ? "foil" : "regular") +
++          (target.finish
++            ? " · print " + (target.isFoil ? "foil" : "regular")
++            : ""),
++      );
++    else if (
++      !!a.isFoil !== !!target.isFoil ||
++      a.finish?.mode !== target.finish?.mode
++    )
++      fields.push(target.isFoil ? "foil" : "regular");
 +    if (changedPrint) fields.push("printing");
 +    if (swapped(a)) preserved++;
 +    if (fields.length || link) {
@@ -13494,7 +14612,7 @@ index 0000000..b197195
 +      );
 +    }
 +    next.push({
-+      ...b,
++      ...target,
 +      ...(a.artLocked ? { artLocked: true } : {}),
 +      front:
 +        a.artLocked || !changedPrint || custom(a.front) ? a.front : b.front,
@@ -13519,10 +14637,10 @@ index 0000000..b197195
 +  };
 +}
 diff --git a/src/utils/transfer/build-bundle.ts b/src/utils/transfer/build-bundle.ts
-index cc31678..a08eca0 100644
+index cc31678..daa4ec2 100644
 --- a/src/utils/transfer/build-bundle.ts
 +++ b/src/utils/transfer/build-bundle.ts
-@@ -42,12 +42,19 @@ export type BundlePresetInput = {
+@@ -42,12 +42,20 @@ export type BundlePresetInput = {
      | null;
  };
  
@@ -13532,6 +14650,7 @@ index cc31678..a08eca0 100644
 -  slots: { front: string | null; back: string | null }[];
 +  slots: {
 +    source?: import("@/context/ImagesContext").DeckSource;
++    finish?: import("@/utils/finishes").Finish;
 +    artLocked?: boolean;
 +    isFoil?: boolean;
 +    front: string | null;
@@ -13544,7 +14663,7 @@ index cc31678..a08eca0 100644
    presets?: BundlePresetInput[];
    projects?: BundleProjectInput[];
    settings?: Settings | null;
-@@ -67,9 +74,9 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
+@@ -67,9 +75,9 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
    const zip = new ZipWriter(sink);
    const images: Record<string, BundleImageRef> = {};
  
@@ -13556,7 +14675,7 @@ index cc31678..a08eca0 100644
        await zip.addFile(path, image.blob);
        images[image.id] = { ...image.ref, path };
      } else {
-@@ -120,9 +127,12 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
+@@ -120,9 +128,12 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
    const projects: BundleProject[] = (input.projects ?? []).map((project) => ({
      name: project.name,
      slots: project.slots,
@@ -13725,16 +14844,18 @@ index 0000000..f3e1f17
 +});
 diff --git a/src/utils/transfer/portable.ts b/src/utils/transfer/portable.ts
 new file mode 100644
-index 0000000..28ab4dc
+index 0000000..a0f4ef0
 --- /dev/null
 +++ b/src/utils/transfer/portable.ts
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,122 @@
 +import { z } from "zod";
 +
 +import type { ProjectsMap } from "@/context/ImagesContext";
 +import { DEFAULT_SETTINGS, SettingsSchema } from "@/context/SettingsContext";
 +import { papers, layout } from "@/utils/print-profile";
 +import { queueDecks } from "@/utils/print-queue";
++
++import { categories as finishCategories } from "../finishes";
 +
 +const s = z.string();
 +const official = z.object({
@@ -13795,8 +14916,22 @@ index 0000000..28ab4dc
 +      layout(SettingsSchema.parse({ ...DEFAULT_SETTINGS, ...value })),
 +    ),
 +});
++
++const finishProfile = z
++  .object({ paper: z.enum(papers), profile })
++  .nullable()
++  .optional();
 +export const printerSchema = z
 +  .object({
++    regular: finishProfile,
++    foil: finishProfile,
++    compensation: z.number().min(0).max(50).optional(),
++    rules: z
++      .partialRecord(
++        z.enum(finishCategories),
++        z.enum(["foil", "regular", "source"]),
++      )
++      .optional(),
 +    active: z.enum(papers).nullable(),
 +    profiles: z.partialRecord(z.enum(papers), profile),
 +  })
@@ -13836,7 +14971,7 @@ index 0000000..28ab4dc
 +] as const;
 +export type Category = (typeof categories)[number];
 diff --git a/src/utils/transfer/schema.ts b/src/utils/transfer/schema.ts
-index e15b181..38e4aad 100644
+index e15b181..f62b8b9 100644
 --- a/src/utils/transfer/schema.ts
 +++ b/src/utils/transfer/schema.ts
 @@ -2,6 +2,8 @@ import * as zod from "zod";
@@ -13848,7 +14983,7 @@ index e15b181..38e4aad 100644
  export const FORMAT_VERSION = 1;
  
  export const BundleImageRefSchema = zod.union([
-@@ -80,20 +82,91 @@ export const BundlePresetSchema = zod.object({
+@@ -80,20 +82,99 @@ export const BundlePresetSchema = zod.object({
  export type BundlePreset = zod.infer<typeof BundlePresetSchema>;
  
  export const BundleSlotSchema = zod.object({
@@ -13859,6 +14994,8 @@ index e15b181..38e4aad 100644
 +      entry: zod.string(),
 +      synced: zod.number().optional(),
 +      commander: zod.array(zod.string()).optional(),
++      rarity: zod.string().optional(),
++      leader: zod.boolean().optional(),
 +      printing: zod.string(),
 +      expected: zod
 +        .object({
@@ -13872,6 +15009,12 @@ index e15b181..38e4aad 100644
 +        .optional(),
 +      oracle: zod.string(),
 +      name: zod.string(),
++    })
++    .optional(),
++  finish: zod
++    .object({
++      mode: zod.enum(["source", "regular", "foil", "rule"]),
++      original: zod.boolean(),
 +    })
 +    .optional(),
 +  artLocked: zod.boolean().optional(),
