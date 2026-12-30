@@ -1,10 +1,18 @@
-# Print My Proxy · Foil Edition 2.5
+# Print My Proxy · Foil Edition 2.6
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Complete Backup & Recovery
+
+Open **Recovery → ZIP backup → Export library ZIP**. Alongside projects, print records, presets and layout, the ZIP carries remembered artwork, favorite creators, hidden images, filters, ET-8550 profiles, queue selections, deck versions and recovery drafts. Save active edits first. Run **Offline artwork → All saved projects → Prepare offline** to include available images. Account credentials stay on this device.
+
+**Choose ZIP to restore** previews the categories and project name conflicts. Projects and presets default to numbered copies when names collide. Optional settings, artwork, printer profiles and queue selections replace the selected categories. Imported history follows renamed copies and uses the same local retention limits. Queue restoration checks each card’s image and finish. Unmatched selections are skipped and print confirmations reset.
+
+Before importing or restoring a version the app writes a local safety ZIP. If the write fails the restore stops. **Preview safety ZIP** lets you bring back selected categories. **Download safety ZIP** saves the snapshot separately. The next restore replaces that local snapshot. Keep an external copy. Earlier ZIPs still work, including Scryfall images saved under URL-based filenames.
 
 ## Recovery and offline access
 
@@ -16,7 +24,7 @@ Use **Save checkpoint** before an experiment. Versions include project saves, ea
 
 **Offline artwork** checks the editor, a project or the library. Use **Prepare offline** while connected, then verify the count. Archidekt updates, new artwork searches and missing downloads still require internet. Clearing local app storage can remove the cache and recovery data.
 
-Use **ZIP backup** to export saved projects, print records, folders, presets, layout and available artwork. Save edits and prepare all projects offline first. Restore from a trusted ZIP to import numbered copies of existing names. The ZIP excludes sign-in data, recovery history, local queue selections, artwork preferences and ET-8550 profiles.
+Use **ZIP backup** to export saved projects, print records, folders, presets, layout and available artwork. Save edits and prepare all projects offline first. Restore from a trusted ZIP to import numbered copies of existing names. Sign-in data is excluded.
 
 ## Deck accessories
 
@@ -110,7 +118,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 2.5 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 2.6 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 

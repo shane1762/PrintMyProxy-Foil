@@ -4040,12 +4040,13 @@ index 0000000..76f21a3
 +}
 diff --git a/src/components/Header/Recovery.tsx b/src/components/Header/Recovery.tsx
 new file mode 100644
-index 0000000..7882138
+index 0000000..d8b58fa
 --- /dev/null
 +++ b/src/components/Header/Recovery.tsx
-@@ -0,0 +1,524 @@
+@@ -0,0 +1,677 @@
 +import { Button, HStack, Stack, Text, Input, Box } from "@chakra-ui/react";
 +import { useQueryClient } from "@tanstack/react-query";
++import { get } from "idb-keyval";
 +import { useContext, useState, useEffect, useRef } from "react";
 +
 +import {
@@ -4067,6 +4068,7 @@ index 0000000..7882138
 +} from "@/queries/images";
 +import { useSettingsStore } from "@/store/settingsStore";
 +import { getImageName } from "@/utils/change-print-queue";
++import { downloadBlob } from "@/utils/download-blob";
 +import {
 +  hydrateImageQueryData,
 +  persistImageQueryData,
@@ -4080,7 +4082,76 @@ index 0000000..7882138
 +  uniqueCopy,
 +  type Revision,
 +} from "@/utils/recovery";
++import { categories, type Category } from "@/utils/transfer/portable";
 +
++function available(p: ImportPreview, c: Category) {
++  switch (c) {
++    case "Projects":
++      return !!p.projects.length;
++    case "Presets":
++      return !!p.presets.length;
++    case "Layout":
++      return !!p.settings;
++    case "History":
++      return !!p.foil?.history.length;
++    default:
++      return !!p.foil;
++  }
++}
++function summary(p: ImportPreview, c: Category) {
++  const f = p.foil;
++  switch (c) {
++    case "Projects":
++      return (
++        p.projects.length +
++        " saved decks, " +
++        p.projects.filter((x) => x.name !== p.projectNameMap.get(x.name))
++          .length +
++        " name conflicts"
++      );
++    case "Presets":
++      return p.presets.length + " saved presets";
++    case "Layout":
++      return (
++        p.settings?.pageWidth +
++        " × " +
++        p.settings?.pageHeight +
++        " " +
++        p.settings?.unit +
++        " · " +
++        p.settings?.printMode
++      );
++    case "Artwork":
++      return (
++        f &&
++        Object.keys(f.art.rules).length +
++          " preferences, " +
++          f.art.stars.length +
++          " favorites, " +
++          Object.keys(f.art.hidden).length +
++          " hidden"
++      );
++    case "Printers":
++      return (
++        f &&
++        Object.keys(f.printers.profiles).length +
++          " ET-8550 profiles · " +
++          (f.printers.active ?? "none active")
++      );
++    case "Queue":
++      return (
++        f?.queue.length +
++        (f?.queue.length === 1 ? " selected copy" : " selected copies")
++      );
++    case "History":
++      return (
++        f?.history.length +
++        " versions including " +
++        f?.history.filter((v) => v.kind === "Draft").length +
++        " drafts"
++      );
++  }
++}
 +export function Recovery() {
 +  const { status, error, blocked, history, travel, draft } = useRecovery();
 +  const {
@@ -4101,7 +4172,24 @@ index 0000000..7882138
 +  const [preview, review] = useState<ImportPreview>();
 +  const [scope, scopeTo] = useState("current");
 +  const [confirm, ask] = useState<Revision>();
-+  const [applySettings, toggle] = useState(false);
++  const [selected, pick] = useState(new Set<Category>());
++  const [previous, remember] = useState<{ when: number; blob: Blob }>();
++  useEffect(() => {
++    if (open && !busy)
++      get<{ when: number; blob: Blob }>("foil-before-restore-v1")
++        .then(remember)
++        .catch(() => say("Could not read the safety ZIP."));
++  }, [open, busy, tab]);
++  function choose(data: ImportPreview) {
++    review(data);
++    pick(
++      new Set(
++        categories.filter(
++          (c) => available(data, c) && ["Projects", "Presets"].includes(c),
++        ),
++      ),
++    );
++  }
 +  const [online, connect] = useState(navigator.onLine);
 +  const stop = useRef(false);
 +  const input = useRef<HTMLInputElement>(null);
@@ -4158,6 +4246,7 @@ index 0000000..7882138
 +    if (!p) throw Error("Version expired. Refresh and try again.");
 +    const store = useSettingsStore.getState();
 +    const name = uniqueCopy(store.projects, r.name);
++    await transfer.protect();
 +    store.importProjects({
 +      [name]: { ...p, library: { ...p.library, archived: false } },
 +    });
@@ -4464,13 +4553,13 @@ index 0000000..7882138
 +                    projects offline to include downloaded images.
 +                  </Text>
 +                  <Text fontSize="sm">
-+                    The ZIP excludes sign-in data, local versions, queue
-+                    selections, artwork preferences and ET-8550 profiles. Keep a
-+                    copy outside the app.
++                    Includes versions and drafts, print queue, artwork
++                    preferences and ET-8550 profiles. Sign-in data stays on this
++                    device. Keep a copy outside the app.
 +                  </Text>
 +                  <HStack>
 +                    <Button
-+                      disabled={disabled || !Object.keys(projects).length}
++                      disabled={disabled}
 +                      onClick={() =>
 +                        run(async () => {
 +                          if (await transfer.backupLibrary())
@@ -4497,59 +4586,123 @@ index 0000000..7882138
 +                      const file = e.target.files?.[0];
 +                      e.target.value = "";
 +                      review(undefined);
-+                      toggle(false);
++
 +                      if (file)
 +                        void run(async () => {
-+                          review(await transfer.prepareImport(file));
++                          choose(await transfer.prepareImport(file));
 +                        });
 +                    }}
 +                  />
++                  {previous && (
++                    <HStack wrap="wrap">
++                      <Text fontSize="sm">
++                        Before restore ·{" "}
++                        {new Date(previous.when).toLocaleString()}
++                      </Text>
++                      <Button
++                        size="xs"
++                        variant="outline"
++                        disabled={disabled}
++                        onClick={() =>
++                          run(async () => {
++                            await downloadBlob(
++                              previous.blob,
++                              "foil-before-restore.zip",
++                            );
++                          })
++                        }
++                      >
++                        Download safety ZIP
++                      </Button>
++                      <Button
++                        size="xs"
++                        variant="outline"
++                        disabled={disabled}
++                        onClick={() =>
++                          run(async () => {
++                            const data = await transfer.prepareImport(
++                              new File([previous.blob], "safety.zip"),
++                            );
++                            choose(data);
++                          })
++                        }
++                      >
++                        Preview safety ZIP
++                      </Button>
++                    </HStack>
++                  )}
 +                  {preview && (
-+                    <Box p="4" borderWidth="1px" rounded="md">
-+                      <Stack>
-+                        <Text>
-+                          {preview.projects.length} projects ·{" "}
-+                          {preview.presets.length} presets ·{" "}
++                    <Box borderWidth="1px" p="4" rounded="md">
++                      <Stack gap="3">
++                        <Text fontWeight="bold">Restore preview</Text>
++                        <Text fontSize="sm">
++                          Choose what to import. Projects and presets get
++                          numbered copies. Selected artwork preferences, printer
++                          profiles, layout and queue replace their current
++                          values. History follows imported deck names and uses
++                          local retention limits.
++                        </Text>
++                        {categories
++                          .filter((c) => available(preview, c))
++                          .map((c) => (
++                            <label key={c}>
++                              <input
++                                type="checkbox"
++                                disabled={disabled}
++                                checked={selected.has(c)}
++                                onChange={(e) => {
++                                  const next = new Set(selected);
++                                  if (e.target.checked) next.add(c);
++                                  else next.delete(c);
++                                  pick(next);
++                                }}
++                              />{" "}
++                              <b>{c}</b> · {summary(preview, c)}
++                            </label>
++                          ))}
++                        {selected.has("Projects") && (
++                          <details>
++                            <summary>Project names after restore</summary>
++                            {preview.projects.map((p) => (
++                              <Text key={p.name} fontSize="sm">
++                                {preview.projectNameMap.get(p.name)} ·{" "}
++                                {p.slots.length} slots
++                              </Text>
++                            ))}
++                          </details>
++                        )}
++                        {selected.has("Queue") && (
++                          <Text fontSize="sm">
++                            Queue selections follow restored copies when
++                            projects are included. Only matching cards are kept.
++                            Print confirmations reset.
++                          </Text>
++                        )}
++                        <Text fontSize="sm">
 +                          {
 +                            Object.values(preview.images).filter((i) => !i.blob)
 +                              .length
 +                          }{" "}
-+                          images without embedded files
++                          images without embedded files. A local safety ZIP is
++                          saved before import, replacing the previous safety
++                          ZIP.
 +                        </Text>
-+                        <Text fontSize="sm">
-+                          Existing names get numbered copies.{" "}
-+                          {preview.projects
-+                            .slice(0, 5)
-+                            .map((p) => p.name)
-+                            .join(", ")}
-+                        </Text>
-+                        {preview.settings && (
-+                          <label>
-+                            <input
-+                              type="checkbox"
-+                              checked={applySettings}
-+                              onChange={(e) => toggle(e.target.checked)}
-+                            />{" "}
-+                            Apply imported layout
-+                          </label>
-+                        )}
-+                        {!!preview.missingLocalImageCount && (
-+                          <Text color="fg.error">
-+                            Missing local files. Choose a complete backup.
-+                          </Text>
-+                        )}
 +                        <Button
-+                          disabled={
-+                            disabled || !!preview.missingLocalImageCount
-+                          }
++                          disabled={disabled || !selected.size}
 +                          onClick={() =>
 +                            run(async () => {
-+                              await transfer.applyImport(preview, {
-+                                overwrite: false,
-+                                applySettings,
-+                              });
++                              const skipped = await transfer.restoreSelected(
++                                preview,
++                                selected,
++                              );
 +                              review(undefined);
-+                              say("Restored to the library.");
++                              say(
++                                skipped
++                                  ? "Restored. Skipped " +
++                                      skipped +
++                                      " unmatched queue entries."
++                                  : "Restored to the library.",
++                              );
 +                            })
 +                          }
 +                        >
@@ -4749,7 +4902,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..fdac0ba 100644
+index 5484f0b..5a2d709 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -4791,7 +4944,7 @@ index 5484f0b..fdac0ba 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 2.5 · Updates"}
++            : "Foil 2.6 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -6986,10 +7139,72 @@ index 0000000..8295c0e
 +  return { history, travel, blocked, status, error, draft: draft.current };
 +}
 diff --git a/src/hooks/useTransfer.ts b/src/hooks/useTransfer.ts
-index b5fa96b..aa185ef 100644
+index b5fa96b..e425d5a 100644
 --- a/src/hooks/useTransfer.ts
 +++ b/src/hooks/useTransfer.ts
-@@ -151,7 +151,9 @@ export function useTransfer() {
+@@ -1,4 +1,5 @@
+ import { useQueryClient } from "@tanstack/react-query";
++import { set } from "idb-keyval";
+ import { nanoid } from "nanoid";
+ 
+ import {
+@@ -9,6 +10,7 @@ import {
+   ScryfallImageData,
+   SlotInputData,
+ } from "@/context/ImagesContext";
++import { FOIL_DESKTOP } from "@/desktop/window";
+ import { getQueryKeyForImageData, ImageQueryData } from "@/queries/images";
+ import {
+   BasePdfsMap,
+@@ -16,10 +18,14 @@ import {
+   PresetData,
+   useSettingsStore,
+ } from "@/store/settingsStore";
++import { useArt } from "@/utils/artwork";
+ import {
+   hydrateImageQueryData,
+   persistImageQueryData,
+ } from "@/utils/imageQueryCache";
++import { useProfiles } from "@/utils/print-profile";
++import { checkpoint, readVersion, revisions } from "@/utils/recovery";
++import { buildBundle } from "@/utils/transfer/build-bundle";
+ import {
+   BundleImageInput,
+   BundlePresetInput,
+@@ -27,8 +33,15 @@ import {
+ } from "@/utils/transfer/build-bundle";
+ import { bundleImageId } from "@/utils/transfer/image-id";
+ import { ParsedBundle, parseBundle } from "@/utils/transfer/parse-bundle";
++import {
++  currentQueue,
++  queueKey,
++  matchQueue,
++  type Category,
++} from "@/utils/transfer/portable";
+ import { resolveNameCollisions } from "@/utils/transfer/resolve-name-collisions";
+ import { saveBundle } from "@/utils/transfer/save-bundle";
++import { portableSchema, type Portable } from "@/utils/transfer/schema";
+ 
+ export type ImportPreview = ParsedBundle & {
+   presetNameMap: Map<string, string>;
+@@ -141,17 +154,23 @@ export function useTransfer() {
+     );
+   };
+ 
+-  const collectProjects = async (names: string[], includeSettings: boolean) => {
++  const collectProjects = async (
++    names: string[],
++    includeSettings: boolean,
++    source: ProjectsMap = projects,
++    imageInputs = new Map<string, BundleImageInput>(),
++  ) => {
+     const projectInputs: BundleProjectInput[] = [];
+-    const imageInputs = new Map<string, BundleImageInput>();
+ 
+     for (const name of names) {
+-      const project = projects[name];
++      const project = source[name];
+       if (!project) continue;
  
        const slots: BundleProjectInput["slots"] = [];
        for (const slot of project.slots) {
@@ -7000,7 +7215,7 @@ index b5fa96b..aa185ef 100644
            front: null,
            back: null,
          };
-@@ -168,7 +170,7 @@ export function useTransfer() {
+@@ -168,7 +187,7 @@ export function useTransfer() {
              imageInputs.set(id, {
                id,
                ref: toImageRef(image, queryData?.mimeType ?? "image/png"),
@@ -7009,7 +7224,7 @@ index b5fa96b..aa185ef 100644
              });
            }
          }
-@@ -176,7 +178,12 @@ export function useTransfer() {
+@@ -176,7 +195,12 @@ export function useTransfer() {
          slots.push(slotIds);
        }
  
@@ -7023,7 +7238,53 @@ index b5fa96b..aa185ef 100644
      }
  
      return {
-@@ -330,10 +337,16 @@ export function useTransfer() {
+@@ -215,6 +239,7 @@ export function useTransfer() {
+     preview: ImportPreview,
+     options: { overwrite: boolean; applySettings: boolean },
+   ) => {
++    if (FOIL_DESKTOP) await protect();
+     const presetNameMap = options.overwrite
+       ? resolveNameCollisions(
+           [],
+@@ -230,7 +255,7 @@ export function useTransfer() {
+         )
+       : preview.projectNameMap;
+ 
+-    const presetEntries: Record<string, PresetData> = {};
++    const presetEntries: Record<string, PresetData> = Object.create(null);
+     const basePdfEntries: BasePdfsMap = {};
+     for (const preset of preview.presets) {
+       const resolvedName = presetNameMap.get(preset.name) ?? preset.name;
+@@ -307,7 +332,10 @@ export function useTransfer() {
+           name: ref.name,
+           ...withQuery(ref.query),
+         };
+-        if (ref.blob) {
++        if (
++          ref.blob &&
++          (options.overwrite || !(await getImageQueryData(image)))
++        ) {
+           await persistImageQueryData(getQueryKeyForImageData(image), {
+             data: ref.blob,
+             mimeType: ref.mimeType,
+@@ -316,7 +344,10 @@ export function useTransfer() {
+         resolvedImages.set(id, image);
+       } else {
+         const image: ScryfallImageData = { uri: ref.uri, name: ref.name };
+-        if (ref.blob) {
++        if (
++          ref.blob &&
++          (options.overwrite || !(await getImageQueryData(image)))
++        ) {
+           await persistImageQueryData(getQueryKeyForImageData(image), {
+             data: ref.blob,
+             mimeType: ref.mimeType,
+@@ -326,14 +357,20 @@ export function useTransfer() {
+       }
+     }
+ 
+-    const projectEntries: ProjectsMap = {};
++    const projectEntries: ProjectsMap = Object.create(null);
      for (const project of preview.projects) {
        const resolvedName = projectNameMap.get(project.name) ?? project.name;
        const slots: SlotInputData[] = project.slots.map((slot) => ({
@@ -7041,32 +7302,160 @@ index b5fa96b..aa185ef 100644
      }
      if (Object.keys(projectEntries).length > 0) importProjects(projectEntries);
  
-@@ -345,7 +358,27 @@ export function useTransfer() {
+@@ -343,9 +380,154 @@ export function useTransfer() {
+         useSettingsStore.getState().setSettings(() => settings);
+       }
      }
-   };
- 
--  return { exportPresets, exportProjects, prepareImport, applyImport };
++    return resolvedImages;
++  };
++  const collectLibrary = async () => {
++    const list = await revisions();
++    const history: Portable["history"] = [];
++    const input = await collectProjects(Object.keys(projects), true);
++    const images = new Map(input.images.map((i) => [i.id, i]));
++    for (const r of list) {
++      const version = await readVersion(r);
++      if (!version)
++        throw Error("History changed while exporting. Retry the backup.");
++      const row = await collectProjects(
++        [r.name],
++        false,
++        { [r.name]: version },
++        images,
++      );
++      history.push({ when: r.when, kind: r.kind, project: row.projects[0] });
++    }
++    const foil = portableSchema.parse({
++      version: 1,
++      art: useArt.getState(),
++      printers: useProfiles.getState(),
++      queue: currentQueue(),
++      history,
++    });
++    return {
++      ...input,
++      images: [...images.values()],
++      foil,
++      presets: Object.entries(presets).map(([name, p]) =>
++        toPresetInput(name, p),
++      ),
++    };
++  };
 +  const backupLibrary = () =>
 +    saveBundle(
 +      "foil-library-" + new Date().toISOString().slice(0, 10) + ".zip",
-+      "Backing up saved projects",
-+      async () => {
-+        const input = await collectProjects(Object.keys(projects), true);
-+        return {
-+          ...input,
-+          presets: Object.entries(presets).map(([name, p]) =>
-+            toPresetInput(name, p),
-+          ),
-+        };
-+      },
++      "Backing up library and versions",
++      collectLibrary,
 +    );
++  async function protect() {
++    try {
++      const blob = await buildBundle(await collectLibrary());
++      await set("foil-before-restore-v1", { when: Date.now(), blob });
++    } catch {
++      throw Error(
++        "Could not create the pre-restore ZIP. Nothing was imported. Check free space and try again.",
++      );
++    }
++  }
++  async function restoreSelected(
++    preview: ImportPreview,
++    selected: Set<Category>,
++  ) {
++    const f = preview.foil;
++    const incoming = selected.has("Projects") ? preview.projects : [];
++    const templates = selected.has("Presets") ? preview.presets : [];
++    const versions = selected.has("History") ? (f?.history ?? []) : [];
++    const names = resolveNameCollisions(
++      Object.keys(useSettingsStore.getState().projects),
++      incoming.map((p) => p.name),
++      false,
++    );
++    const refs = new Set(
++      [...incoming, ...versions.map((v) => v.project)]
++        .flatMap((p) => p.slots.flatMap((s) => [s.front, s.back]))
++        .filter((s): s is string => s !== null),
++    );
++    for (const id of refs) {
++      const image = preview.images[id];
++      if (
++        !Object.hasOwn(preview.images, id) ||
++        !image ||
++        (image.kind === "local" && !image.blob)
++      )
++        throw Error(
++          "A selected project or version is missing a required image. Choose a complete ZIP.",
++        );
++    }
++    if (
++      templates.some(
++        (p) => p.defaultCardBack?.kind === "local" && !p.defaultCardBackBlob,
++      )
++    )
++      throw Error("Missing preset card back.");
++    const images = Object.fromEntries(
++      Object.entries(preview.images).filter(([key]) => refs.has(key)),
++    );
++    const data = await applyImport(
++      {
++        ...preview,
++        projects: incoming,
++        presets: templates,
++        projectNameMap: names,
++        images,
++      },
++      { overwrite: false, applySettings: selected.has("Layout") },
++    );
++    if (!f) return 0;
++    const seen = new Set(
++      (await revisions()).map((r) => JSON.stringify([r.name, r.kind, r.when])),
++    );
++    for (const v of [...versions].sort((a, b) => a.when - b.when)) {
++      const p = v.project;
++      const versionKey = JSON.stringify([
++        names.get(p.name) ?? p.name,
++        v.kind,
++        v.when,
++      ]);
++      if (seen.has(versionKey)) continue;
++      seen.add(versionKey);
++      const slots = p.slots.map((s) => ({
++        ...s,
++        front: s.front ? (data.get(s.front) ?? null) : null,
++        back: s.back ? (data.get(s.back) ?? null) : null,
++      }));
++      await checkpoint(
++        names.get(p.name) ?? p.name,
++        { slots, library: p.library, printLog: p.printLog },
++        v.kind,
++        nanoid(),
++        v.when,
++      );
++    }
++    if (selected.has("Artwork")) useArt.setState(f.art, true);
++    if (selected.has("Printers")) useProfiles.setState(f.printers, true);
++    if (selected.has("Queue")) {
++      const keys = matchQueue(
++        f.queue,
++        names,
++        useSettingsStore.getState().projects,
++      );
++      localStorage.setItem(queueKey, JSON.stringify(keys));
++      localStorage.removeItem(queueKey + ".time");
++      return f.queue.length - keys.length;
++    }
++    return 0;
++  }
 +  return {
 +    backupLibrary,
++    protect,
++    restoreSelected,
 +    exportPresets,
 +    exportProjects,
 +    prepareImport,
 +    applyImport,
-+  };
+   };
+-
+-  return { exportPresets, exportProjects, prepareImport, applyImport };
  }
  
  /** Spread helper that leaves `query` out entirely when there isn't one. */
@@ -9914,10 +10303,10 @@ index 0000000..e2f8a69
 +});
 diff --git a/src/utils/recovery.ts b/src/utils/recovery.ts
 new file mode 100644
-index 0000000..9a7b737
+index 0000000..468b46d
 --- /dev/null
 +++ b/src/utils/recovery.ts
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,164 @@
 +import { createStore, set, get, keys, del, delMany } from "idb-keyval";
 +import { nanoid } from "nanoid";
 +
@@ -10027,19 +10416,24 @@ index 0000000..9a7b737
 +  project: ProjectData,
 +  kind: Revision["kind"],
 +  id = nanoid(),
++  importedWhen?: number,
 +) {
 +  const r: Revision = {
 +    name,
 +    kind,
 +    id,
-+    when: Date.now(),
++    when: importedWhen ?? Date.now(),
 +    count: project.slots.length,
 +    foil: project.slots.filter((s) => s.isFoil).length,
 +  };
 +  const work = chain.then(async () => {
 +    const list = await revisions();
 +    const last = list.find((v) => v.name === name && v.kind !== "Draft");
-+    if (last && (kind === "Previous" || kind === "Saved")) {
++    if (
++      importedWhen === undefined &&
++      last &&
++      (kind === "Previous" || kind === "Saved")
++    ) {
 +      const prior = await readVersion(last);
 +      if (
 +        prior &&
@@ -10050,7 +10444,10 @@ index 0000000..9a7b737
 +        return;
 +    }
 +    await set(JSON.stringify(r), project, vault());
-+    const stale = trim([r, ...list], r);
++    const stale = trim(
++      [r, ...list].sort((a, b) => b.when - a.when),
++      r,
++    );
 +    if (stale.length)
 +      await delMany(
 +        stale.map((v) => JSON.stringify(v)),
@@ -10439,10 +10836,10 @@ index 0000000..8de54a0
 +  };
 +}
 diff --git a/src/utils/transfer/build-bundle.ts b/src/utils/transfer/build-bundle.ts
-index cc31678..14511da 100644
+index cc31678..f2e41b4 100644
 --- a/src/utils/transfer/build-bundle.ts
 +++ b/src/utils/transfer/build-bundle.ts
-@@ -42,9 +42,14 @@ export type BundlePresetInput = {
+@@ -42,12 +42,18 @@ export type BundlePresetInput = {
      | null;
  };
  
@@ -10459,7 +10856,23 @@ index cc31678..14511da 100644
  };
  
  export type BuildBundleInput = {
-@@ -120,6 +125,8 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
++  foil?: BundleManifest["foil"];
+   presets?: BundlePresetInput[];
+   projects?: BundleProjectInput[];
+   settings?: Settings | null;
+@@ -67,9 +73,9 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
+   const zip = new ZipWriter(sink);
+   const images: Record<string, BundleImageRef> = {};
+ 
+-  for (const image of input.images) {
++  for (const [index, image] of input.images.entries()) {
+     if (image.blob) {
+-      const path = `images/${image.id}${extensionFromMimeType(image.ref.mimeType)}`;
++      const path = `images/${index}${extensionFromMimeType(image.ref.mimeType)}`;
+       await zip.addFile(path, image.blob);
+       images[image.id] = { ...image.ref, path };
+     } else {
+@@ -120,9 +126,12 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
    const projects: BundleProject[] = (input.projects ?? []).map((project) => ({
      name: project.name,
      slots: project.slots,
@@ -10468,11 +10881,275 @@ index cc31678..14511da 100644
    }));
  
    const manifest: BundleManifest = {
++    foil: input.foil,
+     format: "proxy-print/bundle",
+     formatVersion: FORMAT_VERSION,
+     ...(input.presets ? { presets } : {}),
+diff --git a/src/utils/transfer/parse-bundle.ts b/src/utils/transfer/parse-bundle.ts
+index 40a87e4..3bf3241 100644
+--- a/src/utils/transfer/parse-bundle.ts
++++ b/src/utils/transfer/parse-bundle.ts
+@@ -19,6 +19,7 @@ export type ParsedBundleImage = BundleManifest["images"][string] & {
+ };
+ 
+ export type ParsedBundle = {
++  foil?: BundleManifest["foil"];
+   presets: ParsedBundlePreset[];
+   projects: BundleProject[];
+   settings: BundleManifest["settings"];
+@@ -31,7 +32,12 @@ const readFile = async (
+   zip: JSZip,
+   path: string,
+ ): Promise<ArrayBuffer | null> => {
+-  const entry = zip.file(path);
++  // JSZip collapses the double slash in URLs embedded in older filenames.
++  const entry =
++    zip.file(path) ??
++    (path.startsWith("images/scryfall:https://")
++      ? zip.file(path.replace("https://", "https:/"))
++      : null);
+   if (!entry) return null;
+   return entry.async("arraybuffer");
+ };
+@@ -105,6 +111,7 @@ export const parseBundle = async (file: Blob | File): Promise<ParsedBundle> => {
+ 
+   return {
+     presets,
++    foil: manifest.foil,
+     projects: manifest.projects ?? [],
+     settings: manifest.settings ?? null,
+     images,
+diff --git a/src/utils/transfer/portable.test.ts b/src/utils/transfer/portable.test.ts
+new file mode 100644
+index 0000000..f3e1f17
+--- /dev/null
++++ b/src/utils/transfer/portable.test.ts
+@@ -0,0 +1,114 @@
++import { it, expect } from "vitest";
++
++import { defaults } from "@/utils/artwork";
++import { factory } from "@/utils/print-profile";
++import { queueDecks } from "@/utils/print-queue";
++
++import { buildBundle } from "./build-bundle";
++import { parseBundle } from "./parse-bundle";
++import { matchQueue, printerSchema, queueSchema } from "./portable";
++import { portableSchema, type Portable } from "./schema";
++
++const project = {
++  slots: [{ front: { id: "a", name: "Card" }, back: null, isFoil: true }],
++};
++const selected = JSON.parse(
++  queueDecks({ Original: project }, null)[0].rows[0].key,
++);
++const foil: Portable = {
++  version: 1,
++  art: {
++    ...defaults,
++    stars: ["Artist"],
++    hidden: { id: "Alternate" },
++    rules: {
++      card: { label: "Card", pick: { front: { id: "a", name: "Card" } } },
++    },
++  },
++  printers: {
++    active: "Test Print",
++    profiles: { "Test Print": factory("Test Print") },
++  },
++  queue: [selected],
++  history: [
++    {
++      kind: "Draft",
++      when: 45,
++      project: { name: "Original", slots: [{ front: null, back: null }] },
++    },
++  ],
++};
++it("round trips all Foil backup categories without exposing unknown fields", async () => {
++  const zip = await buildBundle({
++    foil: portableSchema.parse({ ...foil, credentials: "ignored" }),
++    projects: [],
++    images: [],
++  });
++  expect((await parseBundle(zip)).foil).toEqual(foil);
++});
++it("remaps exact selections, deduplicates copies and drops missing projects", () => {
++  const copy = "Original (2)";
++  expect(
++    matchQueue([selected, selected], new Map([["Original", copy]]), {
++      [copy]: project,
++    }),
++  ).toEqual([JSON.stringify([copy, 0, selected[2]])]);
++  expect(matchQueue([selected], new Map(), {})).toEqual([]);
++});
++it("never selects a different finish at the same index", () => {
++  expect(
++    matchQueue([selected], new Map(), {
++      Original: { slots: [{ ...project.slots[0], isFoil: false }] },
++    }),
++  ).toEqual([]);
++});
++it("rejects invalid revisions, profiles and queue indices before restoring", () => {
++  expect(portableSchema.safeParse({ ...foil, version: 9 }).success).toBe(false);
++  expect(
++    printerSchema.safeParse({ active: "Test Print", profiles: {} }).success,
++  ).toBe(false);
++  expect(queueSchema.safeParse([["deck", -1, "key"]]).success).toBe(false);
++});
++it("reads v2.5 archives without creating empty replacement categories", async () => {
++  const zip = await buildBundle({ projects: [], images: [] });
++  expect((await parseBundle(zip)).foil).toBeUndefined();
++});
++
++it("keeps Scryfall bytes readable in old and new ZIP paths", async () => {
++  const { default: JSZip } = await import("jszip");
++  const uri = "https://cards.scryfall.io/png/front/a/b/card.png",
++    id = "scryfall:" + uri;
++  const zip = await buildBundle({
++    images: [
++      {
++        id,
++        ref: { kind: "scryfall", uri, name: "Card", mimeType: "image/png" },
++        blob: new Blob(["art"]),
++      },
++    ],
++  });
++  expect(await (await parseBundle(zip)).images[id].blob?.text()).toBe("art");
++  const old = new JSZip();
++  const path = "images/" + id + ".png";
++  old.file(path, "original");
++  old.file(
++    "manifest.json",
++    JSON.stringify({
++      format: "proxy-print/bundle",
++      formatVersion: 1,
++      images: {
++        [id]: {
++          kind: "scryfall",
++          uri,
++          name: "Card",
++          mimeType: "image/png",
++          path,
++        },
++      },
++    }),
++  );
++  const file = new Blob([await old.generateAsync({ type: "arraybuffer" })]);
++  expect(await (await parseBundle(file)).images[id].blob?.text()).toBe(
++    "original",
++  );
++});
+diff --git a/src/utils/transfer/portable.ts b/src/utils/transfer/portable.ts
+new file mode 100644
+index 0000000..f1c59ef
+--- /dev/null
++++ b/src/utils/transfer/portable.ts
+@@ -0,0 +1,91 @@
++import { z } from "zod";
++
++import type { ProjectsMap } from "@/context/ImagesContext";
++import { DEFAULT_SETTINGS, SettingsSchema } from "@/context/SettingsContext";
++import { papers, layout } from "@/utils/print-profile";
++import { queueDecks } from "@/utils/print-queue";
++
++const s = z.string();
++const official = z.object({
++  name: s,
++  uri: s.regex(/^https:\/\/cards\.scryfall\.io\//i),
++  margin: z.enum(["auto", "yes", "no"]).optional(),
++});
++const pick = z.object({
++  front: z.union([
++    official,
++    z.object({ id: s.min(1), name: s, query: s.optional() }),
++  ]),
++  back: official.nullable().optional(),
++});
++export const artSchema = z.object({
++  rules: z.record(s, z.object({ label: s, deck: s.optional(), pick })),
++  hidden: z.record(s, s),
++  stars: z.array(s),
++  dpi: z.number().min(0).max(10000),
++  frame: s,
++  official: z.boolean(),
++});
++const signed = z.number().min(-50).max(50);
++const profile = z.object({
++  feed: s,
++  media: s,
++  quality: s,
++  notes: s,
++  tone: z.object({
++    brightness: signed,
++    contrast: signed,
++    saturation: signed,
++    warmth: signed,
++    sharpening: z.number().min(0).max(100),
++  }),
++  page: z
++    .record(s, z.union([s, z.boolean()]))
++    .refine(
++      (value) =>
++        SettingsSchema.safeParse({ ...DEFAULT_SETTINGS, ...value }).success,
++    )
++    .transform((value) =>
++      layout(SettingsSchema.parse({ ...DEFAULT_SETTINGS, ...value })),
++    ),
++});
++export const printerSchema = z
++  .object({
++    active: z.enum(papers).nullable(),
++    profiles: z.partialRecord(z.enum(papers), profile),
++  })
++  .refine((p) => !p.active || !!p.profiles[p.active]);
++export const queueSchema = z.array(
++  z.tuple([s, z.number().int().nonnegative(), s]),
++);
++export type Selection = z.infer<typeof queueSchema>;
++export const queueKey = "foil.printQueue.1";
++export function currentQueue() {
++  const keys = z
++    .array(s)
++    .parse(JSON.parse(localStorage.getItem(queueKey) ?? "[]"));
++  return queueSchema.parse(keys.map((k) => JSON.parse(k)));
++}
++export function matchQueue(
++  items: Selection,
++  names: Map<string, string>,
++  projects: ProjectsMap,
++) {
++  const valid = new Set(
++    queueDecks(projects, null).flatMap((d) => d.rows.map((r) => r.key)),
++  );
++  const mapped = items.map(([name, index, key]) =>
++    JSON.stringify([names.get(name) ?? name, index, key]),
++  );
++  return [...new Set(mapped.filter((k) => valid.has(k)))];
++}
++export const categories = [
++  "Projects",
++  "Presets",
++  "Layout",
++  "Artwork",
++  "Printers",
++  "Queue",
++  "History",
++] as const;
++export type Category = (typeof categories)[number];
 diff --git a/src/utils/transfer/schema.ts b/src/utils/transfer/schema.ts
-index e15b181..1cd15b7 100644
+index e15b181..2c555f8 100644
 --- a/src/utils/transfer/schema.ts
 +++ b/src/utils/transfer/schema.ts
-@@ -80,13 +80,58 @@ export const BundlePresetSchema = zod.object({
+@@ -2,6 +2,8 @@ import * as zod from "zod";
+ 
+ import { SettingsSchema } from "@/context/SettingsContext";
+ 
++import { artSchema, printerSchema, queueSchema } from "./portable";
++
+ export const FORMAT_VERSION = 1;
+ 
+ export const BundleImageRefSchema = zod.union([
+@@ -80,20 +82,80 @@ export const BundlePresetSchema = zod.object({
  export type BundlePreset = zod.infer<typeof BundlePresetSchema>;
  
  export const BundleSlotSchema = zod.object({
@@ -10531,6 +11208,28 @@ index e15b181..1cd15b7 100644
    name: zod.string().min(1),
    slots: zod.array(BundleSlotSchema),
  });
+ 
+ export type BundleProject = zod.infer<typeof BundleProjectSchema>;
+ 
++export const portableSchema = zod.object({
++  version: zod.literal(1),
++  art: artSchema,
++  printers: printerSchema,
++  queue: queueSchema,
++  history: zod.array(
++    zod.object({
++      when: zod.number().int().nonnegative(),
++      kind: zod.enum(["Draft", "Checkpoint", "Previous", "Deleted", "Saved"]),
++      project: BundleProjectSchema,
++    }),
++  ),
++});
++export type Portable = zod.infer<typeof portableSchema>;
+ export const BundleManifestSchema = zod.object({
++  foil: portableSchema.optional(),
+   format: zod.literal("proxy-print/bundle"),
+   formatVersion: zod.literal(FORMAT_VERSION),
+   presets: zod.array(BundlePresetSchema).optional(),
 diff --git a/vite.config.ts b/vite.config.ts
 index e635594..17d236e 100644
 --- a/vite.config.ts
