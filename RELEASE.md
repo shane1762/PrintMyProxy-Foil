@@ -1,7 +1,11 @@
-## Deck accessories
+## Recovery and offline access
 
-Open a deck and choose **Accessories**. The app checks Scryfall relationships using linked Archidekt printings, including cards with MPCFill swaps. It can also recognize standard Scryfall image URLs. Check the list for missing or optional tokens, emblems and helpers. Select **Find** to search Scryfall or **Search MPCFill** for custom tokens. Official-only mode hides MPCFill.
+**Recovery** keeps local drafts separate from saved projects. Card edits autosave after 650 ms of inactivity. Use Save to update the library and make a project available for sync and queue changes. Clearing a deck keeps its preceding draft. Draft recording pauses after image failures. Check the recovery indicator before closing.
 
-Suggested quantities start at one per producer copy up to ten, or one per emblem or helper. Adjust counts, set zero to skip, choose artwork and mark foils. **Add to print queue** creates a new separate project in the Accessories folder each time and appends it to your queue. Open **Decks → Print queue** to export the combined PDF. The original deck stays unchanged.
+Use Ctrl+Z and Ctrl+Y or the Recovery buttons for up to 50 card edits within the editor session. The history covers slot contents, artwork swaps, order, backs and finishes. Settings, image processing and library operations are outside editor undo.
 
-**Box labels** starts with your commander’s current artwork when available. Choose any card, adjust the crop, edit the title and subtitle, and measure your box before selecting a front, spine or custom size. Save a separate PDF with trim marks and print at actual size. Labels use the current page size and active ET-8550 adjustments.
+Use **Save checkpoint** before an experiment. Versions include project saves, earlier deck states, sync changes and deleted decks. Keep up to 20 versions and five drafts per project name. **Restore copy** creates a new library entry without overwriting an open deck. History starts with this release. Versions share the image cache.
+
+**Offline artwork** checks the editor, a project or the library. Use **Prepare offline** while connected, then verify the count. Archidekt updates, new artwork searches and missing downloads still require internet. Clearing local app storage can remove the cache and recovery data.
+
+Use **ZIP backup** to export saved projects, print records, folders, presets, layout and available artwork. Save edits and prepare all projects offline first. Restore from a trusted ZIP to import numbered copies of existing names. The ZIP excludes sign-in data, recovery history, local queue selections, artwork preferences and ET-8550 profiles.

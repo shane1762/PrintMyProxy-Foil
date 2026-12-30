@@ -1528,10 +1528,10 @@ index 0000000..32fe02b
 +}
 diff --git a/src/components/Header/DeckChecks.tsx b/src/components/Header/DeckChecks.tsx
 new file mode 100644
-index 0000000..997a940
+index 0000000..79d3725
 --- /dev/null
 +++ b/src/components/Header/DeckChecks.tsx
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,521 @@
 +import { Button, HStack, Text, VStack, Badge } from "@chakra-ui/react";
 +import { useContext, useEffect, useMemo, useRef, useState } from "react";
 +
@@ -1583,6 +1583,13 @@ index 0000000..997a940
 +      Object.keys(projects).length > 0 &&
 +      localStorage.getItem("foil.libraryHome") !== "off",
 +  );
++  const [drafts, setDrafts] = useState(0);
++  useEffect(() => {
++    const count = (event: Event) =>
++      setDrafts((event as CustomEvent<number>).detail);
++    window.addEventListener("foil-drafts", count);
++    return () => window.removeEventListener("foil-drafts", count);
++  }, []);
 +  const [home, setHome] = useState(
 +    () => localStorage.getItem("foil.libraryHome") !== "off",
 +  );
@@ -1824,6 +1831,21 @@ index 0000000..997a940
 +            <HStack px="6" pb="3" wrap="wrap">
 +              <Button
 +                size="sm"
++                variant="outline"
++                onClick={() => {
++                  setOpen(false);
++                  window.dispatchEvent(new Event("foil-recovery"));
++                }}
++              >
++                Recovery
++              </Button>
++              {drafts > 0 && (
++                <Badge colorPalette="orange">
++                  {drafts} {drafts === 1 ? "draft" : "drafts"} available
++                </Badge>
++              )}
++              <Button
++                size="sm"
 +                variant={library ? "solid" : "outline"}
 +                onClick={() => {
 +                  setBrowse(false);
@@ -2032,10 +2054,10 @@ index 0000000..997a940
 +  );
 +}
 diff --git a/src/components/Header/Header.tsx b/src/components/Header/Header.tsx
-index 9a58612..4640dfe 100644
+index 9a58612..53f08cc 100644
 --- a/src/components/Header/Header.tsx
 +++ b/src/components/Header/Header.tsx
-@@ -2,9 +2,14 @@ import { Box, Center, HStack } from "@chakra-ui/react";
+@@ -2,9 +2,15 @@ import { Box, Center, HStack } from "@chakra-ui/react";
  
  import { InstallAppButton } from "@/components/InstallApp/InstallAppButton";
  
@@ -2048,10 +2070,11 @@ index 9a58612..4640dfe 100644
 +import { DeckChecks } from "./DeckChecks";
 +import { PrintCenter } from "./PrintCenter";
 +import { Printer } from "./Printer";
++import { Recovery } from "./Recovery";
  import { SocialLinks } from "./SocialLinks";
  import { UpdateButton } from "./UpdateButton";
  import { WindowControls } from "./WindowControls";
-@@ -61,6 +66,11 @@ export const Header = () => {
+@@ -61,6 +67,12 @@ export const Header = () => {
          </Box>
          <HStack gap={{ base: "1", md: "2" }}>
            <InstallAppButton />
@@ -2060,6 +2083,7 @@ index 9a58612..4640dfe 100644
 +          {FOIL_DESKTOP && <Accessories />}
 +          {FOIL_DESKTOP && <Printer />}
 +          {FOIL_DESKTOP && <PrintCenter />}
++          {FOIL_DESKTOP && <Recovery />}
            <UpdateButton />
            <SocialLinks />
          </HStack>
@@ -4014,6 +4038,536 @@ index 0000000..76f21a3
 +    </>
 +  );
 +}
+diff --git a/src/components/Header/Recovery.tsx b/src/components/Header/Recovery.tsx
+new file mode 100644
+index 0000000..7882138
+--- /dev/null
++++ b/src/components/Header/Recovery.tsx
+@@ -0,0 +1,524 @@
++import { Button, HStack, Stack, Text, Input, Box } from "@chakra-ui/react";
++import { useQueryClient } from "@tanstack/react-query";
++import { useContext, useState, useEffect, useRef } from "react";
++
++import {
++  DialogRoot,
++  DialogContent,
++  DialogHeader,
++  DialogTitle,
++  DialogBody,
++  DialogCloseTrigger,
++} from "@/components/ui/dialog";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { useRecovery } from "@/hooks/useRecovery";
++import { useTransfer, type ImportPreview } from "@/hooks/useTransfer";
++import {
++  getQueryDataForImage,
++  getQueryKeyForImageData,
++  type ImageQueryData,
++} from "@/queries/images";
++import { useSettingsStore } from "@/store/settingsStore";
++import { getImageName } from "@/utils/change-print-queue";
++import {
++  hydrateImageQueryData,
++  persistImageQueryData,
++} from "@/utils/imageQueryCache";
++import {
++  artwork,
++  checkpoint,
++  readVersion,
++  revisions,
++  removeVersion,
++  uniqueCopy,
++  type Revision,
++} from "@/utils/recovery";
++
++export function Recovery() {
++  const { status, error, blocked, history, travel, draft } = useRecovery();
++  const {
++    projects,
++    sortedSlots,
++    activeProjectName,
++    isProjectDirty,
++    loadProject,
++  } = useContext(ImagesContext);
++  const transfer = useTransfer();
++  const client = useQueryClient();
++  const [open, show] = useState(false),
++    [tab, select] = useState("Versions");
++  const [rows, set] = useState<Revision[]>([]),
++    [query, search] = useState("");
++  const [message, say] = useState(""),
++    [busy, wait] = useState(false);
++  const [preview, review] = useState<ImportPreview>();
++  const [scope, scopeTo] = useState("current");
++  const [confirm, ask] = useState<Revision>();
++  const [applySettings, toggle] = useState(false);
++  const [online, connect] = useState(navigator.onLine);
++  const stop = useRef(false);
++  const input = useRef<HTMLInputElement>(null);
++  const drafts = rows.filter((r) => r.kind === "Draft" && r.id !== draft);
++  useEffect(() => {
++    window.dispatchEvent(
++      new CustomEvent("foil-drafts", { detail: drafts.length }),
++    );
++  }, [drafts.length]);
++  const refresh = () =>
++    revisions()
++      .then(set)
++      .catch(() => say("Unable to read local versions."));
++  function launch() {
++    select("Versions");
++    show(true);
++    void refresh();
++  }
++  useEffect(() => {
++    const onlineChange = () => connect(navigator.onLine);
++    window.addEventListener("online", onlineChange);
++    window.addEventListener("offline", onlineChange);
++    window.addEventListener("foil-recovery", launch);
++    void refresh();
++    return () => {
++      window.removeEventListener("online", onlineChange);
++      window.removeEventListener("offline", onlineChange);
++      window.removeEventListener("foil-recovery", launch);
++    };
++  }, []);
++  useEffect(() => {
++    if (open) void refresh();
++  }, [open, status, projects]);
++  async function run(work: () => Promise<void>) {
++    if (busy) return;
++    wait(true);
++    say("");
++    stop.current = false;
++    try {
++      await work();
++      await refresh();
++    } catch (e) {
++      say(
++        e instanceof Error
++          ? e.message
++          : "Operation failed. Check disk space and try again.",
++      );
++    } finally {
++      wait(false);
++    }
++  }
++  async function restore(r: Revision) {
++    const p = await readVersion(r);
++    if (!p) throw Error("Version expired. Refresh and try again.");
++    const store = useSettingsStore.getState();
++    const name = uniqueCopy(store.projects, r.name);
++    store.importProjects({
++      [name]: { ...p, library: { ...p.library, archived: false } },
++    });
++    if (!isProjectDirty) {
++      loadProject(name);
++      show(false);
++    }
++    say("Restored " + name + " in Decks. The original is unchanged.");
++  }
++  async function offline(fetch: boolean) {
++    const store = useSettingsStore.getState();
++    const slots =
++      scope === "current"
++        ? sortedSlots
++        : scope === "all"
++          ? Object.values(projects).flatMap((p) => p.slots)
++          : (projects[scope.slice(2)]?.slots ?? []);
++    const images = artwork(slots, store.defaultCardBack);
++    if (!images.length) throw Error("No images in this selection.");
++    const missing: string[] = [];
++    let count = 0,
++      bytes = 0;
++    for (const img of images) {
++      if (stop.current) break;
++      const key = getQueryKeyForImageData(img);
++      try {
++        let data = await hydrateImageQueryData(key);
++        if (!data && fetch) {
++          data = client.getQueryData<ImageQueryData>(key) ?? null;
++          if (!data && navigator.onLine)
++            data = await client.fetchQuery({
++              ...getQueryDataForImage(
++                { ...img, uuid: "offline" },
++                store.settings,
++              ),
++              retry: false,
++              networkMode: "always",
++            });
++          if (data) {
++            await persistImageQueryData(key, data);
++            data = await hydrateImageQueryData(key);
++          }
++        }
++        if (data) bytes += data.data.size;
++        else missing.push(getImageName(img));
++      } catch {
++        missing.push(getImageName(img));
++      }
++      count++;
++      say("Checking " + count + " of " + images.length);
++    }
++    say(
++      (stop.current ? "Stopped · " : "") +
++        (count - missing.length) +
++        " of " +
++        images.length +
++        " images available offline · " +
++        (bytes / 1048576).toFixed(1) +
++        " MB" +
++        (missing.length
++          ? " · Missing " +
++            missing.slice(0, 8).join(", ") +
++            (missing.length > 8 ? " and " + (missing.length - 8) + " more" : "")
++          : ""),
++    );
++  }
++  const disabled = blocked || busy;
++  return (
++    <>
++      <Button
++        size="xs"
++        variant="outline"
++        colorPalette={error || drafts.length ? "orange" : "gray"}
++        title={error || status || "Autosave, undo and offline artwork"}
++        onClick={launch}
++      >
++        Recovery{drafts.length ? " · " + drafts.length : error ? " !" : ""}
++      </Button>
++      <DialogRoot
++        size="xl"
++        scrollBehavior="inside"
++        open={open}
++        onOpenChange={(e) => {
++          if (!busy) show(e.open);
++        }}
++      >
++        <DialogContent>
++          <DialogHeader>
++            <Stack gap="3" pr="6">
++              <DialogTitle>Recovery &amp; offline access</DialogTitle>
++              <HStack wrap="wrap">
++                <Button
++                  size="xs"
++                  variant="outline"
++                  disabled={disabled || !history.past.length}
++                  onClick={() => travel(false)}
++                >
++                  Undo
++                </Button>
++                <Button
++                  size="xs"
++                  variant="outline"
++                  disabled={disabled || !history.future.length}
++                  onClick={() => travel(true)}
++                >
++                  Redo
++                </Button>
++                <Text fontSize="sm">
++                  {status || "No unsaved changes"} ·{" "}
++                  {online ? "Online" : "Offline"}
++                </Text>
++              </HStack>
++              <HStack wrap="wrap">
++                {["Versions", "Offline artwork", "ZIP backup"].map((t) => (
++                  <Button
++                    key={t}
++                    size="sm"
++                    disabled={busy}
++                    variant={tab === t ? "solid" : "outline"}
++                    onClick={() => {
++                      select(t);
++                      say("");
++                      ask(undefined);
++                    }}
++                  >
++                    {t}
++                  </Button>
++                ))}
++              </HStack>
++              {error && <Text color="fg.error">{error}</Text>}
++              {message && (
++                <Text role="status" fontSize="sm">
++                  {message}
++                </Text>
++              )}
++            </Stack>
++          </DialogHeader>
++          <DialogBody>
++            <Stack gap="4" pb="5">
++              {tab === "Versions" && (
++                <>
++                  <Text fontSize="sm">
++                    Edits autosave as local drafts. Save your project to update
++                    the library. Ctrl+Z and Ctrl+Y step through up to 50 card
++                    edits in this session. Each deck keeps 20 versions and five
++                    recent drafts on this device.
++                  </Text>
++                  <HStack>
++                    <Input
++                      placeholder="Filter by project"
++                      value={query}
++                      onChange={(e) => search(e.target.value)}
++                    />
++                    <Button
++                      size="sm"
++                      disabled={disabled || !sortedSlots.length}
++                      onClick={() =>
++                        run(async () => {
++                          const name =
++                            activeProjectName ||
++                            sortedSlots.find((s) => s.source)?.source?.title ||
++                            "Untitled";
++                          await checkpoint(
++                            name,
++                            {
++                              ...(activeProjectName
++                                ? projects[activeProjectName]
++                                : {}),
++                              slots: sortedSlots.map(
++                                ({ front, back, isFoil, source }) => ({
++                                  front,
++                                  back,
++                                  isFoil,
++                                  source,
++                                }),
++                              ),
++                            },
++                            "Checkpoint",
++                          );
++                          say("Checkpoint saved.");
++                        })
++                      }
++                    >
++                      Save checkpoint
++                    </Button>
++                  </HStack>
++                  {!rows.length && (
++                    <Text>
++                      No versions yet. Make an edit or save a checkpoint.
++                    </Text>
++                  )}
++                  {rows
++                    .filter((r) =>
++                      r.name.toLowerCase().includes(query.toLowerCase()),
++                    )
++                    .map((r) => (
++                      <HStack
++                        borderTopWidth="1px"
++                        pt="3"
++                        key={r.id + r.when}
++                        wrap="wrap"
++                      >
++                        <Stack flex="1" gap="0">
++                          <Text fontWeight="bold">{r.name}</Text>
++                          <Text fontSize="sm">
++                            {r.kind} · {r.count} slots · {r.foil} foil
++                          </Text>
++                          <Text fontSize="xs" color="fg.muted">
++                            {new Date(r.when).toLocaleString()}
++                          </Text>
++                        </Stack>
++                        <Button
++                          size="xs"
++                          variant="outline"
++                          disabled={disabled}
++                          onClick={() => run(() => restore(r))}
++                        >
++                          Restore copy
++                        </Button>
++                        {r.id !== draft && (
++                          <Button
++                            size="xs"
++                            variant="ghost"
++                            disabled={disabled}
++                            onClick={() => {
++                              if (confirm?.id !== r.id) ask(r);
++                              else
++                                void run(async () => {
++                                  await removeVersion(r);
++                                  ask(undefined);
++                                });
++                            }}
++                          >
++                            {confirm?.id === r.id ? "Confirm delete" : "Delete"}
++                          </Button>
++                        )}
++                      </HStack>
++                    ))}
++                </>
++              )}
++              {tab === "Offline artwork" && (
++                <>
++                  <Text>
++                    Artwork loaded in the editor is cached locally. Prepare
++                    imported decks before disconnecting. Archidekt sync, search
++                    and new downloads still require internet.
++                  </Text>
++                  <select
++                    aria-label="Offline selection"
++                    disabled={busy}
++                    value={scope}
++                    onChange={(e) => {
++                      scopeTo(e.target.value);
++                      say("");
++                    }}
++                  >
++                    <option value="current">Current editor</option>
++                    <option value="all">All saved projects</option>
++                    {Object.keys(projects)
++                      .sort()
++                      .map((n) => (
++                        <option key={n} value={"p:" + n}>
++                          {n}
++                        </option>
++                      ))}
++                  </select>
++                  <HStack wrap="wrap">
++                    <Button
++                      disabled={disabled}
++                      onClick={() => run(() => offline(false))}
++                      variant="outline"
++                    >
++                      Check cache
++                    </Button>
++                    <Button
++                      disabled={disabled}
++                      onClick={() => run(() => offline(true))}
++                    >
++                      Prepare offline
++                    </Button>
++                    {busy && (
++                      <Button
++                        onClick={() => {
++                          stop.current = true;
++                        }}
++                      >
++                        Stop
++                      </Button>
++                    )}
++                  </HStack>
++                  <Text fontSize="sm">
++                    The size counts rendered images. Originals can use
++                    additional space. Local cache and versions share device
++                    storage and can be lost if app data is cleared.
++                  </Text>
++                </>
++              )}
++              {tab === "ZIP backup" && (
++                <>
++                  <Text>
++                    Back up {Object.keys(projects).length} saved projects, print
++                    history, library folders, presets, current layout and cached
++                    artwork. Save drafts to the library first. Prepare all
++                    projects offline to include downloaded images.
++                  </Text>
++                  <Text fontSize="sm">
++                    The ZIP excludes sign-in data, local versions, queue
++                    selections, artwork preferences and ET-8550 profiles. Keep a
++                    copy outside the app.
++                  </Text>
++                  <HStack>
++                    <Button
++                      disabled={disabled || !Object.keys(projects).length}
++                      onClick={() =>
++                        run(async () => {
++                          if (await transfer.backupLibrary())
++                            say("Backup exported.");
++                        })
++                      }
++                    >
++                      Export library ZIP
++                    </Button>
++                    <Button
++                      variant="outline"
++                      disabled={disabled}
++                      onClick={() => input.current?.click()}
++                    >
++                      Choose ZIP to restore
++                    </Button>
++                  </HStack>
++                  <input
++                    type="file"
++                    hidden
++                    ref={input}
++                    accept=".zip"
++                    onChange={(e) => {
++                      const file = e.target.files?.[0];
++                      e.target.value = "";
++                      review(undefined);
++                      toggle(false);
++                      if (file)
++                        void run(async () => {
++                          review(await transfer.prepareImport(file));
++                        });
++                    }}
++                  />
++                  {preview && (
++                    <Box p="4" borderWidth="1px" rounded="md">
++                      <Stack>
++                        <Text>
++                          {preview.projects.length} projects ·{" "}
++                          {preview.presets.length} presets ·{" "}
++                          {
++                            Object.values(preview.images).filter((i) => !i.blob)
++                              .length
++                          }{" "}
++                          images without embedded files
++                        </Text>
++                        <Text fontSize="sm">
++                          Existing names get numbered copies.{" "}
++                          {preview.projects
++                            .slice(0, 5)
++                            .map((p) => p.name)
++                            .join(", ")}
++                        </Text>
++                        {preview.settings && (
++                          <label>
++                            <input
++                              type="checkbox"
++                              checked={applySettings}
++                              onChange={(e) => toggle(e.target.checked)}
++                            />{" "}
++                            Apply imported layout
++                          </label>
++                        )}
++                        {!!preview.missingLocalImageCount && (
++                          <Text color="fg.error">
++                            Missing local files. Choose a complete backup.
++                          </Text>
++                        )}
++                        <Button
++                          disabled={
++                            disabled || !!preview.missingLocalImageCount
++                          }
++                          onClick={() =>
++                            run(async () => {
++                              await transfer.applyImport(preview, {
++                                overwrite: false,
++                                applySettings,
++                              });
++                              review(undefined);
++                              say("Restored to the library.");
++                            })
++                          }
++                        >
++                          Restore to library
++                        </Button>
++                      </Stack>
++                    </Box>
++                  )}
++                </>
++              )}
++            </Stack>
++          </DialogBody>
++          <DialogCloseTrigger disabled={busy} />
++        </DialogContent>
++      </DialogRoot>
++    </>
++  );
++}
 diff --git a/src/components/Header/SyncAll.tsx b/src/components/Header/SyncAll.tsx
 new file mode 100644
 index 0000000..92318fa
@@ -4195,7 +4749,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..b9209c7 100644
+index 5484f0b..fdac0ba 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -4237,7 +4791,7 @@ index 5484f0b..b9209c7 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 2.4 · Updates"}
++            : "Foil 2.5 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -5696,10 +6250,18 @@ index c6be4ba..3ccbca4 100644
    onClearErrors: () => {},
    projects: {},
 diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
-index 179d583..65eff90 100644
+index 179d583..ae08da8 100644
 --- a/src/context/ImagesProvider.tsx
 +++ b/src/context/ImagesProvider.tsx
-@@ -23,6 +23,7 @@ import {
+@@ -8,6 +8,7 @@ import {
+   confirmDiscardChanges,
+   guardWindowClose,
+   IS_DESKTOP,
++  FOIL_DESKTOP,
+ } from "@/desktop/window";
+ import { isEditableImage, setImageMargin } from "@/queries/image-margin";
+ import {
+@@ -23,6 +24,7 @@ import {
    persistImageQueryData,
    removeImageQueryData,
  } from "@/utils/imageQueryCache";
@@ -5707,7 +6269,7 @@ index 179d583..65eff90 100644
  
  import { useImageDownloadManager } from "./ImageDownloadManager";
  import {
-@@ -237,7 +238,14 @@ export const ImagesProvider = (
+@@ -237,7 +239,14 @@ export const ImagesProvider = (
        const slotId = nanoid();
        const front = item.front ? { ...item.front, uuid: slotId } : null;
        const back = item.back ? { ...item.back, uuid: `${slotId}:back` } : null;
@@ -5723,7 +6285,7 @@ index 179d583..65eff90 100644
      });
  
      // Trigger all downloads OUTSIDE the state updater. React may invoke state
-@@ -284,6 +292,10 @@ export const ImagesProvider = (
+@@ -284,6 +293,10 @@ export const ImagesProvider = (
    ) => {
      onAddSlots(
        data.map((item) => ({
@@ -5734,7 +6296,7 @@ index 179d583..65eff90 100644
          front: item,
          back: null,
        })),
-@@ -586,9 +598,12 @@ export const ImagesProvider = (
+@@ -586,9 +599,12 @@ export const ImagesProvider = (
      const saved = storeProjects[activeProjectName];
      if (!saved) return false;
      if (current.length !== saved.slots.length) return true;
@@ -5748,7 +6310,7 @@ index 179d583..65eff90 100644
          imageKey(slot.front) !== imageKey(s.front) ||
          imageKey(slot.back) !== imageKey(s.back)
        )
-@@ -649,9 +664,59 @@ export const ImagesProvider = (
+@@ -649,9 +665,59 @@ export const ImagesProvider = (
      };
    }, [isProjectDirty]);
  
@@ -5808,7 +6370,7 @@ index 179d583..65eff90 100644
        front: slot.front,
        back: slot.back,
      }));
-@@ -685,7 +750,7 @@ export const ImagesProvider = (
+@@ -685,13 +751,14 @@ export const ImagesProvider = (
    };
  
    const loadProject = async (name: string) => {
@@ -5817,7 +6379,23 @@ index 179d583..65eff90 100644
      if (!project) return;
      setIsLoadingProject(true);
      try {
-@@ -759,6 +824,7 @@ export const ImagesProvider = (
+       const images = project.slots
+         .flatMap((slot) => [slot.front, slot.back])
+         .filter((image): image is NonNullable<typeof image> => image !== null);
++      if (defaultCardBack) images.push(defaultCardBack);
+       const results = await Promise.all(
+         images.map(async (image) => {
+           const queryKey = getQueryKeyForImageData(image);
+@@ -742,7 +809,7 @@ export const ImagesProvider = (
+         for (const image of [slot.front, slot.back]) {
+           if (!image) continue;
+           const qk = getQueryKeyForImageData(image);
+-          if (!remainingKeys.has(JSON.stringify(qk))) {
++          if (!FOIL_DESKTOP && !remainingKeys.has(JSON.stringify(qk))) {
+             void removeImageQueryData(qk);
+           }
+         }
+@@ -759,6 +826,7 @@ export const ImagesProvider = (
      onClear,
      onRemove,
      onAdd,
@@ -6200,8 +6778,215 @@ index b5d139d..f06d8be 100644
  
    // Backward-compatible imageMatrix (flat images per page)
    const imageMatrix = pages.map((p) => p.items.map((item) => item.image));
+diff --git a/src/hooks/useRecovery.ts b/src/hooks/useRecovery.ts
+new file mode 100644
+index 0000000..8295c0e
+--- /dev/null
++++ b/src/hooks/useRecovery.ts
+@@ -0,0 +1,201 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { nanoid } from "nanoid";
++import { useContext, useState, useRef, useEffect } from "react";
++
++import {
++  ImagesContext,
++  getSortedSlots,
++  type SlotInputData,
++} from "@/context/ImagesContext";
++import { getQueryKeyForImageData, type ImageQueryData } from "@/queries/images";
++import { useDownloadProgressStore } from "@/store/downloadProgressStore";
++import { useSettingsStore } from "@/store/settingsStore";
++import { persistImageQueryData } from "@/utils/imageQueryCache";
++import {
++  advance,
++  artwork,
++  checkpoint,
++  clearDraft,
++  fingerprint,
++  move,
++  type Timeline,
++} from "@/utils/recovery";
++
++export function useRecovery() {
++  const {
++    slots,
++    activeProjectName: name,
++    isProjectDirty: dirty,
++    isLoadingProject: loading,
++    isRendering,
++    imagesWithError,
++    onClear,
++    onAddSlots,
++  } = useContext(ImagesContext);
++  const client = useQueryClient();
++  const back = useSettingsStore((s) => s.defaultCardBack);
++  const pending = useDownloadProgressStore((s) => s.pending > 0);
++  const [error, fail] = useState("");
++  const [status, show] = useState("");
++  const [history, update] = useState<Timeline>({
++    past: [],
++    now: [],
++    future: [],
++  });
++  const current = useRef(name),
++    draft = useRef(nanoid());
++  const cached = useRef(new Set<string>());
++  const editing = useRef(false);
++  const blocked = loading || isRendering || pending;
++  const failure = () =>
++    fail("Local storage failed. Make a ZIP backup and check free space.");
++  useEffect(
++    () =>
++      useSettingsStore.subscribe((next, old) => {
++        if (old.projects === next.projects || !old._hasHydrated) return;
++        for (const key of new Set([
++          ...Object.keys(old.projects),
++          ...Object.keys(next.projects),
++        ])) {
++          const before = old.projects[key],
++            after = next.projects[key];
++          if (before?.slots === after?.slots) continue;
++          if (before)
++            void checkpoint(key, before, after ? "Previous" : "Deleted").catch(
++              failure,
++            );
++          if (after) void checkpoint(key, after, "Saved").catch(failure);
++        }
++      }),
++    [],
++  );
++  useEffect(() => {
++    const watched = new Set<string>();
++    const store = (key: readonly unknown[], data?: ImageQueryData) => {
++      if (
++        data &&
++        data.data instanceof Blob &&
++        !("isProcessing" in data && data.isProcessing)
++      )
++        void persistImageQueryData(key, data).catch(failure);
++    };
++    for (const img of artwork([...slots.values()], back)) {
++      const key = getQueryKeyForImageData(img);
++      watched.add(JSON.stringify(key));
++      if (!cached.current.has(JSON.stringify(key)))
++        store(key, client.getQueryData<ImageQueryData>(key));
++    }
++    cached.current = watched;
++    return client.getQueryCache().subscribe((e) => {
++      if (
++        e.type === "updated" &&
++        e.action.type === "success" &&
++        watched.has(JSON.stringify(e.query.queryKey))
++      )
++        store(e.query.queryKey, e.query.state.data as ImageQueryData);
++    });
++  }, [client, slots, back]);
++
++  useEffect(() => {
++    if (loading) return;
++    const data: SlotInputData[] = getSortedSlots(slots).map(
++      ({ front, back, isFoil, source }) => ({ front, back, isFoil, source }),
++    );
++    const changed = current.current !== name;
++    if (changed) {
++      const saved = name && useSettingsStore.getState().projects[name];
++      if (
++        saved &&
++        !dirty &&
++        fingerprint(history.now) === fingerprint(data) &&
++        editing.current
++      )
++        void clearDraft(draft.current).catch(failure);
++      draft.current = nanoid();
++      current.current = name;
++      editing.current = false;
++    }
++    update((old) =>
++      changed ? { past: [], now: data, future: [] } : advance(old, data),
++    );
++    if (!data.length && editing.current) {
++      draft.current = nanoid();
++      editing.current = false;
++    }
++    if (!dirty) {
++      if (editing.current && data.length)
++        void clearDraft(draft.current).catch(failure);
++      editing.current = false;
++      show("");
++      return;
++    }
++    if (imagesWithError.length) {
++      show("Draft paused · image errors");
++      return;
++    }
++    if (!data.length) {
++      show("Empty editor · previous draft kept");
++      return;
++    }
++    editing.current = true;
++    const id = draft.current;
++    const project = name
++      ? useSettingsStore.getState().projects[name]
++      : undefined;
++    const label =
++      name || data.find((s) => s.source)?.source?.title || "Untitled";
++    show("Saving draft…");
++    let active = true,
++      written = false;
++    const save = () => {
++      if (written) return;
++      written = true;
++      void checkpoint(label, { ...project, slots: data }, "Draft", id)
++        .then(() => {
++          if (active) show("Draft saved");
++        })
++        .catch(failure);
++    };
++    const timer = setTimeout(save, 650);
++    const hide = () => {
++      if (document.hidden) save();
++    };
++    window.addEventListener("pagehide", save);
++    document.addEventListener("visibilitychange", hide);
++    return () => {
++      active = false;
++      clearTimeout(timer);
++      window.removeEventListener("pagehide", save);
++      document.removeEventListener("visibilitychange", hide);
++    };
++  }, [slots, name, dirty, loading, imagesWithError]);
++  function travel(redo: boolean) {
++    if (blocked) return;
++    const next = move(history, redo);
++    if (next === history) return;
++    update(next);
++    onClear();
++    onAddSlots(next.now);
++  }
++  useEffect(() => {
++    function key(e: KeyboardEvent) {
++      if (
++        e.defaultPrevented ||
++        e.altKey ||
++        !(e.ctrlKey || e.metaKey) ||
++        !["z", "y"].includes(e.key.toLowerCase()) ||
++        Array.from(document.querySelectorAll('[role="dialog"]')).some(
++          (d) => d.getClientRects().length > 0,
++        ) ||
++        (e.target instanceof Element &&
++          e.target.closest("input,textarea,select,[contenteditable]"))
++      )
++        return;
++      e.preventDefault();
++      if (!e.repeat) travel(e.shiftKey || e.key.toLowerCase() === "y");
++    }
++    window.addEventListener("keydown", key);
++    return () => window.removeEventListener("keydown", key);
++  });
++  return { history, travel, blocked, status, error, draft: draft.current };
++}
 diff --git a/src/hooks/useTransfer.ts b/src/hooks/useTransfer.ts
-index b5fa96b..5d6acb2 100644
+index b5fa96b..aa185ef 100644
 --- a/src/hooks/useTransfer.ts
 +++ b/src/hooks/useTransfer.ts
 @@ -151,7 +151,9 @@ export function useTransfer() {
@@ -6215,7 +7000,30 @@ index b5fa96b..5d6acb2 100644
            front: null,
            back: null,
          };
-@@ -330,6 +332,8 @@ export function useTransfer() {
+@@ -168,7 +170,7 @@ export function useTransfer() {
+             imageInputs.set(id, {
+               id,
+               ref: toImageRef(image, queryData?.mimeType ?? "image/png"),
+-              blob: queryData?.data ?? null,
++              blob: queryData?.data ?? ("file" in image ? image.file : null),
+             });
+           }
+         }
+@@ -176,7 +178,12 @@ export function useTransfer() {
+         slots.push(slotIds);
+       }
+ 
+-      projectInputs.push({ name, slots });
++      projectInputs.push({
++        name,
++        slots,
++        library: project.library,
++        printLog: project.printLog,
++      });
+     }
+ 
+     return {
+@@ -330,10 +337,16 @@ export function useTransfer() {
      for (const project of preview.projects) {
        const resolvedName = projectNameMap.get(project.name) ?? project.name;
        const slots: SlotInputData[] = project.slots.map((slot) => ({
@@ -6224,6 +7032,44 @@ index b5fa96b..5d6acb2 100644
          front: slot.front ? (resolvedImages.get(slot.front) ?? null) : null,
          back: slot.back ? (resolvedImages.get(slot.back) ?? null) : null,
        }));
+-      projectEntries[resolvedName] = { slots };
++      projectEntries[resolvedName] = {
++        slots,
++        library: project.library,
++        printLog: project.printLog,
++      };
+     }
+     if (Object.keys(projectEntries).length > 0) importProjects(projectEntries);
+ 
+@@ -345,7 +358,27 @@ export function useTransfer() {
+     }
+   };
+ 
+-  return { exportPresets, exportProjects, prepareImport, applyImport };
++  const backupLibrary = () =>
++    saveBundle(
++      "foil-library-" + new Date().toISOString().slice(0, 10) + ".zip",
++      "Backing up saved projects",
++      async () => {
++        const input = await collectProjects(Object.keys(projects), true);
++        return {
++          ...input,
++          presets: Object.entries(presets).map(([name, p]) =>
++            toPresetInput(name, p),
++          ),
++        };
++      },
++    );
++  return {
++    backupLibrary,
++    exportPresets,
++    exportProjects,
++    prepareImport,
++    applyImport,
++  };
+ }
+ 
+ /** Spread helper that leaves `query` out entirely when there isn't one. */
 diff --git a/src/index.tsx b/src/index.tsx
 index 8696cb6..2a61966 100644
 --- a/src/index.tsx
@@ -8976,6 +9822,258 @@ index 0000000..1ef89f3
 +    "deck-sorting-guide.pdf",
 +  );
 +}
+diff --git a/src/utils/recovery.test.ts b/src/utils/recovery.test.ts
+new file mode 100644
+index 0000000..e2f8a69
+--- /dev/null
++++ b/src/utils/recovery.test.ts
+@@ -0,0 +1,84 @@
++import { expect, it } from "vitest";
++
++import {
++  advance,
++  move,
++  uniqueCopy,
++  trim,
++  artwork,
++  fingerprint,
++  type Timeline,
++  type Revision,
++} from "./recovery";
++import { buildBundle } from "./transfer/build-bundle";
++import { parseBundle } from "./transfer/parse-bundle";
++
++const card = { front: { id: "a", name: "A" }, back: null, isFoil: true };
++const other = {
++  front: { uri: "b", name: "B" },
++  back: { id: "back", name: "Back" },
++};
++const start: Timeline = { past: [], now: [card], future: [] };
++it("undo and redo preserve front, back, finish and order", () => {
++  const t = advance(start, [other, card]);
++  expect(move(t, false).now).toEqual([card]);
++  expect(move(move(t, false), true)).toEqual(t);
++  expect(advance(move(t, false), [other]).future).toEqual([]);
++});
++it("ignores transient download IDs but records foil changes", () => {
++  const front = { ...card.front, uuid: "regenerated" };
++  expect(advance(start, [{ ...card, front }])).toBe(start);
++  expect(fingerprint([card])).not.toBe(
++    fingerprint([{ ...card, isFoil: false }]),
++  );
++});
++it("bounds undo to 50 steps", () => {
++  let t = start;
++  for (let i = 0; i < 70; i++)
++    t = advance(t, [{ front: { name: "A", id: String(i) }, back: null }]);
++  expect(t.past).toHaveLength(50);
++});
++it("never replaces an existing recovered project", () => {
++  expect(uniqueCopy({ "Deck · recovered": { slots: [card] } }, "Deck")).toBe(
++    "Deck · recovered (2)",
++  );
++});
++it("deduplicates images and counts default backs", () => {
++  expect(
++    artwork([card, card, other], { id: "back", name: "Back" }),
++  ).toHaveLength(3);
++});
++it("keeps draft and version retention separate by project", () => {
++  const r: Revision = {
++    name: "Deck",
++    count: 1,
++    foil: 0,
++    id: "a",
++    when: 40,
++    kind: "Draft",
++  };
++  const list = Array.from({ length: 22 }, (_, i) => ({
++    ...r,
++    id: String(i),
++    when: 39 - i,
++  }));
++  const saved = list.map((v) => ({ ...v, kind: "Saved" as const }));
++  const all = [r, ...list, ...saved, { ...r, name: "Other" }];
++  expect(trim(all, r)).toHaveLength(18);
++  expect(trim(all, saved[0])).toHaveLength(2);
++});
++it("preserves library metadata and print records in a ZIP round trip", async () => {
++  const project = {
++    name: "Dragons",
++    slots: [],
++    library: { folder: "Commander", favorite: true },
++    printLog: {
++      owned: [],
++      events: [
++        { kind: "PDF" as const, when: 55, cards: [], removed: [], pages: 3 },
++      ],
++    },
++  };
++  const zip = await buildBundle({ projects: [project], images: [] });
++  expect((await parseBundle(zip)).projects).toEqual([project]);
++});
+diff --git a/src/utils/recovery.ts b/src/utils/recovery.ts
+new file mode 100644
+index 0000000..9a7b737
+--- /dev/null
++++ b/src/utils/recovery.ts
+@@ -0,0 +1,156 @@
++import { createStore, set, get, keys, del, delMany } from "idb-keyval";
++import { nanoid } from "nanoid";
++
++import type {
++  ImageData,
++  SlotInputData,
++  ProjectData,
++  ProjectsMap,
++} from "@/context/ImagesContext";
++
++export const limit = 20;
++export function fingerprint(slots: SlotInputData[]) {
++  return JSON.stringify(
++    slots.map((s) => [
++      s.source,
++      !!s.isFoil,
++      ...[s.front, s.back].map((i) =>
++        !i
++          ? null
++          : "id" in i
++            ? ["g", i.id, i.query, i.name]
++            : "uri" in i
++              ? ["s", i.uri, i.margin, i.name]
++              : ["l", i.hash, i.margin],
++      ),
++    ]),
++  );
++}
++export type Timeline = {
++  past: SlotInputData[][];
++  now: SlotInputData[];
++  future: SlotInputData[][];
++};
++export function advance(t: Timeline, slots: SlotInputData[]): Timeline {
++  if (fingerprint(t.now) === fingerprint(slots)) return t;
++  return { past: [...t.past, t.now].slice(-50), now: slots, future: [] };
++}
++export function move(t: Timeline, redo: boolean): Timeline {
++  if (redo)
++    return t.future.length
++      ? {
++          past: [...t.past, t.now],
++          now: t.future[0],
++          future: t.future.slice(1),
++        }
++      : t;
++  return t.past.length
++    ? {
++        past: t.past.slice(0, -1),
++        now: t.past.at(-1)!,
++        future: [t.now, ...t.future],
++      }
++    : t;
++}
++export function uniqueCopy(projects: ProjectsMap, name: string) {
++  const base = name + " · recovered";
++  let dest = base;
++  for (let n = 2; dest in projects; n++) dest = base + " (" + n + ")";
++  return dest;
++}
++export function artwork(slots: SlotInputData[], back?: ImageData | null) {
++  const entries = new Map<string, ImageData>();
++  function add(i: ImageData | null) {
++    if (i)
++      entries.set(
++        "id" in i ? "g:" + i.id : "uri" in i ? "s:" + i.uri : "l:" + i.hash,
++        i,
++      );
++  }
++  for (const s of slots) {
++    add(s.front);
++    add(s.back ?? back ?? null);
++  }
++  return [...entries.values()];
++}
++export type Revision = {
++  name: string;
++  when: number;
++  kind: "Draft" | "Saved" | "Previous" | "Deleted" | "Checkpoint";
++  count: number;
++  foil: number;
++  id: string;
++};
++let db: ReturnType<typeof createStore> | undefined;
++const vault = () => (db ??= createStore("foil-recovery-1", "versions"));
++export const readVersion = (r: Revision) =>
++  get<ProjectData>(JSON.stringify(r), vault());
++export async function revisions() {
++  return (await keys<string>(vault()))
++    .map((k) => JSON.parse(k) as Revision)
++    .sort((a, b) => b.when - a.when);
++}
++export const removeVersion = (r: Revision) => del(JSON.stringify(r), vault());
++export function trim(rows: Revision[], current: Revision) {
++  const drafts = current.kind === "Draft";
++  let retained = 0;
++  return rows
++    .filter((r) => r.name === current.name && (r.kind === "Draft") === drafts)
++    .filter((r) => {
++      if (drafts && r.id === current.id && r.when !== current.when) return true;
++      return ++retained > (drafts ? 5 : limit);
++    });
++}
++let chain = Promise.resolve();
++export function checkpoint(
++  name: string,
++  project: ProjectData,
++  kind: Revision["kind"],
++  id = nanoid(),
++) {
++  const r: Revision = {
++    name,
++    kind,
++    id,
++    when: Date.now(),
++    count: project.slots.length,
++    foil: project.slots.filter((s) => s.isFoil).length,
++  };
++  const work = chain.then(async () => {
++    const list = await revisions();
++    const last = list.find((v) => v.name === name && v.kind !== "Draft");
++    if (last && (kind === "Previous" || kind === "Saved")) {
++      const prior = await readVersion(last);
++      if (
++        prior &&
++        fingerprint(prior.slots) === fingerprint(project.slots) &&
++        JSON.stringify([prior.printLog, prior.library]) ===
++          JSON.stringify([project.printLog, project.library])
++      )
++        return;
++    }
++    await set(JSON.stringify(r), project, vault());
++    const stale = trim([r, ...list], r);
++    if (stale.length)
++      await delMany(
++        stale.map((v) => JSON.stringify(v)),
++        vault(),
++      );
++  });
++  chain = work.catch(() => {});
++  return work;
++}
++export function clearDraft(id: string) {
++  const work = chain.then(async () => {
++    const drafts = (await revisions()).filter(
++      (v) => v.kind === "Draft" && v.id === id,
++    );
++    if (drafts.length)
++      await delMany(
++        drafts.map((v) => JSON.stringify(v)),
++        vault(),
++      );
++  });
++  chain = work.catch(() => {});
++  return work;
++}
 diff --git a/src/utils/separate-sheets.test.ts b/src/utils/separate-sheets.test.ts
 new file mode 100644
 index 0000000..ecfcea9
@@ -9341,12 +10439,15 @@ index 0000000..8de54a0
 +  };
 +}
 diff --git a/src/utils/transfer/build-bundle.ts b/src/utils/transfer/build-bundle.ts
-index cc31678..ff78af4 100644
+index cc31678..14511da 100644
 --- a/src/utils/transfer/build-bundle.ts
 +++ b/src/utils/transfer/build-bundle.ts
-@@ -44,7 +44,12 @@ export type BundlePresetInput = {
+@@ -42,9 +42,14 @@ export type BundlePresetInput = {
+     | null;
+ };
  
- export type BundleProjectInput = {
+-export type BundleProjectInput = {
++export type BundleProjectInput = Pick<BundleProject, "library" | "printLog"> & {
    name: string;
 -  slots: { front: string | null; back: string | null }[];
 +  slots: {
@@ -9358,11 +10459,20 @@ index cc31678..ff78af4 100644
  };
  
  export type BuildBundleInput = {
+@@ -120,6 +125,8 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
+   const projects: BundleProject[] = (input.projects ?? []).map((project) => ({
+     name: project.name,
+     slots: project.slots,
++    library: project.library,
++    printLog: project.printLog,
+   }));
+ 
+   const manifest: BundleManifest = {
 diff --git a/src/utils/transfer/schema.ts b/src/utils/transfer/schema.ts
-index e15b181..fa51715 100644
+index e15b181..1cd15b7 100644
 --- a/src/utils/transfer/schema.ts
 +++ b/src/utils/transfer/schema.ts
-@@ -80,6 +80,19 @@ export const BundlePresetSchema = zod.object({
+@@ -80,13 +80,58 @@ export const BundlePresetSchema = zod.object({
  export type BundlePreset = zod.infer<typeof BundlePresetSchema>;
  
  export const BundleSlotSchema = zod.object({
@@ -9381,6 +10491,45 @@ index e15b181..fa51715 100644
 +  isFoil: zod.boolean().optional(),
    front: zod.string().nullable(),
    back: zod.string().nullable(),
+ });
+ 
+ export type BundleSlot = zod.infer<typeof BundleSlotSchema>;
+ 
++const printed = zod.object({
++  name: zod.string(),
++  identity: zod.string(),
++  art: zod.string(),
++  foil: zod.boolean(),
++  when: zod.number().optional(),
++  version: zod.string(),
++});
++const owned = zod.array(printed);
++const log = zod.object({
++  owned,
++  events: zod.array(
++    zod.object({
++      when: zod.number(),
++      kind: zod.enum(["PDF", "Printed", "Removed", "Undo"]),
++      cards: owned,
++      removed: owned,
++      mode: zod.string().optional(),
++      pages: zod.number().optional(),
++    }),
++  ),
++  undo: zod.object({ owned, printed: zod.number().optional() }).optional(),
++});
+ export const BundleProjectSchema = zod.object({
++  printLog: log.optional(),
++  library: zod
++    .object({
++      favorite: zod.boolean().optional(),
++      folder: zod.string().optional(),
++      archived: zod.boolean().optional(),
++      printed: zod.number().optional(),
++    })
++    .optional(),
+   name: zod.string().min(1),
+   slots: zod.array(BundleSlotSchema),
  });
 diff --git a/vite.config.ts b/vite.config.ts
 index e635594..17d236e 100644

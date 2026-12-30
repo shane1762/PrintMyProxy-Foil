@@ -1,10 +1,22 @@
-# Print My Proxy · Foil Edition 2.4
+# Print My Proxy · Foil Edition 2.5
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Recovery and offline access
+
+**Recovery** keeps local drafts separate from saved projects. Card edits autosave after 650 ms of inactivity. Use Save to update the library and make a project available for sync and queue changes. Clearing a deck keeps its preceding draft. Draft recording pauses after image failures. Check the recovery indicator before closing.
+
+Use Ctrl+Z and Ctrl+Y or the Recovery buttons for up to 50 card edits within the editor session. The history covers slot contents, artwork swaps, order, backs and finishes. Settings, image processing and library operations are outside editor undo.
+
+Use **Save checkpoint** before an experiment. Versions include project saves, earlier deck states, sync changes and deleted decks. Keep up to 20 versions and five drafts per project name. **Restore copy** creates a new library entry without overwriting an open deck. History starts with this release. Versions share the image cache.
+
+**Offline artwork** checks the editor, a project or the library. Use **Prepare offline** while connected, then verify the count. Archidekt updates, new artwork searches and missing downloads still require internet. Clearing local app storage can remove the cache and recovery data.
+
+Use **ZIP backup** to export saved projects, print records, folders, presets, layout and available artwork. Save edits and prepare all projects offline first. Restore from a trusted ZIP to import numbered copies of existing names. The ZIP excludes sign-in data, recovery history, local queue selections, artwork preferences and ET-8550 profiles.
 
 ## Deck accessories
 
@@ -98,7 +110,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 2.4 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 2.5 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
