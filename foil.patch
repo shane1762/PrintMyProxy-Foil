@@ -218,6 +218,630 @@ index f14587c..7122b13 100644
          </form>
        </VStack>
      </VStack>
+diff --git a/src/components/Header/Accessories.tsx b/src/components/Header/Accessories.tsx
+new file mode 100644
+index 0000000..6f451c6
+--- /dev/null
++++ b/src/components/Header/Accessories.tsx
+@@ -0,0 +1,618 @@
++import { Button, HStack, Stack, Text, Input, Box } from "@chakra-ui/react";
++import { useQueryClient } from "@tanstack/react-query";
++import { useContext, useState, useEffect, useRef } from "react";
++
++import {
++  DialogRoot,
++  DialogContent,
++  DialogHeader,
++  DialogTitle,
++  DialogBody,
++  DialogCloseTrigger,
++  DialogFooter,
++} from "@/components/ui/dialog";
++
++import { ImagesContext, type ProjectData } from "@/context/ImagesContext";
++import {
++  getQueryDataForImage,
++  getQueryKeyForImage,
++  type ImageQueryData,
++} from "@/queries/images";
++import { useSettingsStore } from "@/store/settingsStore";
++import {
++  makeSlots,
++  scan,
++  searchTokens,
++  type Accessory,
++} from "@/utils/accessories";
++import { useArt } from "@/utils/artwork";
++import { labelCanvas, saveLabels } from "@/utils/box-label";
++import { getImageName } from "@/utils/change-print-queue";
++
++import {
++  MpcFillPrintings,
++  type MpcFillFilters,
++} from "../Preview/Card/MpcFillPrintings";
++import { appendAccessories } from "./PrintQueue";
++
++function Labels({ deck }: { deck: string }) {
++  const { sortedSlots } = useContext(ImagesContext);
++  const cards = sortedSlots.filter((s) => s.front);
++  const leaders = cards.filter((s) => s.source?.commander);
++  const [id, choose] = useState((leaders[0] ?? cards[0])?.id);
++  const [title, rename] = useState(deck);
++  const [subtitle, describe] = useState(
++    [...new Set(leaders.map((l) => l.source!.name))].join(" & "),
++  );
++  const [width, w] = useState(66),
++    [height, h] = useState(35),
++    [qty, q] = useState(1),
++    [focus, move] = useState(32);
++  const [error, say] = useState(""),
++    [busy, wait] = useState(false);
++  const card = cards.find((s) => s.id === id);
++  const [image, set] = useState<ImageBitmap>();
++  const ref = useRef<HTMLDivElement>(null);
++  const client = useQueryClient(),
++    settings = useSettingsStore((s) => s.settings);
++  const valid =
++    width >= 25 &&
++    width <= 180 &&
++    height >= 12 &&
++    height <= 100 &&
++    qty >= 1 &&
++    qty <= 50 &&
++    Number.isInteger(qty) &&
++    !!title.trim();
++  useEffect(() => {
++    const front = card?.front;
++    set(undefined);
++    if (!front) return;
++    let stop = false,
++      bmp: ImageBitmap | undefined;
++    const data = client.getQueryData<ImageQueryData>(
++      getQueryKeyForImage(front),
++    );
++    void (async () => {
++      try {
++        const result =
++          data ??
++          (await client.fetchQuery(getQueryDataForImage(front, settings)));
++        bmp = await createImageBitmap(result.data);
++        if (stop) bmp.close();
++        else set(bmp);
++      } catch {
++        if (!stop) say("Could not load this artwork. Choose another card.");
++      }
++    })();
++    return () => {
++      stop = true;
++      bmp?.close();
++    };
++  }, [card?.front, settings, client]);
++  useEffect(() => {
++    const host = ref.current;
++    if (!host) return;
++    host.replaceChildren();
++    if (!image || !valid) return;
++    const identity = [
++      ...new Set(leaders.flatMap((s) => s.source?.commander ?? [])),
++    ];
++    const canvas = labelCanvas(
++      image,
++      title,
++      subtitle,
++      identity,
++      width,
++      height,
++      focus,
++    );
++    canvas.style.cssText =
++      "max-width:100%;max-height:260px;width:auto;height:auto";
++    host.append(canvas);
++  }, [image, width, height, title, subtitle, focus, valid, sortedSlots]);
++  async function save() {
++    const c = ref.current?.querySelector("canvas");
++    if (!c) return;
++    wait(true);
++    say("");
++    try {
++      await saveLabels(c, settings, width, height, qty);
++    } catch (e) {
++      say(e instanceof Error ? e.message : "Unable to save labels.");
++    } finally {
++      wait(false);
++    }
++  }
++  return (
++    <Stack gap="3" pb="5">
++      <Box
++        ref={ref}
++        display="flex"
++        justifyContent="center"
++        bg="bg.muted"
++        p="3"
++        rounded="md"
++      />
++      <label>
++        Artwork　
++        <select
++          style={{ maxWidth: "75%" }}
++          value={id}
++          onChange={(e) => {
++            say("");
++            choose(e.target.value);
++          }}
++        >
++          {cards.map((s, i) => (
++            <option key={s.id} value={s.id}>
++              {i + 1}. {s.source?.name ?? getImageName(s.front!)}
++              {s.source?.commander ? " ★" : ""}
++            </option>
++          ))}
++        </select>
++      </label>
++      <HStack>
++        Vertical crop
++        <input
++          type="range"
++          aria-label="Vertical crop"
++          value={focus}
++          min={0}
++          max={100}
++          onChange={(e) => move(+e.target.value)}
++        />
++      </HStack>
++      <HStack>
++        <label>
++          Deck name
++          <Input
++            value={title}
++            maxLength={80}
++            onChange={(e) => rename(e.target.value)}
++          />
++        </label>
++        <label>
++          Commander or subtitle
++          <Input
++            value={subtitle}
++            maxLength={110}
++            onChange={(e) => describe(e.target.value)}
++          />
++        </label>
++      </HStack>
++      <HStack wrap="wrap">
++        <Button
++          size="xs"
++          variant="outline"
++          onClick={() => {
++            w(66);
++            h(35);
++          }}
++        >
++          Front · 66 × 35
++        </Button>
++        <Button
++          size="xs"
++          variant="outline"
++          onClick={() => {
++            w(75);
++            h(20);
++          }}
++        >
++          Spine · 75 × 20
++        </Button>
++      </HStack>
++      <HStack>
++        <label>
++          Width (mm)
++          <Input
++            type="number"
++            value={width || ""}
++            onChange={(e) => w(+e.target.value)}
++          />
++        </label>
++        <label>
++          Height (mm)
++          <Input
++            type="number"
++            value={height || ""}
++            onChange={(e) => h(+e.target.value)}
++          />
++        </label>
++        <label>
++          Copies
++          <Input
++            type="number"
++            value={qty || ""}
++            onChange={(e) => q(+e.target.value)}
++          />
++        </label>
++      </HStack>
++      <Text fontSize="sm">
++        {valid
++          ? "Measure your box first. Print at actual size on " +
++            settings.pageWidth +
++            " × " +
++            settings.pageHeight +
++            " " +
++            settings.unit +
++            " paper."
++          : "Enter a deck name, width 25–180 mm, height 12–100 mm and 1–50 copies."}
++      </Text>
++      {error && <Text color="fg.error">{error}</Text>}
++      <Button disabled={!image || !valid || busy} loading={busy} onClick={save}>
++        Save label PDF
++      </Button>
++    </Stack>
++  );
++}
++
++function Panel() {
++  const { sortedSlots, activeProjectName, isRendering } =
++    useContext(ImagesContext);
++  const deck =
++    activeProjectName ||
++    sortedSlots.find((s) => s.source)?.source?.title ||
++    "My deck";
++  const [labels, tab] = useState(false),
++    [rows, set] = useState<Accessory[]>([]),
++    [busy, wait] = useState(true);
++  const [note, say] = useState(""),
++    [message, report] = useState(""),
++    [done, finish] = useState(false);
++  const [term, search] = useState(""),
++    [results, found] = useState<Accessory[]>([]);
++  const [pick, edit] = useState<Accessory>();
++  const [filters, filter] = useState<MpcFillFilters>({
++    sourceId: null,
++    fuzzySearch: false,
++  });
++  const [initial] = useState(sortedSlots);
++  const controller = useRef(new AbortController());
++  const client = useQueryClient();
++  const official = useArt((s) => s.official);
++  const settings = useSettingsStore((s) => s.settings);
++  useEffect(() => {
++    const c = new AbortController();
++    controller.current = c;
++    scan(initial, c.signal)
++      .then((result) => {
++        if (c.signal.aborted) return;
++        set(result.rows);
++        say(
++          result.rows.length +
++            " related entries · " +
++            result.skipped +
++            " cards without matching data",
++        );
++      })
++      .catch((e) => {
++        if (!c.signal.aborted) say(e.message || "Scan failed. Try again.");
++      })
++      .finally(() => {
++        if (!c.signal.aborted) wait(false);
++      });
++    return () => c.abort();
++  }, [initial]);
++  function change(r: Accessory, patch: Partial<Accessory>) {
++    set((old) => old.map((a) => (a.key === r.key ? { ...a, ...patch } : a)));
++    report("");
++  }
++  async function lookup() {
++    wait(true);
++    found([]);
++    report("");
++    try {
++      const list = await searchTokens(term.trim(), controller.current.signal);
++      found(list);
++      if (!list.length) report("No matching accessories found.");
++    } catch {
++      report("Search failed. Try again.");
++    } finally {
++      wait(false);
++    }
++  }
++  function queue() {
++    try {
++      const slots = makeSlots(rows);
++      const store = useSettingsStore.getState();
++      const base = deck + " · Accessories";
++      let name = base;
++      for (let i = 2; name in store.projects; i++) name = base + " (" + i + ")";
++      const project: ProjectData = {
++        slots,
++        library: { folder: "Accessories" },
++      };
++      store.importProjects({ [name]: project });
++      finish(true);
++      try {
++        appendAccessories(name, project);
++        report(
++          "Queued " +
++            slots.length +
++            " copies in " +
++            name +
++            ". Open Decks → Library → Print queue.",
++        );
++      } catch {
++        report("Saved " + name + ". Add it manually in the print queue.");
++      }
++    } catch (e) {
++      report(e instanceof Error ? e.message : "Could not queue accessories.");
++    }
++  }
++  const total = rows.reduce((n, r) => n + r.qty, 0);
++  const match = pick?.swap ??
++    pick?.front ?? { name: pick?.name ?? "", uri: "" };
++  if (pick)
++    return (
++      <>
++        <DialogHeader>
++          <Stack>
++            <DialogTitle>{pick.name} · MPCFill</DialogTitle>
++            <Button variant="outline" size="sm" onClick={() => edit(undefined)}>
++              Back to accessories
++            </Button>
++          </Stack>
++        </DialogHeader>
++        <DialogBody>
++          <MpcFillPrintings
++            initialQuery={"t:" + pick.name}
++            image={{ ...match, uuid: pick.key }}
++            targets={[{ ...match, uuid: pick.key }]}
++            filters={filters}
++            onFiltersChange={filter}
++            onSelect={async (data) => {
++              await client.fetchQuery(
++                getQueryDataForImage({ ...data, uuid: pick.key }, settings),
++              );
++              if (rows.some((r) => r.key === pick.key))
++                change(pick, { swap: data });
++              else {
++                set([{ ...pick, swap: data }, ...rows]);
++                search("");
++                found([]);
++                report("");
++              }
++              edit(undefined);
++            }}
++          />
++        </DialogBody>
++      </>
++    );
++  return (
++    <>
++      <DialogHeader>
++        <Stack pr="6">
++          <DialogTitle>Deck accessories · {deck}</DialogTitle>
++          <HStack>
++            <Button
++              size="sm"
++              variant={labels ? "outline" : "solid"}
++              onClick={() => tab(false)}
++            >
++              Tokens &amp; emblems
++            </Button>
++            <Button
++              size="sm"
++              variant={labels ? "solid" : "outline"}
++              onClick={() => tab(true)}
++            >
++              Box labels
++            </Button>
++          </HStack>
++        </Stack>
++      </DialogHeader>
++      <DialogBody>
++        {!initial.some((s) => s.front) ? (
++          <Text>Open a deck to scan its cards or create a label.</Text>
++        ) : (
++          <>
++            <div hidden={!labels}>{labels && <Labels deck={deck} />}</div>
++            {!labels && (
++              <Stack gap="3" pb="3">
++                <Text fontSize="sm" fontWeight="medium">
++                  {busy ? "Checking Scryfall…" : note}
++                </Text>
++                <Text color="fg.muted" fontSize="sm">
++                  Review the list. Scryfall links can be incomplete. Start with
++                  one per producer copy (up to ten), or one per emblem or
++                  helper. Set zero to skip. Saving creates a separate project
++                  each time.
++                </Text>
++                {!done && (
++                  <>
++                    <HStack>
++                      <Input
++                        placeholder="Find a missing token or emblem"
++                        value={term}
++                        onChange={(e) => search(e.target.value)}
++                        onKeyDown={(e) => {
++                          if (e.key === "Enter" && term.trim() && !busy)
++                            void lookup();
++                        }}
++                      />
++                      <Button
++                        variant="outline"
++                        disabled={busy || !term.trim()}
++                        onClick={lookup}
++                      >
++                        Find
++                      </Button>
++                      {!official && (
++                        <Button
++                          disabled={busy || !term.trim()}
++                          variant="outline"
++                          onClick={() =>
++                            edit({
++                              name: term.trim(),
++                              key: "manual-" + crypto.randomUUID(),
++                              kind: "Token",
++                              description: "",
++                              sources: ["Manual"],
++                              qty: 1,
++                              foil: false,
++                            })
++                          }
++                        >
++                          Search MPCFill
++                        </Button>
++                      )}
++                    </HStack>
++                    {results.map((r) => (
++                      <HStack key={r.key}>
++                        <Text flex="1" fontSize="sm">
++                          {r.name} · {r.description}
++                        </Text>
++                        <Button
++                          size="xs"
++                          disabled={rows.some((a) => a.key === r.key)}
++                          onClick={() => {
++                            set([r, ...rows]);
++                            found([]);
++                            search("");
++                          }}
++                        >
++                          Include
++                        </Button>
++                      </HStack>
++                    ))}
++                  </>
++                )}
++                {rows.map((r) => (
++                  <HStack key={r.key} borderTopWidth="1px" pt="3" gap="4">
++                    {(r.swap || r.front) && (
++                      <img
++                        loading="lazy"
++                        alt={r.name}
++                        style={{ width: 76 }}
++                        src={
++                          r.swap
++                            ? "https://img.mpcautofill.com/" +
++                              encodeURIComponent(r.swap.id) +
++                              "-small-google_drive"
++                            : r.front?.uri
++                        }
++                      />
++                    )}
++                    <Stack flex="1" gap="1">
++                      <Text fontWeight="bold">
++                        {r.name} · {r.kind}
++                      </Text>
++                      <Text fontSize="sm">{r.description}</Text>
++                      <Text fontSize="xs" color="fg.muted">
++                        {r.sources.join(", ")}
++                      </Text>
++                      {r.swap && <Text fontSize="xs">{r.swap.name}</Text>}
++                      {!done && (
++                        <HStack wrap="wrap">
++                          {!official && (
++                            <Button
++                              size="xs"
++                              variant="outline"
++                              onClick={() => edit(r)}
++                            >
++                              MPCFill
++                            </Button>
++                          )}
++                          {r.swap && r.front && (
++                            <Button
++                              size="xs"
++                              variant="ghost"
++                              onClick={() => change(r, { swap: undefined })}
++                            >
++                              Restore original
++                            </Button>
++                          )}
++                          {!r.front && !r.swap && (
++                            <Text fontSize="xs">
++                              Missing art · choose another image or skip
++                            </Text>
++                          )}
++                        </HStack>
++                      )}
++                    </Stack>
++                    <Stack>
++                      <label>
++                        Copies
++                        <Input
++                          width="20"
++                          display="block"
++                          type="number"
++                          min={0}
++                          max={99}
++                          disabled={done}
++                          aria-label={r.name + " copies"}
++                          value={r.qty}
++                          onChange={(e) =>
++                            change(r, { qty: Number(e.target.value) })
++                          }
++                        />
++                      </label>
++                      <label>
++                        <input
++                          type="checkbox"
++                          disabled={done}
++                          checked={r.foil}
++                          onChange={(e) =>
++                            change(r, { foil: e.target.checked })
++                          }
++                        />{" "}
++                        Foil
++                      </label>
++                    </Stack>
++                  </HStack>
++                ))}
++              </Stack>
++            )}
++          </>
++        )}
++      </DialogBody>
++      {!labels && (
++        <DialogFooter>
++          <Stack width="full">
++            {official && (
++              <Text fontSize="xs">
++                Official only is on. Turn it off in Artwork to use MPCFill.
++              </Text>
++            )}
++            {message && <Text role="status">{message}</Text>}
++            {!done && (
++              <HStack justify="space-between">
++                <Text>{total} copies</Text>
++                <Button
++                  disabled={busy || isRendering || !total}
++                  onClick={queue}
++                >
++                  Add to print queue
++                </Button>
++              </HStack>
++            )}
++          </Stack>
++        </DialogFooter>
++      )}
++    </>
++  );
++}
++export function Accessories() {
++  const [open, show] = useState(false);
++  return (
++    <>
++      <Button variant="ghost" size="sm" onClick={() => show(true)}>
++        Accessories
++      </Button>
++      <DialogRoot
++        open={open}
++        onOpenChange={(e) => show(e.open)}
++        size="xl"
++        scrollBehavior="inside"
++      >
++        <DialogContent>
++          {open && <Panel />}
++          <DialogCloseTrigger />
++        </DialogContent>
++      </DialogRoot>
++    </>
++  );
++}
 diff --git a/src/components/Header/AccountDecks.tsx b/src/components/Header/AccountDecks.tsx
 new file mode 100644
 index 0000000..4eccc89
@@ -1408,16 +2032,17 @@ index 0000000..997a940
 +  );
 +}
 diff --git a/src/components/Header/Header.tsx b/src/components/Header/Header.tsx
-index 9a58612..413b8aa 100644
+index 9a58612..4640dfe 100644
 --- a/src/components/Header/Header.tsx
 +++ b/src/components/Header/Header.tsx
-@@ -2,9 +2,13 @@ import { Box, Center, HStack } from "@chakra-ui/react";
+@@ -2,9 +2,14 @@ import { Box, Center, HStack } from "@chakra-ui/react";
  
  import { InstallAppButton } from "@/components/InstallApp/InstallAppButton";
  
 -import { TITLE_BAR_ID, windowFrame } from "@/desktop/window";
 +import { FOIL_DESKTOP, TITLE_BAR_ID, windowFrame } from "@/desktop/window";
  
++import { Accessories } from "./Accessories";
 +import { Artwork } from "./Artwork";
  import { CommunityBanner } from "./CommunityBanner";
 +import { DeckChecks } from "./DeckChecks";
@@ -1426,12 +2051,13 @@ index 9a58612..413b8aa 100644
  import { SocialLinks } from "./SocialLinks";
  import { UpdateButton } from "./UpdateButton";
  import { WindowControls } from "./WindowControls";
-@@ -61,6 +65,10 @@ export const Header = () => {
+@@ -61,6 +66,11 @@ export const Header = () => {
          </Box>
          <HStack gap={{ base: "1", md: "2" }}>
            <InstallAppButton />
 +          {FOIL_DESKTOP && <DeckChecks />}
 +          {FOIL_DESKTOP && <Artwork />}
++          {FOIL_DESKTOP && <Accessories />}
 +          {FOIL_DESKTOP && <Printer />}
 +          {FOIL_DESKTOP && <PrintCenter />}
            <UpdateButton />
@@ -2364,10 +2990,10 @@ index 0000000..babad3a
 +}
 diff --git a/src/components/Header/PrintQueue.tsx b/src/components/Header/PrintQueue.tsx
 new file mode 100644
-index 0000000..0bc1a4b
+index 0000000..e86b7b7
 --- /dev/null
 +++ b/src/components/Header/PrintQueue.tsx
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,495 @@
 +import { Button, HStack, Text, Badge, Input } from "@chakra-ui/react";
 +import { useContext, useState, useMemo, useRef, useEffect } from "react";
 +
@@ -2398,6 +3024,17 @@ index 0000000..0bc1a4b
 +  } catch {
 +    return [];
 +  }
++}
++export function appendAccessories(
++  name: string,
++  project: import("@/context/ImagesContext").ProjectData,
++) {
++  const keys = queueDecks({ [name]: project }, null)[0].rows.map((r) => r.key);
++  localStorage.setItem(
++    storage,
++    JSON.stringify([...new Set([...saved(), ...keys])]),
++  );
++  localStorage.removeItem(storage + ".time");
 +}
 +export function PrintQueue({ all }: { all: boolean }) {
 +  const {
@@ -3558,7 +4195,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..c15e6c6 100644
+index 5484f0b..b9209c7 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -3600,7 +4237,7 @@ index 5484f0b..c15e6c6 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 2.3 · Updates"}
++            : "Foil 2.4 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -5729,6 +6366,325 @@ index 0780bd6..27471dd 100644
              },
              activeProjectName: name,
            })),
+diff --git a/src/utils/accessories.test.ts b/src/utils/accessories.test.ts
+new file mode 100644
+index 0000000..dce4d39
+--- /dev/null
++++ b/src/utils/accessories.test.ts
+@@ -0,0 +1,131 @@
++import { it, expect } from "vitest";
++
++import {
++  printing,
++  relations,
++  suggestions,
++  makeSlots,
++  type Print,
++} from "./accessories";
++import { queueDecks, compose } from "./print-queue";
++
++const treasure = {
++  name: "Treasure",
++  id: "t",
++  component: "token",
++  type_line: "Token Artifact — Treasure",
++};
++const emblem = {
++  name: "Vraska",
++  id: "e",
++  component: "combo_piece",
++  type_line: "Emblem — Vraska",
++};
++const ring = {
++  name: "The Ring",
++  id: "r",
++  component: "combo_piece",
++  type_line: "Card",
++};
++const cards: Print[] = [
++  {
++    name: "Creator",
++    id: "1",
++    all_parts: [
++      treasure,
++      emblem,
++      ring,
++      { name: "Ignore", id: "x", component: "meld_part" },
++    ],
++  },
++  { name: "Second", id: "2", all_parts: [treasure, emblem] },
++];
++const links = relations(
++  cards,
++  new Map([
++    ["1", 2],
++    ["2", 1],
++  ]),
++);
++const rows = suggestions(links, [
++  { ...treasure, image_uris: { png: "test.png" } },
++  { ...emblem, image_uris: { png: "e.png" } },
++]);
++it("uses the linked printing after an artwork swap", () => {
++  expect(
++    printing({
++      source: {
++        name: "A",
++        deck: "A",
++        title: "A",
++        oracle: "a",
++        entry: "b",
++        printing: "c",
++      },
++      front: { id: "mpc", name: "B" },
++      back: null,
++    }),
++  ).toBe("c");
++});
++it("recovers a printing from Scryfall front URLs", () => {
++  const id = "d3f1b4e2-5555-4411-8888-543123456789";
++  expect(
++    printing({
++      front: {
++        name: "Card",
++        uri: "https://cards.scryfall.io/png/front/d/3/" + id + ".png?1",
++      },
++      back: null,
++    }),
++  ).toBe(id);
++});
++it("groups producers without adding unrelated parts or extra emblems", () => {
++  expect(rows.map((r) => [r.kind, r.qty])).toEqual([
++    ["Helper", 1],
++    ["Token", 3],
++    ["Emblem", 1],
++  ]);
++  expect(rows[1].sources).toEqual(["Creator", "Second"]);
++});
++it("preserves distinct rules variants while merging equivalent artwork", () => {
++  const alternates = [
++    treasure,
++    { ...treasure, id: "t2" },
++    { ...treasure, id: "t3" },
++  ];
++  const related = relations(
++    [{ name: "Producer", id: "1", all_parts: alternates }],
++    new Map(),
++  );
++  expect(
++    suggestions(
++      related,
++      alternates.map((c, i) => ({ ...c, oracle_id: i === 2 ? "b" : "a" })),
++    ),
++  ).toHaveLength(2);
++});
++it("prevents exporting missing images and invalid quantities", () => {
++  expect(() => makeSlots(rows)).toThrow(/artwork/);
++  for (const qty of [-1, 1.5, 100, NaN])
++    expect(() => makeSlots([{ ...rows[1], qty }])).toThrow(/copies/);
++  expect(() => makeSlots([{ ...rows[0], qty: 0 }])).toThrow(/at least/);
++});
++it("keeps existing queue selections alongside the new foil tokens", () => {
++  const swap = { id: "custom", name: "Custom", query: "t:treasure" };
++  const slots = makeSlots([
++    { ...rows[0], qty: 0 },
++    { ...rows[1], foil: true, swap },
++  ]);
++  const projects = {
++    deck: { slots: makeSlots([rows[2]]) },
++    accessories: { slots },
++  };
++  const decks = queueDecks(projects, null);
++  const job = compose(
++    decks,
++    new Set(decks.flatMap((d) => d.rows.map((r) => r.key))),
++  );
++  expect(job.slots.map((s) => s.isFoil)).toEqual([false, true, true, true]);
++  expect(job.slots[1].front).toMatchObject(swap);
++  expect(job.slots.every((s) => !s.source)).toBe(true);
++});
+diff --git a/src/utils/accessories.ts b/src/utils/accessories.ts
+new file mode 100644
+index 0000000..bc6b552
+--- /dev/null
++++ b/src/utils/accessories.ts
+@@ -0,0 +1,176 @@
++import type {
++  SlotInputData,
++  GoogleImageData,
++  ScryfallImageData,
++} from "@/context/ImagesContext";
++import { scryfallClient } from "@/queries/scryfallClient";
++
++type Part = { id: string; name: string; component: string; type_line?: string };
++type Face = { name: string; image_uris?: { png?: string } };
++export type Print = Face & {
++  id: string;
++  oracle_id?: string;
++  type_line?: string;
++  layout?: string;
++  all_parts?: Part[];
++  card_faces?: Face[];
++  power?: string;
++  toughness?: string;
++  oracle_text?: string;
++};
++type Link = { part: Part; sources: Set<string>; count: number };
++export type Accessory = {
++  key: string;
++  name: string;
++  kind: string;
++  description: string;
++  sources: string[];
++  qty: number;
++  foil: boolean;
++  front?: ScryfallImageData;
++  back?: ScryfallImageData;
++  swap?: GoogleImageData;
++};
++export function printing(s: SlotInputData) {
++  return (
++    s.source?.printing ||
++    (s.front && "uri" in s.front
++      ? s.front.uri.match(/\/([a-f0-9-]{36})\.(?:jpg|png)/i)?.[1]
++      : undefined)
++  );
++}
++export function relations(cards: Print[], copies: Map<string, number>) {
++  const links = new Map<string, Link>();
++  for (const card of cards)
++    for (const part of card.all_parts ?? []) {
++      if (!part.id || part.id === card.id) continue;
++      if (
++        part.component !== "token" &&
++        !/^(?:Emblem|Token|Dungeon|Card Reminder)\b/i.test(
++          part.type_line ?? "",
++        ) &&
++        !/^(?:The Ring|The Monarch|The Initiative|Day \/\/ Night|City's Blessing)$/i.test(
++          part.name,
++        )
++      )
++        continue;
++      let l = links.get(part.id);
++      if (!l) {
++        l = { part, sources: new Set(), count: 0 };
++        links.set(part.id, l);
++      }
++      l.sources.add(card.name);
++      l.count += copies.get(card.id) ?? 1;
++    }
++  return links;
++}
++export function suggestions(links: Map<string, Link>, prints: Print[]) {
++  const byID = new Map(prints.map((c) => [c.id, c]));
++  const rows = new Map<string, Accessory>();
++  for (const [id, { part, sources, count }] of links) {
++    const c = byID.get(id);
++    const line = c?.type_line || part.type_line || "";
++    const kind =
++      /emblem/i.test(line) || c?.layout === "emblem"
++        ? "Emblem"
++        : /token/i.test(line) || part.component === "token"
++          ? "Token"
++          : "Helper";
++    const name = c?.name || part.name;
++    const key = [c?.oracle_id || id, c?.card_faces?.[1]?.name].join("/");
++    const old = rows.get(key);
++    const face = (f?: Face) =>
++      f?.image_uris?.png ? { name: f.name, uri: f.image_uris.png } : undefined;
++    const front = face(c) ?? face(c?.card_faces?.[0]);
++    const back = face(c?.card_faces?.[1]);
++    const qty = kind === "Token" ? Math.min(10, (old?.qty ?? 0) + count) : 1;
++    rows.set(key, {
++      key,
++      name,
++      kind,
++      description: [
++        line,
++        c?.power != null ? c.power + "/" + c.toughness : "",
++        c?.oracle_text,
++      ]
++        .filter(Boolean)
++        .join(" · "),
++      qty,
++      foil: false,
++      sources: [...new Set([...(old?.sources ?? []), ...sources])],
++      front: old?.front ?? front,
++      back: old?.back ?? back,
++    });
++  }
++  return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name));
++}
++async function collection(ids: string[], signal: AbortSignal) {
++  const cards: Print[] = [];
++  for (let i = 0; i < ids.length; i += 75) {
++    signal.throwIfAborted();
++    const r = await scryfallClient.post(
++      "https://api.scryfall.com/cards/collection",
++      { identifiers: ids.slice(i, i + 75).map((id) => ({ id })) },
++      { signal },
++    );
++    if (!r.ok) throw Error("Scryfall lookup failed. Please retry.");
++    cards.push(...(await r.json()).data);
++  }
++  return cards;
++}
++export async function scan(slots: SlotInputData[], signal: AbortSignal) {
++  const counts = new Map<string, number>();
++  let skipped = 0;
++  for (const s of slots) {
++    const id = printing(s);
++    if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
++    else if (s.front) skipped++;
++  }
++  const cards = await collection([...counts.keys()], signal);
++  const found = new Set(cards.map((c) => c.id));
++  for (const [id, n] of counts) if (!found.has(id)) skipped += n;
++  const links = relations(cards, counts);
++  const prints = await collection([...links.keys()], signal);
++  return { rows: suggestions(links, prints), skipped };
++}
++export async function searchTokens(name: string, signal: AbortSignal) {
++  const q = "(t:token or t:emblem or t:dungeon) " + name.replace(/["()]/g, "");
++  const response = await scryfallClient.get(
++    "https://api.scryfall.com/cards/search?" +
++      new URLSearchParams({ q, unique: "cards" }),
++    { signal },
++  );
++  if (response.status === 404) return [];
++  if (!response.ok) throw Error("Search unavailable. Please retry.");
++  const cards: Print[] = (await response.json()).data;
++  return suggestions(
++    new Map(
++      cards.map((c) => [
++        c.id,
++        {
++          part: { ...c, component: "manual" },
++          sources: new Set(["Manual"]),
++          count: 1,
++        },
++      ]),
++    ),
++    cards,
++  );
++}
++export function makeSlots(rows: Accessory[]) {
++  const slots: SlotInputData[] = [];
++  for (const r of rows) {
++    if (!Number.isInteger(r.qty) || r.qty < 0 || r.qty > 99)
++      throw Error("Choose 0–99 copies per entry.");
++    if (!r.qty) continue;
++    const front = r.swap ?? r.front;
++    if (!front)
++      throw Error(
++        "Choose artwork for " + r.name + " or set its quantity to zero.",
++      );
++    for (let i = 0; i < r.qty; i++)
++      slots.push({ front, back: r.back ?? null, isFoil: r.foil });
++  }
++  if (!slots.length) throw Error("Choose at least one copy.");
++  return slots;
++}
 diff --git a/src/utils/account.ts b/src/utils/account.ts
 new file mode 100644
 index 0000000..0924991
@@ -6319,6 +7275,151 @@ index 0000000..ccac4fe
 +    entries[name] = { ...current[name], slots: item.next };
 +  }
 +  return entries;
++}
+diff --git a/src/utils/box-label.ts b/src/utils/box-label.ts
+new file mode 100644
+index 0000000..ce149e9
+--- /dev/null
++++ b/src/utils/box-label.ts
+@@ -0,0 +1,139 @@
++import type { Settings } from "@/context/SettingsContext";
++
++import { downloadBlob } from "./download-blob";
++import { processCanvas, activeTone } from "./print-profile";
++
++const colors: Record<string, string> = {
++  W: "#f8efd3",
++  U: "#56c6ff",
++  B: "#9a83ac",
++  R: "#ff7357",
++  G: "#69cd95",
++};
++export function labelCanvas(
++  img: ImageBitmap,
++  title: string,
++  subtitle: string,
++  identity: string[],
++  width: number,
++  height: number,
++  focus: number,
++) {
++  const canvas = document.createElement("canvas");
++  canvas.width = Math.round((width * 600) / 25.4);
++  canvas.height = Math.round((height * 600) / 25.4);
++  const ctx = canvas.getContext("2d")!;
++  const w = canvas.width,
++    h = canvas.height;
++  ctx.fillStyle = "#121522";
++  ctx.fillRect(0, 0, w, h);
++  const scale = Math.max(w / (img.width * 0.79), h / (img.height * 0.85));
++  const iw = img.width * scale,
++    ih = img.height * scale;
++  ctx.drawImage(
++    img,
++    (w - iw) / 2,
++    Math.max(h - ih, Math.min(0, h * 0.42 - (ih * focus) / 100)),
++    iw,
++    ih,
++  );
++  const g = ctx.createLinearGradient(0, 0, 0, h);
++  g.addColorStop(0, "rgba(10,13,27,.12)");
++  g.addColorStop(0.38, "rgba(10,13,27,.25)");
++  g.addColorStop(0.72, "rgba(10,13,27,.88)");
++  g.addColorStop(1, "#0b0f1c");
++  ctx.fillStyle = g;
++  ctx.fillRect(0, 0, w, h);
++  const pad = w * 0.048;
++  ctx.strokeStyle = "#f2d699";
++  ctx.lineWidth = 2;
++  ctx.strokeRect(14, 14, w - 28, h - 28);
++  const r = Math.min(h * 0.056, w * 0.03);
++  identity.forEach((color, i) => {
++    const x = w - pad - r - i * r * 2.45;
++    ctx.beginPath();
++    ctx.arc(x, h * 0.16, r, 0, Math.PI * 2);
++    ctx.fillStyle = colors[color] ?? "#bbb";
++    ctx.fill();
++    ctx.strokeStyle = "#161926";
++    ctx.stroke();
++    ctx.textAlign = "center";
++    ctx.fillStyle = "#101220";
++    ctx.font = "bold " + r * 1.24 + "px Arial";
++    ctx.fillText(color, x, h * 0.16 + r * 0.42);
++  });
++  ctx.textAlign = "left";
++  function line(
++    text: string,
++    size: number,
++    family: string,
++    y: number,
++    color: string,
++  ) {
++    ctx.font = "bold " + size + "px " + family;
++    const len = ctx.measureText(text).width;
++    ctx.font =
++      "bold " +
++      Math.min(size, (size * (w - pad * 2)) / Math.max(1, len)) +
++      "px " +
++      family;
++    ctx.fillStyle = color;
++    ctx.fillText(text, pad, h * y, w - pad * 2);
++  }
++  line(title, h * 0.19, "Georgia,serif", subtitle ? 0.71 : 0.82, "#fff7e3");
++  line(subtitle, h * 0.095, "Arial", 0.895, "#f2d699");
++  processCanvas(ctx, activeTone());
++  return canvas;
++}
++export function labelGrid(settings: Settings, width: number, height: number) {
++  const mm = settings.unit === "in" ? 25.4 : 1;
++  const w = Number(settings.pageWidth) * mm,
++    h = Number(settings.pageHeight) * mm;
++  const cols = Math.floor((w - 13) / (width + 3)),
++    rows = Math.floor((h - 13) / (height + 3));
++  if (cols < 1 || rows < 1)
++    throw Error("Label does not fit. Choose a smaller label or larger page.");
++  return { w, h, cols, rows };
++}
++export async function saveLabels(
++  canvas: HTMLCanvasElement,
++  settings: Settings,
++  width: number,
++  height: number,
++  copies: number,
++) {
++  const { PDFDocument } = await import("pdf-lib");
++  const { w, h, cols, rows } = labelGrid(settings, width, height);
++  const pdf = await PDFDocument.create(),
++    mm = 72 / 25.4;
++  const image = await pdf.embedPng(canvas.toDataURL("image/png"));
++  for (let start = 0; start < copies; start += cols * rows) {
++    const page = pdf.addPage([w * mm, h * mm]);
++    for (let i = 0; i < Math.min(cols * rows, copies - start); i++) {
++      const x = (8 + (i % cols) * (width + 3)) * mm,
++        y = (h - 8 - height - Math.floor(i / cols) * (height + 3)) * mm;
++      page.drawImage(image, { x, y, width: width * mm, height: height * mm });
++      for (const a of [0, 1])
++        for (const b of [0, 1]) {
++          const u = x + a * width * mm,
++            v = y + b * height * mm;
++          for (const [dx, dy] of [
++            [1, 0],
++            [0, 1],
++          ])
++            page.drawLine({
++              start: { x: u, y: v },
++              end: {
++                x: u + (a * 2 - 1) * dx * mm,
++                y: v + (b * 2 - 1) * dy * mm,
++              },
++              thickness: 0.4,
++            });
++        }
++    }
++  }
++  await downloadBlob(
++    new Blob([new Uint8Array(await pdf.save())], { type: "application/pdf" }),
++    "deck-box-labels.pdf",
++  );
 +}
 diff --git a/src/utils/calibration.ts b/src/utils/calibration.ts
 new file mode 100644

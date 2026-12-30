@@ -1,9 +1,7 @@
-## ET-8550 print profiles
+## Deck accessories
 
-Open **ET-8550** and choose Crowned Blue Core, Crowned Holographic, Canon Double-Sided Matte, Koala 250 GSM or Test Print. Crowned profiles start on A4. The others start on US Letter. These are neutral starting points, not measured ICC profiles.
+Open a deck and choose **Accessories**. The app checks Scryfall relationships using linked Archidekt printings, including cards with MPCFill swaps. It can also recognize standard Scryfall image URLs. Check the list for missing or optional tokens, emblems and helpers. Select **Find** to search Scryfall or **Search MPCFill** for custom tokens. Official-only mode hides MPCFill.
 
-Use **Layout → Copy current editor layout** to keep custom margins, print mode, card dimensions, guide settings, spacing, offsets and export quality. **Driver** stores reminders for the Epson print dialog. Match those settings manually when printing the PDF.
+Suggested quantities start at one per producer copy up to ten, or one per emblem or helper. Adjust counts, set zero to skip, choose artwork and mark foils. **Add to print queue** creates a new separate project in the Accessories folder each time and appends it to your queue. Open **Decks → Print queue** to export the combined PDF. The original deck stays unchanged.
 
-**Calibration** makes a nine-sample PDF from a card or the built-in chart. Choose brightness and saturation or contrast and sharpening. Print at actual size, measure the 50 mm line, allow the ink to dry, then select the preferred letter with the same starting settings. Use **Adjustments** to fine-tune warmth and the other controls.
-
-**Save and apply** stores the profile on this device and loads its layout. The dot next to ET-8550 indicates an active profile. Adjustments affect exported card images, including queue jobs and backs. Source art and the editor grid stay unchanged. **Turn off adjustments** keeps the current page layout.
+**Box labels** starts with your commander’s current artwork when available. Choose any card, adjust the crop, edit the title and subtitle, and measure your box before selecting a front, spine or custom size. Save a separate PDF with trim marks and print at actual size. Labels use the current page size and active ET-8550 adjustments.

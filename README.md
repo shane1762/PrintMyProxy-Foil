@@ -1,10 +1,18 @@
-# Print My Proxy · Foil Edition 2.3
+# Print My Proxy · Foil Edition 2.4
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Deck accessories
+
+Open a deck and choose **Accessories**. The app checks Scryfall relationships using linked Archidekt printings, including cards with MPCFill swaps. It can also recognize standard Scryfall image URLs. Check the list for missing or optional tokens, emblems and helpers. Select **Find** to search Scryfall or **Search MPCFill** for custom tokens. Official-only mode hides MPCFill.
+
+Suggested quantities start at one per producer copy up to ten, or one per emblem or helper. Adjust counts, set zero to skip, choose artwork and mark foils. **Add to print queue** creates a new separate project in the Accessories folder each time and appends it to your queue. Open **Decks → Print queue** to export the combined PDF. The original deck stays unchanged.
+
+**Box labels** starts with your commander’s current artwork when available. Choose any card, adjust the crop, edit the title and subtitle, and measure your box before selecting a front, spine or custom size. Save a separate PDF with trim marks and print at actual size. Labels use the current page size and active ET-8550 adjustments.
 
 ## ET-8550 print profiles
 
@@ -90,7 +98,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 2.3 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 2.4 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
