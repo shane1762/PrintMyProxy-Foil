@@ -1,7 +1,7 @@
-## Print center
+## Multi-deck print queue
 
-Open **Print center** on a saved deck. The **Changes** tab preselects new and replaced copies. **Print Only Changes** exports that selection to a PDF using your current settings. Regular and foil cards stay on separate sheets. Use **All cards** to reprint individual copies and **Remove** to track extras to take out of the deck.
+Open **Decks → Library → Print queue** to add pending cards or individual reprints across saved projects. **Print all pending** replaces the selection with all pending copies from eligible decks. Archived projects, backups and a project with unsaved edits are excluded.
 
-After checking the physical cards, choose **Mark selected printed** and confirm. Use **Select whole deck** to establish a starting point for an existing printed deck. A v1.9 print date alone cannot identify the artwork you printed.
+Review sheet savings and the sheet map, then choose **Export combined PDF**. The queue packs regular copies together and starts foil copies on fresh sheets using your current editor settings. **Save sorting guide** creates a separate Letter PDF listing each card's deck, page, row, column, face and finish.
 
-**History** logs PDF exports for saved layouts and confirmed physical changes locally. You can select matching copies from an earlier job or undo your last physical update. The library shows pending counts and a pending prints filter.
+After checking all physical copies, use **Mark queue printed** and confirm. A combined export adds a PDF entry to each participating deck without marking it printed. For partial jobs, use each project's Print center. Queue selections are stored locally.

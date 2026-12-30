@@ -531,10 +531,10 @@ index 0000000..4eccc89
 +}
 diff --git a/src/components/Header/DeckChecks.tsx b/src/components/Header/DeckChecks.tsx
 new file mode 100644
-index 0000000..00da2c1
+index 0000000..997a940
 --- /dev/null
 +++ b/src/components/Header/DeckChecks.tsx
-@@ -0,0 +1,457 @@
+@@ -0,0 +1,499 @@
 +import { Button, HStack, Text, VStack, Badge } from "@chakra-ui/react";
 +import { useContext, useEffect, useMemo, useRef, useState } from "react";
 +
@@ -562,6 +562,7 @@ index 0000000..00da2c1
 +import { DeckSync } from "../Sidebar/DeckSync";
 +import { AccountDecks } from "./AccountDecks";
 +import { Library } from "./Library";
++import { PrintQueue } from "./PrintQueue";
 +import { SyncAll } from "./SyncAll";
 +
 +export function DeckChecks() {
@@ -576,6 +577,7 @@ index 0000000..00da2c1
 +  } = useContext(ImagesContext);
 +  const { links, unlinked } = useMemo(() => projectLinks(projects), [projects]);
 +  const [results, setResults] = useState(new Map<string, ReadResult>());
++  const [queue, setQueue] = useState<"saved" | "all" | null>(null);
 +  const [batch, setBatch] = useState(false);
 +  const [library, setLibrary] = useState(true);
 +  const [browse, setBrowse] = useState(false);
@@ -790,7 +792,9 @@ index 0000000..00da2c1
 +      <DialogRoot
 +        open={open}
 +        onOpenChange={(e) => {
++          if (queue && isRendering) return;
 +          setOpen(e.open);
++          if (!e.open) setQueue(null);
 +          if (!e.open) setBatch(false);
 +        }}
 +        scrollBehavior="inside"
@@ -799,10 +803,27 @@ index 0000000..00da2c1
 +        <DialogContent>
 +          <DialogHeader>
 +            <DialogTitle>
-+              {batch ? "Sync All" : library ? "Deck library" : "Archidekt"}
++              {queue
++                ? "Print queue"
++                : batch
++                  ? "Sync All"
++                  : library
++                    ? "Deck library"
++                    : "Archidekt"}
 +            </DialogTitle>
 +          </DialogHeader>
-+          {!batch && (
++          {queue && (
++            <HStack px="6" pb="3">
++              <Button
++                size="sm"
++                disabled={isRendering}
++                onClick={() => setQueue(null)}
++              >
++                Back to library
++              </Button>
++            </HStack>
++          )}
++          {!batch && !queue && (
 +            <HStack px="6" pb="3" wrap="wrap">
 +              <Button
 +                size="sm"
@@ -837,6 +858,16 @@ index 0000000..00da2c1
 +              {library && (
 +                <Button
 +                  size="sm"
++                  variant="outline"
++                  disabled={isRendering || isLoadingProject}
++                  onClick={() => setQueue("saved")}
++                >
++                  Print queue
++                </Button>
++              )}
++              {library && (
++                <Button
++                  size="sm"
 +                  ms="auto"
 +                  variant="outline"
 +                  onClick={() => setOpen(false)}
@@ -847,7 +878,9 @@ index 0000000..00da2c1
 +            </HStack>
 +          )}
 +          <DialogBody>
-+            {batch && open ? (
++            {queue && open ? (
++              <PrintQueue all={queue === "all"} />
++            ) : batch && open ? (
 +              <SyncAll
 +                publish={publish}
 +                close={(message) => {
@@ -920,7 +953,7 @@ index 0000000..00da2c1
 +              </>
 +            )}
 +          </DialogBody>
-+          {!browse && !batch && (
++          {!queue && !browse && !batch && (
 +            <DialogFooter flexWrap="wrap" justifyContent="space-between">
 +              <label style={{ fontSize: 14 }}>
 +                <input
@@ -959,7 +992,16 @@ index 0000000..00da2c1
 +                    : changes + " to sync · " + failures + " unavailable"}
 +                </Text>
 +              )}
-+              <HStack>
++              <HStack wrap="wrap">
++                {library && (
++                  <Button
++                    size="sm"
++                    disabled={isLoadingProject || isRendering}
++                    onClick={() => setQueue("all")}
++                  >
++                    Print all pending
++                  </Button>
++                )}
 +                <Button
 +                  size="sm"
 +                  colorPalette="blue"
@@ -980,7 +1022,7 @@ index 0000000..00da2c1
 +              </HStack>
 +            </DialogFooter>
 +          )}
-+          <DialogCloseTrigger />
++          {!(queue && isRendering) && <DialogCloseTrigger />}
 +        </DialogContent>
 +      </DialogRoot>
 +      {ready && review && (
@@ -1943,6 +1985,496 @@ index 0000000..babad3a
 +    </>
 +  );
 +}
+diff --git a/src/components/Header/PrintQueue.tsx b/src/components/Header/PrintQueue.tsx
+new file mode 100644
+index 0000000..0bc1a4b
+--- /dev/null
++++ b/src/components/Header/PrintQueue.tsx
+@@ -0,0 +1,484 @@
++import { Button, HStack, Text, Badge, Input } from "@chakra-ui/react";
++import { useContext, useState, useMemo, useRef, useEffect } from "react";
++
++import { MeasurementCard, PageGrid } from "@/components/Preview/Preview";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { useGeneratePdf } from "@/hooks/useGeneratePdf";
++import { usePreviewData } from "@/hooks/usePreviewData";
++import { computeCssVars, useSettingsStore } from "@/store/settingsStore";
++import {
++  queueDecks,
++  compose,
++  canResume,
++  guideRows,
++  queueRecords,
++  saving,
++} from "@/utils/print-queue";
++import { progressEvents } from "@/utils/progress-events";
++import { saveGuide } from "@/utils/queue-guide";
++
++import "./queue.css";
++
++const storage = "foil.printQueue.1";
++function saved(): string[] {
++  try {
++    const v = JSON.parse(localStorage.getItem(storage) || "[]");
++    return Array.isArray(v) ? v.filter((i) => typeof i === "string") : [];
++  } catch {
++    return [];
++  }
++}
++export function PrintQueue({ all }: { all: boolean }) {
++  const {
++    projects,
++    isProjectDirty,
++    activeProjectName,
++    isRendering,
++    setIsRendering,
++    isLoadingProject,
++  } = useContext(ImagesContext);
++  const dirty = isProjectDirty ? activeProjectName : null;
++  const settings = useSettingsStore((s) => s.settings);
++  const mode = settings.printMode;
++  const decks = useMemo(() => queueDecks(projects, dirty), [projects, dirty]);
++  const pending = decks.flatMap((d) =>
++    d.rows.filter((r) => r.reason !== "Printed").map((r) => r.key),
++  );
++  const [keys, setKeys] = useState(() => new Set(all ? pending : saved()));
++  const [notice, setNotice] = useState("");
++  const [search, setSearch] = useState("");
++  const [confirm, setConfirm] = useState(false);
++  const [guideBusy, setGuideBusy] = useState(false);
++  const [receipt, setReceipt] = useState(() => {
++    try {
++      return all ? 0 : Number(localStorage.getItem(storage + ".time"));
++    } catch {
++      return 0;
++    }
++  });
++  useEffect(() => {
++    try {
++      if (receipt) localStorage.setItem(storage + ".time", String(receipt));
++      else localStorage.removeItem(storage + ".time");
++    } catch {
++      /* Session-only confirmation still works. */
++    }
++  }, [receipt]);
++  const [filter, setFilter] = useState("all");
++  const busy = isRendering || guideBusy || isLoadingProject;
++  const job = useMemo(() => compose(decks, keys), [decks, keys]);
++  const total = job.slots.length;
++  const foil = job.slots.filter((s) => s.isFoil).length;
++  const ref = useRef<HTMLDivElement>(null);
++  const { pages, currentGridColumns, rowsPerPage, cardsPerPage } =
++    usePreviewData(job.slots);
++  const exported = canResume(job, receipt, mode, pages.length);
++  const guide = guideRows(job, pages);
++  const sheets = mode === "duplex" ? pages.length / 2 : pages.length;
++  const capacity =
++    mode === "side-by-side"
++      ? (currentGridColumns * rowsPerPage) / 2
++      : cardsPerPage;
++  const savedSheets = saving(job, capacity, mode) - sheets;
++  const incomplete = new Set(guide.map((g) => g.item.key)).size !== total;
++  const disabled = busy || !total || incomplete || keys.size !== total;
++  useEffect(() => {
++    try {
++      if (keys.size) localStorage.setItem(storage, JSON.stringify([...keys]));
++      else localStorage.removeItem(storage);
++    } catch {
++      setNotice(
++        "Windows could not remember the queue. Keep it open until you finish.",
++      );
++    }
++  }, [keys]);
++  function change(ids: string[], add = true, replace = false) {
++    const next = new Set(replace ? [] : keys);
++    ids.forEach((id) => (add ? next.add(id) : next.delete(id)));
++    setKeys(next);
++    setConfirm(false);
++    setReceipt(0);
++    setNotice("");
++  }
++  function log(kind: "PDF" | "Printed") {
++    const store = useSettingsStore.getState();
++    try {
++      const when = Date.now();
++      const updates = queueRecords(
++        job,
++        store.projects,
++        kind,
++        mode,
++        pages.length,
++        when,
++      );
++      store.importProjects(updates);
++      if (kind === "PDF") {
++        setReceipt(when);
++        setNotice(
++          "Combined PDF exported. Save the guide before changing the queue. Confirm only after checking the physical cards.",
++        );
++      } else {
++        change([], false, true);
++        setNotice(
++          "Recorded " +
++            total +
++            " printed copies across " +
++            job.sources.size +
++            " projects. Undo is available in each deck’s Print center.",
++        );
++      }
++    } catch (e) {
++      setNotice(e instanceof Error ? e.message : "Could not record the job.");
++      setConfirm(false);
++    }
++  }
++  const generate = useGeneratePdf(ref, job.slots, () => log("PDF"));
++  function exportJob() {
++    if (disabled) return;
++    setNotice("");
++    setReceipt(0);
++    setIsRendering(true);
++    console.time("save");
++    progressEvents.emit("progress", { progress: 0, phase: "Initializing" });
++    void generate();
++  }
++  async function guidePdf() {
++    setGuideBusy(true);
++    try {
++      await saveGuide(guide, mode);
++    } catch {
++      setNotice("Could not save the sorting guide. Please retry.");
++    } finally {
++      setGuideBusy(false);
++    }
++  }
++  const flags = pages.map((p) => p.isFoil);
++  const first = flags.indexOf(true);
++  const query = search.toLowerCase().trim();
++  return (
++    <div className="foil-queue">
++      <div className="queue-summary">
++        <div>
++          <b>
++            {total} {total === 1 ? "card" : "cards"} · {job.sources.size}{" "}
++            {job.sources.size === 1 ? "deck" : "decks"}
++          </b>
++          <p>
++            {total - foil} regular · {foil} foil
++          </p>
++        </div>
++        <div>
++          <b>
++            {sheets} {sheets === 1 ? "sheet" : "sheets"} · {pages.length} PDF{" "}
++            {pages.length === 1 ? "page" : "pages"}
++          </b>
++          <p>
++            {settings.pageWidth} × {settings.pageHeight} {settings.unit} ·{" "}
++            {mode}
++          </p>
++        </div>
++        <div>
++          <b>
++            {Math.max(0, savedSheets)} {savedSheets === 1 ? "sheet" : "sheets"}{" "}
++            saved
++          </b>
++          <p>Compared with printing each deck separately</p>
++        </div>
++      </div>
++      {dirty && (
++        <Text color="orange.fg">
++          Save changes in {dirty} to include it in the queue.
++        </Text>
++      )}
++      {keys.size !== total && (
++        <Text color="orange.fg">
++          Some saved selections changed or are unavailable.{" "}
++          <Button
++            size="xs"
++            onClick={() =>
++              change(
++                [...job.owners.values()].map((o) => o.key),
++                true,
++                true,
++              )
++            }
++          >
++            Keep only available copies
++          </Button>
++        </Text>
++      )}
++      {incomplete && (
++        <Text color="orange.fg">
++          Some copies have no printable face in this mode. Change print mode in
++          the editor or remove them.
++        </Text>
++      )}
++      {exported && !notice && (
++        <Text>
++          Exported {new Date(receipt).toLocaleString()}. Confirm only if you
++          printed every copy.
++        </Text>
++      )}
++      {notice && (
++        <Text role="status" color="green.fg">
++          {notice}
++        </Text>
++      )}
++      <HStack wrap="wrap" my="3">
++        <Button
++          size="sm"
++          colorPalette="blue"
++          disabled={disabled || confirm}
++          onClick={exportJob}
++        >
++          {isRendering ? "Generating PDF…" : "Export combined PDF"}
++        </Button>
++        <Button
++          size="sm"
++          variant="outline"
++          disabled={disabled || confirm}
++          onClick={() => void guidePdf()}
++        >
++          Save sorting guide
++        </Button>
++        {!confirm ? (
++          <Button
++            size="sm"
++            disabled={disabled || !exported || mode === "backs-only"}
++            onClick={() => setConfirm(true)}
++          >
++            Mark queue printed
++          </Button>
++        ) : (
++          <>
++            <Text>Confirm all {total} physical copies?</Text>
++            <Button size="sm" onClick={() => setConfirm(false)}>
++              Cancel
++            </Button>
++            <Button
++              size="sm"
++              colorPalette="green"
++              disabled={disabled}
++              onClick={() => log("Printed")}
++            >
++              Confirm printed
++            </Button>
++          </>
++        )}
++      </HStack>
++      <Text fontSize="xs" color="fg.muted" mb="3">
++        Exporting records a PDF in each deck’s history. To record a partial
++        print run, use the individual deck’s Print center. Archived decks and
++        backups are excluded.
++      </Text>
++      <div className="queue-panes">
++        <div>
++          <HStack wrap="wrap" mb="3">
++            <Button
++              size="xs"
++              disabled={busy || confirm}
++              onClick={() => change(pending, true, true)}
++            >
++              All pending ({pending.length})
++            </Button>
++            <Button
++              size="xs"
++              disabled={busy || confirm}
++              onClick={() => change([], false, true)}
++            >
++              Clear queue
++            </Button>
++            <select
++              value={filter}
++              aria-label="Show copies"
++              onChange={(e) => setFilter(e.target.value)}
++            >
++              <option value="all">All copies</option>
++              <option value="regular">Regular</option>
++              <option value="foil">Foil</option>
++              <option value="selected">Queued</option>
++            </select>
++          </HStack>
++          <Input
++            mb="2"
++            size="sm"
++            placeholder="Search decks or cards"
++            value={search}
++            onChange={(e) => setSearch(e.target.value)}
++          />
++          {!decks.length && (
++            <Text>
++              Save a deck or import one from Archidekt to start a queue.
++            </Text>
++          )}
++          {decks.map((d) => {
++            const shown = d.rows.filter(
++              (r) =>
++                (d.name + " " + r.card.name).toLowerCase().includes(query) &&
++                (filter === "all" ||
++                  (filter === "selected"
++                    ? keys.has(r.key)
++                    : r.card.foil === (filter === "foil"))),
++            );
++            if (!shown.length) return null;
++            const count = d.rows.filter((r) => keys.has(r.key)).length;
++            return (
++              <section key={d.name}>
++                <HStack wrap="wrap" justify="space-between">
++                  <strong>{d.name}</strong>
++                  <Badge>
++                    {count} / {d.rows.length} queued
++                  </Badge>
++                </HStack>
++                <HStack wrap="wrap" mt="2">
++                  <Button
++                    size="xs"
++                    disabled={busy || confirm}
++                    onClick={() =>
++                      change(
++                        shown
++                          .filter((r) => r.reason !== "Printed")
++                          .map((r) => r.key),
++                      )
++                    }
++                  >
++                    Add pending (
++                    {shown.filter((r) => r.reason !== "Printed").length})
++                  </Button>
++                  <Button
++                    size="xs"
++                    disabled={busy || confirm}
++                    onClick={() => change(shown.map((r) => r.key))}
++                  >
++                    Add shown
++                  </Button>
++                  <Button
++                    size="xs"
++                    variant="outline"
++                    disabled={busy || confirm}
++                    onClick={() =>
++                      change(
++                        shown.map((r) => r.key),
++                        false,
++                      )
++                    }
++                  >
++                    Remove shown
++                  </Button>
++                </HStack>
++                <details>
++                  <summary>Choose copies ({shown.length})</summary>
++                  {shown.map((r) => (
++                    <label key={r.key}>
++                      <input
++                        type="checkbox"
++                        checked={keys.has(r.key)}
++                        disabled={busy || confirm}
++                        onChange={(e) => change([r.key], e.target.checked)}
++                      />{" "}
++                      {r.index + 1}. {r.card.name} ·{" "}
++                      {r.card.foil ? "Foil" : "Regular"} · {r.reason}{" "}
++                      <small>{r.card.version}</small>
++                    </label>
++                  ))}
++                </details>
++              </section>
++            );
++          })}
++        </div>
++        <div>
++          <strong>Sheet map</strong>
++          <Text fontSize="sm" mb="2">
++            {!total
++              ? "Choose decks or individual copies to fill the sheets."
++              : first >= 0
++                ? "Foil starts on PDF page " + (first + 1)
++                : "Regular pages only"}
++          </Text>
++          {pages.map((page, i) => (
++            <details key={i} open={i === 0 || first === i}>
++              <summary>
++                Page {i + 1} · {page.isFoil ? "Foil" : "Regular"} ·{" "}
++                {page.pageType}
++              </summary>
++              <div
++                className="queue-map"
++                style={{
++                  gridTemplateColumns: `repeat(${page.gridColumns},minmax(0,1fr))`,
++                }}
++              >
++                {page.items.map((cell, k) => {
++                  const r = cell.slotId
++                    ? job.owners.get(cell.slotId)
++                    : undefined;
++                  return (
++                    <div
++                      key={k}
++                      className={r ? (page.isFoil ? "foil" : "regular") : ""}
++                    >
++                      {r &&
++                        !(
++                          "name" in cell.image && cell.image.name === "empty"
++                        ) && (
++                          <>
++                            <b>{r.card.name}</b>
++                            <small>
++                              {r.name} · {cell.face}
++                            </small>
++                          </>
++                        )}
++                    </div>
++                  );
++                })}
++              </div>
++            </details>
++          ))}
++        </div>
++      </div>
++      <div
++        aria-hidden="true"
++        style={{
++          position: "absolute",
++          width: 0,
++          height: 0,
++          overflow: "hidden",
++          visibility: "hidden",
++        }}
++      >
++        <div
++          ref={ref}
++          style={
++            {
++              ...computeCssVars(settings),
++              "--grid-columns": String(currentGridColumns),
++              "--bleed-edge-width": "var(--bleed-edge, 0mm)",
++              "--image-container-buffer-width":
++                "var(--image-container-buffer, 0mm)",
++              "--guide-border-width": "var(--guides-thickness, 1px)",
++              ...(mode === "backs-only" && settings.useBackCardSpacing
++                ? {
++                    "--row-gap": settings.backRowGap + "mm",
++                    "--column-gap": settings.backColumnGap + "mm",
++                  }
++                : {}),
++              ...(mode === "backs-only" && settings.useBackBleedEdge
++                ? { "--bleed-edge": settings.backBleedEdge + "mm" }
++                : {}),
++            } as React.CSSProperties
++          }
++        >
++          <PageGrid>
++            {Array.from(
++              { length: currentGridColumns * rowsPerPage },
++              (_, i) => (
++                <MeasurementCard key={i} />
++              ),
++            )}
++          </PageGrid>
++        </div>
++      </div>
++    </div>
++  );
++}
 diff --git a/src/components/Header/SyncAll.tsx b/src/components/Header/SyncAll.tsx
 new file mode 100644
 index 0000000..92318fa
@@ -2124,7 +2656,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..194e535 100644
+index 5484f0b..f28fd69 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -2166,7 +2698,7 @@ index 5484f0b..194e535 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 2.0 · Updates"}
++            : "Foil 2.1 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -2420,6 +2952,93 @@ index 0000000..1f54af2
 +.lib-empty button {
 +  margin: 12px auto;
 +}
+diff --git a/src/components/Header/queue.css b/src/components/Header/queue.css
+new file mode 100644
+index 0000000..39732a9
+--- /dev/null
++++ b/src/components/Header/queue.css
+@@ -0,0 +1,81 @@
++.foil-queue {
++  max-width: 1450px;
++  margin: auto;
++  font-size: 14px;
++  --line: var(--chakra-colors-border);
++  padding-bottom: 20px;
++}
++.queue-summary,
++.queue-panes {
++  display: grid;
++  gap: 16px;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++}
++.queue-summary {
++  margin-bottom: 14px;
++}
++.queue-summary > div,
++.queue-panes section {
++  padding: 14px;
++  border: 1px solid var(--line);
++  border-radius: 10px;
++}
++.queue-summary b {
++  font-size: 18px;
++}
++.queue-summary p,
++.queue-panes small {
++  display: block;
++  font-size: 13px;
++  color: var(--chakra-colors-fg-muted);
++}
++.queue-panes {
++  grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr);
++  gap: 24px;
++}
++.queue-panes section,
++.queue-panes details {
++  margin-block: 9px;
++  overflow-wrap: anywhere;
++}
++.queue-panes summary {
++  cursor: pointer;
++  padding: 6px 0;
++  font-weight: 550;
++}
++.queue-panes label {
++  display: block;
++  padding: 7px;
++  border-top: 1px solid var(--line);
++}
++.queue-panes select {
++  border: 1px solid var(--line);
++  border-radius: 6px;
++  padding: 4px;
++  background: var(--chakra-colors-bg-panel);
++}
++.queue-map {
++  display: grid;
++  gap: 6px;
++}
++.queue-map > div {
++  border: 1px dashed var(--line);
++  border-radius: 7px;
++  min-height: 70px;
++  padding: 9px;
++}
++.queue-map .regular {
++  background: #32bc9e15;
++  border: 1px solid #26967d99;
++}
++.queue-map .foil {
++  background: #9571f21e;
++  border: 1px solid #9872f3ac;
++}
++@media (max-width: 780px) {
++  .queue-summary,
++  .queue-panes {
++    grid-template-columns: 1fr;
++    gap: 6px;
++  }
++}
 diff --git a/src/components/InstallApp/InstallAppButton.tsx b/src/components/InstallApp/InstallAppButton.tsx
 index e34fe24..860548b 100644
 --- a/src/components/InstallApp/InstallAppButton.tsx
@@ -2497,6 +3116,28 @@ index e0e7075..ff55e14 100644
        ? "mpcfill"
        : "scryfall",
    );
+diff --git a/src/components/Preview/Preview.tsx b/src/components/Preview/Preview.tsx
+index 32e3332..e130ee1 100644
+--- a/src/components/Preview/Preview.tsx
++++ b/src/components/Preview/Preview.tsx
+@@ -29,7 +29,7 @@ import { PageDrop } from "./PageDrop";
+ // Lightweight skeleton: same CSS class structure as the real card, no interactivity.
+ // Used by useGeneratePdf for getBoundingClientRect() measurements free of any transform.
+ // No <img> needed — image dimensions are computed from settings in useGeneratePdf.
+-const MeasurementCard = () => (
++export const MeasurementCard = () => (
+   <Box position="relative" className="card">
+     <Center
+       overflow="hidden"
+@@ -40,7 +40,7 @@ const MeasurementCard = () => (
+   </Box>
+ );
+ 
+-const PageGrid = ({ children, ...props }: CenterProps) => (
++export const PageGrid = ({ children, ...props }: CenterProps) => (
+   <Center
+     className="page"
+     flexDirection="column"
 diff --git a/src/components/Sidebar/DeckSync.tsx b/src/components/Sidebar/DeckSync.tsx
 new file mode 100644
 index 0000000..c128d21
@@ -3195,10 +3836,17 @@ index 0000000..dee9963
 +  return { paste, submit, busy, cancel };
 +}
 diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
-index 101ddfe..caf75aa 100644
+index 101ddfe..3756d26 100644
 --- a/src/hooks/useGeneratePdf.ts
 +++ b/src/hooks/useGeneratePdf.ts
-@@ -25,6 +25,7 @@ import { buildPdfManifest } from "@/utils/pdf-manifest/schema";
+@@ -19,12 +19,14 @@ import {
+ import { selectActiveBasePdf, useSettingsStore } from "@/store/settingsStore";
+ import { APP_OUTDATED_MESSAGE, checkAppVersion } from "@/utils/app-outdated";
+ import { cardImageError } from "@/utils/card-image-error";
++import { hydrateImageQueryData } from "@/utils/imageQueryCache";
+ import { invertHexColor } from "@/utils/invert-hex-color";
+ import { isOutOfMemoryError } from "@/utils/is-out-of-memory-error";
+ import { buildPdfManifest } from "@/utils/pdf-manifest/schema";
  import { createPdfSink, type PdfSink } from "@/utils/pdf-output";
  import { PdfUserError } from "@/utils/pdf-user-error";
  import { workerStartError } from "@/utils/pdf-worker-start-error";
@@ -3206,11 +3854,12 @@ index 101ddfe..caf75aa 100644
  import { coveringWidthMm } from "@/utils/print-margin";
  import { progressEvents } from "@/utils/progress-events";
  import PdfWorker from "@/workers/pdf-worker?worker";
-@@ -105,15 +106,25 @@ const decodeImage = (src: string) =>
+@@ -105,15 +107,26 @@ const decodeImage = (src: string) =>
  
  export const useGeneratePdf = (
    contentRef: React.RefObject<HTMLElement | null>,
 +  selection?: import("@/context/ImagesContext").CardSlot[],
++  queueSaved?: () => void,
  ) => {
    const queryClient = useQueryClient();
    const settings = useSettingsStore((s) => s.settings);
@@ -3234,19 +3883,34 @@ index 101ddfe..caf75aa 100644
    const cardPositionMeta = useCardPositionMeta();
  
    const generatePdf = () =>
-@@ -170,7 +181,7 @@ export const useGeneratePdf = (
+@@ -170,7 +183,7 @@ export const useGeneratePdf = (
        const guidesThickness = guideBorderWidth;
        const guidesAtBleedEdge = settings.guidesAtBleedEdge;
        const guideLength = Number(settings.guideLength);
 -      const pdfName = `${settings.filename}.pdf`;
-+      const pdfName = `${settings.filename}${selection ? "-selected" : ""}.pdf`;
++      const pdfName = `${settings.filename}${queueSaved ? "-queue" : selection ? "-selected" : ""}.pdf`;
        const extendedGuidesOnly = settings.extendedGuidesOnly;
        const backPagesShowGuides = settings.backPagesShowGuides;
        const cardHeight = Number(settings.cardHeight);
-@@ -606,6 +617,24 @@ export const useGeneratePdf = (
+@@ -262,6 +275,10 @@ export const useGeneratePdf = (
+ 
+       const loadImageData = async (image: ImageType) => {
+         const queryKey = getQueryKeyForImage(image);
++        if (queueSaved && !queryClient.getQueryData(queryKey)) {
++          const cached = await hydrateImageQueryData(queryKey);
++          if (cached) return cached;
++        }
+         return (
+           queryClient.getQueryData<ImageQueryData>(queryKey) ??
+           // Not loaded yet, or its download failed earlier: try once more.
+@@ -606,6 +623,28 @@ export const useGeneratePdf = (
            settled = true;
            finish();
            resolve();
++          if (queueSaved) {
++            queueSaved();
++            return;
++          }
 +          if (
 +            activeProjectName &&
 +            project &&
@@ -4757,6 +5421,358 @@ index 0000000..4cd17c9
 +  slots
 +    .map((_, i) => i)
 +    .sort((a, b) => Number(!!slots[a].isFoil) - Number(!!slots[b].isFoil));
+diff --git a/src/utils/print-queue.test.ts b/src/utils/print-queue.test.ts
+new file mode 100644
+index 0000000..19b68bc
+--- /dev/null
++++ b/src/utils/print-queue.test.ts
+@@ -0,0 +1,109 @@
++import { expect, it } from "vitest";
++
++import type { ProjectsMap, SlotInputData } from "@/context/ImagesContext";
++import type { PreviewPage } from "@/hooks/usePreviewData";
++
++import { comparePrints } from "./print-history";
++import { canResume } from "./print-queue";
++import {
++  queueDecks,
++  compose,
++  saving,
++  queueRecords,
++  guideRows,
++} from "./print-queue";
++
++const card = (isFoil = false): SlotInputData => ({
++  front: { id: "custom", name: "MPC Red" },
++  back: null,
++  isFoil,
++});
++const deck = (n: number) => ({
++  slots: Array.from({ length: 6 }, (_, i) => card(i < n)),
++});
++const projects: ProjectsMap = {
++  Sauron: deck(2),
++  Storm: deck(4),
++  Miirym: deck(3),
++  "Storm · before sync": deck(1),
++  Archive: { ...deck(6), library: { archived: true } },
++};
++const decks = queueDecks(projects, null);
++const keys = new Set(decks.flatMap((d) => d.rows.map((r) => r.key)));
++const job = compose(decks, keys);
++it("packs nine of each finish from three decks without merging repeated art", () => {
++  expect(job.slots).toHaveLength(18);
++  expect(job.slots.slice(0, 9).every((s) => !s.isFoil)).toBe(true);
++  expect(job.slots.slice(9).every((s) => s.isFoil)).toBe(true);
++  expect(saving(job, 9, "fronts-only")).toBe(6);
++  expect(job.owners.size).toBe(18);
++  expect(queueDecks(projects, "Storm")).toHaveLength(2);
++});
++it("records one export per project, then confirms each copy only in its source project", () => {
++  const pdf = queueRecords(job, projects, "PDF", "fronts-only", 2);
++  expect(Object.keys(pdf)).toHaveLength(3);
++  for (const p of Object.values(pdf)) {
++    expect(p.printLog?.owned).toHaveLength(0);
++    expect(p.printLog?.events[0].cards).toHaveLength(6);
++  }
++  const printed = queueRecords(
++    compose(queueDecks(pdf, null), keys),
++    pdf,
++    "Printed",
++    "fronts-only",
++    2,
++  );
++  for (const p of Object.values(printed))
++    expect(comparePrints(p.slots, p.printLog?.owned).pending).toHaveLength(0);
++});
++it("rejects stale decks and ignores stale copy selections", () => {
++  const changed = { ...projects, Storm: deck(0) };
++  expect(() =>
++    queueRecords(job, changed, "Printed", "fronts-only", 2),
++  ).toThrow();
++  expect(compose(queueDecks(changed, null), keys).slots).toHaveLength(14);
++});
++it("uses actual page coordinates for the mirrored back", () => {
++  const s = job.slots[0];
++  const page: PreviewPage = {
++    items: [
++      { image: { uuid: "blank", name: "empty" }, slotId: null, face: "back" },
++      { image: s.front!, slotId: s.id, face: "back" },
++    ],
++    gridColumns: 2,
++    pageType: "back",
++    insertBoundary: { first: 0, last: 1 },
++  };
++  expect(guideRows(job, [page])).toMatchObject([
++    { page: 1, row: 1, column: 2, face: "back", item: { name: "Miirym" } },
++  ]);
++});
++it("isolates queue reprints and leaves nonparticipants alone", () => {
++  const one = compose(decks, new Set([decks[0].rows[2].key]));
++  const updates = queueRecords(one, projects, "Printed", "fronts-only", 1);
++  expect(Object.keys(updates)).toEqual(["Miirym"]);
++  expect(updates.Miirym.printLog?.owned).toHaveLength(1);
++});
++it("resumes only an unmodified exported job before confirmation", () => {
++  const pdf = queueRecords(job, projects, "PDF", "fronts-only", 2, 101);
++  const reopened = compose(queueDecks(pdf, null), keys);
++  expect(canResume(reopened, 101, "fronts-only", 2)).toBe(true);
++  expect(canResume(reopened, 101, "duplex", 4)).toBe(false);
++  expect(canResume(reopened, 102, "fronts-only", 2)).toBe(false);
++  const confirmed = queueRecords(
++    reopened,
++    pdf,
++    "Printed",
++    "fronts-only",
++    2,
++    102,
++  );
++  expect(
++    canResume(
++      compose(queueDecks(confirmed, null), keys),
++      101,
++      "fronts-only",
++      2,
++    ),
++  ).toBe(false);
++});
+diff --git a/src/utils/print-queue.ts b/src/utils/print-queue.ts
+new file mode 100644
+index 0000000..6a9fc3c
+--- /dev/null
++++ b/src/utils/print-queue.ts
+@@ -0,0 +1,149 @@
++import type {
++  CardSlot,
++  ProjectsMap,
++  ProjectData,
++} from "@/context/ImagesContext";
++import type { PreviewPage } from "@/hooks/usePreviewData";
++
++import { backupName } from "./library";
++import { comparePrints, physicalKey, record } from "./print-history";
++
++export function queueDecks(projects: ProjectsMap, dirty: string | null) {
++  return Object.entries(projects)
++    .filter(
++      ([name, p]) =>
++        name !== dirty && !backupName(name) && !p.library?.archived,
++    )
++    .map(([name, p]) => {
++      const { rows } = comparePrints(p.slots, p.printLog?.owned);
++      return {
++        name,
++        project: p,
++        rows: rows.map((r) => ({
++          ...r,
++          name,
++          key: JSON.stringify([name, r.index, physicalKey(r.card)]),
++        })),
++      };
++    })
++    .filter((d) => d.rows.length)
++    .sort((a, b) => a.name.localeCompare(b.name));
++}
++export type QueueDeck = ReturnType<typeof queueDecks>[number];
++export type QueueEntry = QueueDeck["rows"][number];
++export function compose(decks: QueueDeck[], keys: Set<string>) {
++  const slots: CardSlot[] = [];
++  const owners = new Map<string, QueueEntry>();
++  const sources = new Map<string, ProjectData>();
++  for (const d of decks)
++    for (const r of d.rows) {
++      if (!keys.has(r.key)) continue;
++      const s = d.project.slots[r.index];
++      const id = "queue-" + slots.length;
++      const front = s.front ? { ...s.front, uuid: id } : null;
++      const back = s.back ? { ...s.back, uuid: id + ":back" } : null;
++      slots.push({ ...s, id, position: slots.length, front, back });
++      owners.set(id, r);
++      sources.set(d.name, d.project);
++    }
++  slots.sort((a, b) => Number(!!a.isFoil) - Number(!!b.isFoil));
++  return { slots, owners, sources };
++}
++export type QueueJob = ReturnType<typeof compose>;
++export function guideRows(job: QueueJob, pages: PreviewPage[]) {
++  return pages.flatMap((page, p) =>
++    page.items.flatMap((cell, i) => {
++      const item = cell.slotId && job.owners.get(cell.slotId);
++      if (!item || ("name" in cell.image && cell.image.name === "empty"))
++        return [];
++      return [
++        {
++          page: p + 1,
++          row: Math.floor(i / page.gridColumns) + 1,
++          column: (i % page.gridColumns) + 1,
++          face: cell.face,
++          item,
++        },
++      ];
++    }),
++  );
++}
++export type GuideRow = ReturnType<typeof guideRows>[number];
++export function saving(job: QueueJob, capacity: number, mode: string) {
++  const counts = new Map<string, number>();
++  for (const s of job.slots) {
++    const r = job.owners.get(s.id)!;
++    const group = JSON.stringify([r.name, !!s.isFoil]);
++    counts.set(
++      group,
++      (counts.get(group) || 0) + (mode === "inline-faces" && s.back ? 2 : 1),
++    );
++  }
++  return [...counts.values()].reduce(
++    (sum, n) => sum + Math.ceil(n / capacity),
++    0,
++  );
++}
++export function queueRecords(
++  job: QueueJob,
++  projects: ProjectsMap,
++  kind: "Printed" | "PDF",
++  mode: string,
++  pages: number,
++  when = Date.now(),
++) {
++  const entries: ProjectsMap = Object.create(null);
++  for (const [name, original] of job.sources) {
++    const p = projects[name];
++    if (
++      !p ||
++      p.slots !== original.slots ||
++      p.library?.archived ||
++      p.printLog?.owned !== original.printLog?.owned
++    )
++      throw new Error("A deck changed. Review the queue again.");
++    const indices = [...job.owners.values()]
++      .filter((r) => r.name === name)
++      .map((r) => r.index);
++    entries[name] = record(
++      p,
++      kind,
++      indices,
++      [],
++      { mode: "Queue · " + mode, pages },
++      when,
++    );
++  }
++  return entries;
++}
++
++// Resume a physical confirmation only if every project still points to this
++// exact export. A later print or an edit to the selection invalidates it.
++export function canResume(
++  job: QueueJob,
++  when: number,
++  mode: string,
++  pages: number,
++) {
++  if (!when || !job.slots.length) return false;
++  for (const [name, p] of job.sources) {
++    const event = p.printLog?.events[0];
++    if (
++      !event ||
++      event.kind !== "PDF" ||
++      event.when !== when ||
++      event.mode !== "Queue · " + mode ||
++      event.pages !== pages
++    )
++      return false;
++    const selected = [...job.owners.values()].filter((r) => r.name === name);
++    if (
++      event.cards.length !== selected.length ||
++      event.cards.some(
++        (c, i) => physicalKey(c) !== physicalKey(selected[i].card),
++      )
++    )
++      return false;
++  }
++  return true;
++}
+diff --git a/src/utils/queue-guide.ts b/src/utils/queue-guide.ts
+new file mode 100644
+index 0000000..1ef89f3
+--- /dev/null
++++ b/src/utils/queue-guide.ts
+@@ -0,0 +1,76 @@
++import { downloadBlob } from "./download-blob";
++import type { GuideRow } from "./print-queue";
++
++export async function saveGuide(rows: GuideRow[], mode: string) {
++  const { PDFDocument } = await import("pdf-lib");
++  const pdf = await PDFDocument.create();
++  pdf.setTitle("Print My Proxy • Deck sorting guide");
++  const canvas = document.createElement("canvas");
++  canvas.width = 1224;
++  canvas.height = 1584;
++  const ctx = canvas.getContext("2d")!;
++  const count = 30;
++  for (let start = 0; start < rows.length; start += count) {
++    ctx.fillStyle = "white";
++    ctx.fillRect(0, 0, 1224, 1584);
++    ctx.fillStyle = "#181938";
++    ctx.font = "bold 42px Arial";
++    ctx.fillText("Deck sorting guide", 62, 80);
++    ctx.font = "22px Arial";
++    ctx.fillText(
++      "Print My Proxy   /   " +
++        mode +
++        "   /   Rows from top, columns from left on each PDF page",
++      62,
++      128,
++    );
++    ctx.fillStyle = "#373780";
++    ctx.fillRect(54, 164, 1116, 50);
++    ctx.fillStyle = "white";
++    ctx.font = "bold 21px Arial";
++    const x = [66, 142, 215, 292, 400, 517, 889];
++    ["Page", "Row", "Col", "Face", "Finish", "Card", "Deck"].forEach((v, i) =>
++      ctx.fillText(v, x[i], 197),
++    );
++    rows.slice(start, start + count).forEach((r, j) => {
++      const y = 214 + 43 * j;
++      if (j % 2 === 0) {
++        ctx.fillStyle = "#f0f1fa";
++        ctx.fillRect(54, y, 1116, 43);
++      }
++      ctx.font = "21px Arial";
++      ctx.fillStyle = "#17172b";
++      [
++        r.page,
++        r.row,
++        r.column,
++        r.face,
++        r.item.card.foil ? "FOIL" : "Regular",
++        r.item.card.name,
++        r.item.name,
++      ].forEach((v, i) =>
++        ctx.fillText(String(v), x[i], y + 29, (x[i + 1] ?? 1170) - x[i] - 12),
++      );
++    });
++    ctx.font = "20px Arial";
++    ctx.fillStyle = "#47475b";
++    ctx.fillText(
++      "Guide " +
++        (1 + start / count) +
++        " / " +
++        Math.ceil(rows.length / count) +
++        "     •     Page numbers refer to the combined card PDF.",
++      62,
++      1550,
++    );
++    const png = await pdf.embedPng(canvas.toDataURL("image/png"));
++    pdf
++      .addPage([612, 792])
++      .drawImage(png, { x: 0, y: 0, width: 612, height: 792 });
++  }
++  const data = await pdf.save();
++  await downloadBlob(
++    new Blob([new Uint8Array(data)], { type: "application/pdf" }),
++    "deck-sorting-guide.pdf",
++  );
++}
 diff --git a/src/utils/separate-sheets.test.ts b/src/utils/separate-sheets.test.ts
 new file mode 100644
 index 0000000..ecfcea9
