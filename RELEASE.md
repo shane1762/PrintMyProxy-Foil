@@ -1,7 +1,7 @@
-## Deck library
+## Print center
 
-Open **Decks → Library** or launch with saved projects. Use **Open editor** to start a new layout or turn off **Open library on startup** to go straight to the editor.
+Open **Print center** on a saved deck. The **Changes** tab preselects new and replaced copies. **Print Only Changes** exports that selection to a PDF using your current settings. Regular and foil cards stay on separate sheets. Use **All cards** to reprint individual copies and **Remove** to track extras to take out of the deck.
 
-Search by project, card or folder. Filter by sync status, foil or print date. Star favorites, browse backups and use the three-dot menu to rename, duplicate, move to a folder, archive, restore or delete a local project. Archived projects stay out of automatic checks and Sync All.
+After checking the physical cards, choose **Mark selected printed** and confirm. Use **Select whole deck** to establish a starting point for an existing printed deck. A v1.9 print date alone cannot identify the artwork you printed.
 
-Linked projects show commander art and color identity when available. Existing decks can pick these up during a successful check. New Archidekt imports use the source folder. Sync dates start with new imports and saved refreshes. Choose **Mark printed today** to record the last print date manually. Library organization and print dates are local to this installation.
+**History** logs PDF exports for saved layouts and confirmed physical changes locally. You can select matching copies from an earlier job or undo your last physical update. The library shows pending counts and a pending prints filter.

@@ -993,10 +993,10 @@ index 0000000..00da2c1
 +  );
 +}
 diff --git a/src/components/Header/Header.tsx b/src/components/Header/Header.tsx
-index 9a58612..fa60f03 100644
+index 9a58612..3a19576 100644
 --- a/src/components/Header/Header.tsx
 +++ b/src/components/Header/Header.tsx
-@@ -2,9 +2,10 @@ import { Box, Center, HStack } from "@chakra-ui/react";
+@@ -2,9 +2,11 @@ import { Box, Center, HStack } from "@chakra-ui/react";
  
  import { InstallAppButton } from "@/components/InstallApp/InstallAppButton";
  
@@ -1005,23 +1005,25 @@ index 9a58612..fa60f03 100644
  
  import { CommunityBanner } from "./CommunityBanner";
 +import { DeckChecks } from "./DeckChecks";
++import { PrintCenter } from "./PrintCenter";
  import { SocialLinks } from "./SocialLinks";
  import { UpdateButton } from "./UpdateButton";
  import { WindowControls } from "./WindowControls";
-@@ -61,6 +62,7 @@ export const Header = () => {
+@@ -61,6 +63,8 @@ export const Header = () => {
          </Box>
          <HStack gap={{ base: "1", md: "2" }}>
            <InstallAppButton />
 +          {FOIL_DESKTOP && <DeckChecks />}
++          {FOIL_DESKTOP && <PrintCenter />}
            <UpdateButton />
            <SocialLinks />
          </HStack>
 diff --git a/src/components/Header/Library.tsx b/src/components/Header/Library.tsx
 new file mode 100644
-index 0000000..224f4f1
+index 0000000..7a7d48c
 --- /dev/null
 +++ b/src/components/Header/Library.tsx
-@@ -0,0 +1,465 @@
+@@ -0,0 +1,467 @@
 +import { useState, useContext, useMemo, useEffect } from "react";
 +import {
 +  LuSearch,
@@ -1162,7 +1164,7 @@ index 0000000..224f4f1
 +      setError(e instanceof Error ? e.message : "Could not edit project.");
 +    }
 +  }
-+  function open(name: string) {
++  function open(name: string, printing = false) {
 +    if (activeProjectName !== name) {
 +      if (
 +        isProjectDirty &&
@@ -1172,6 +1174,8 @@ index 0000000..224f4f1
 +      void loadProject(name);
 +    }
 +    close();
++    if (printing)
++      window.dispatchEvent(new CustomEvent("foil-print", { detail: name }));
 +  }
 +  const choices = [
 +    ["All decks", LuBookOpen],
@@ -1231,6 +1235,7 @@ index 0000000..224f4f1
 +              {l}
 +            </option>
 +          ))}
++          <option value="pending">Pending prints</option>
 +          <option value="foil">Has foils</option>
 +          <option value="printed">Marked printed</option>
 +          <option value="unprinted">No print date</option>
@@ -1339,6 +1344,15 @@ index 0000000..224f4f1
 +              <small>
 +                Last printed <span>{date(r.meta.printed)}</span>
 +              </small>
++              {!r.backup && (
++                <small>
++                  {r.meta.printed && !projects[r.name].printLog?.owned.length
++                    ? "Print date only · set baseline"
++                    : r.pending
++                      ? r.pending + " pending"
++                      : "All printed"}
++                </small>
++              )}
 +              {manage === r.name && (
 +                <div className="lib-menu">
 +                  {!action ? (
@@ -1366,24 +1380,6 @@ index 0000000..224f4f1
 +                          >
 +                            {r.meta.archived ? "Restore" : "Archive"}
 +                          </button>
-+                          <button
-+                            onClick={() => {
-+                              patch(r.name, { printed: Date.now() });
-+                              edit();
-+                            }}
-+                          >
-+                            Mark printed today
-+                          </button>
-+                          {r.meta.printed && (
-+                            <button
-+                              onClick={() => {
-+                                patch(r.name, { printed: undefined });
-+                                edit();
-+                              }}
-+                            >
-+                              Clear print date
-+                            </button>
-+                          )}
 +                        </>
 +                      )}
 +                      <button
@@ -1461,6 +1457,14 @@ index 0000000..224f4f1
 +                >
 +                  {activeProjectName === r.name ? "Resume" : "Open"}
 +                </button>
++                {!r.backup && (
++                  <button
++                    disabled={disabled}
++                    onClick={() => open(r.name, true)}
++                  >
++                    Print center
++                  </button>
++                )}
 +                {!r.backup &&
 +                  !r.meta.archived &&
 +                  r.checks
@@ -1485,6 +1489,458 @@ index 0000000..224f4f1
 +        ))}
 +      </datalist>
 +    </div>
++  );
++}
+diff --git a/src/components/Header/PrintCenter.tsx b/src/components/Header/PrintCenter.tsx
+new file mode 100644
+index 0000000..babad3a
+--- /dev/null
++++ b/src/components/Header/PrintCenter.tsx
+@@ -0,0 +1,446 @@
++import { Button, HStack, Text, VStack, Input, Badge } from "@chakra-ui/react";
++import { useContext, useState, useEffect } from "react";
++
++import {
++  DialogRoot,
++  DialogContent,
++  DialogHeader,
++  DialogTitle,
++  DialogBody,
++  DialogFooter,
++  DialogCloseTrigger,
++} from "@/components/ui/dialog";
++
++import { ImagesContext, type ProjectData } from "@/context/ImagesContext";
++import { PreviewContext } from "@/context/PreviewContext";
++import { useGeneratePdf } from "@/hooks/useGeneratePdf";
++import { usePreviewData } from "@/hooks/usePreviewData";
++import { useCardSizeRedrawStore } from "@/store/cardSizeRedrawStore";
++import { useDownloadProgressStore } from "@/store/downloadProgressStore";
++import { useSettingsStore } from "@/store/settingsStore";
++import { backupName } from "@/utils/library";
++import {
++  comparePrints,
++  printOrder,
++  record,
++  matchJob,
++  type PrintedCard,
++} from "@/utils/print-history";
++import { progressEvents } from "@/utils/progress-events";
++
++import { getGeneratePdfBlocker } from "../BottomBar/generate-pdf-blocker";
++
++function label(c: PrintedCard) {
++  return c.name + " · " + (c.foil ? "Foil" : "Regular") + " · " + c.version;
++}
++function Desk({ name, p }: { name: string; p: ProjectData }) {
++  const {
++    sortedSlots,
++    isRendering,
++    setIsRendering,
++    isLoadingProject,
++    isProjectDirty,
++    imagesWithError,
++  } = useContext(ImagesContext);
++  const { contentRef } = useContext(PreviewContext);
++  const { rows, pending, removed } = comparePrints(p.slots, p.printLog?.owned);
++  const [tab, setTab] = useState("Changes");
++  const [selected, select] = useState(() => pending.map((r) => r.index));
++  const [pulls, setPulls] = useState<number[]>([]);
++  const [query, search] = useState("");
++  const [notice, setNotice] = useState("");
++  const [confirm, ask] = useState<"Printed" | "Removed" | "Undo">();
++  const mode = useSettingsStore((s) => s.settings.printMode);
++  const order = printOrder(p.slots);
++  const chosen = sortedSlots.filter((_, i) => selected.includes(order[i]));
++  const generate = useGeneratePdf(contentRef, chosen);
++  const { pages } = usePreviewData(chosen);
++  const blocker = getGeneratePdfBlocker({
++    isRendering,
++    isLoadingProject,
++    isLoadingImages: useDownloadProgressStore((s) => s.pending > 0),
++    isResizingCards: useCardSizeRedrawStore((s) => s.isRedrawing),
++    pages,
++  });
++  const jobs = p.printLog?.events ?? [];
++  const stale =
++    isProjectDirty ||
++    imagesWithError.length > 0 ||
++    isLoadingProject ||
++    sortedSlots.length !== p.slots.length;
++  const ids = pending.map((r) => r.index);
++  const selectedRows = rows.filter((r) => selected.includes(r.index));
++  const view = (tab === "Changes" ? pending : rows).filter((r) =>
++    label(r.card).toLowerCase().includes(query.toLowerCase().trim()),
++  );
++  const toggle = (list: number[], i: number) =>
++    list.includes(i) ? list.filter((n) => n !== i) : [...list, i];
++  function move(t: string) {
++    setTab(t);
++    search("");
++    select(t === "Changes" ? ids : []);
++    setPulls([]);
++    ask(undefined);
++    setNotice("");
++  }
++  function apply() {
++    const store = useSettingsStore.getState();
++    if (!confirm || store.projects[name] !== p || stale) return;
++    const next = record(
++      p,
++      confirm,
++      confirm === "Printed" ? selected : [],
++      confirm === "Removed" ? pulls : [],
++    );
++    store.importProjects({ [name]: next });
++    const todo = comparePrints(next.slots, next.printLog?.owned);
++    setTab("Changes");
++    search("");
++    select(todo.pending.map((r) => r.index));
++    setPulls([]);
++    ask(undefined);
++    setNotice(
++      confirm === "Undo"
++        ? "Last physical update undone."
++        : confirm === "Removed"
++          ? "Removals recorded."
++          : "Prints recorded.",
++    );
++  }
++  function pdf() {
++    if (!chosen.length || blocker || stale) return;
++    setIsRendering(true);
++    console.time("save");
++    progressEvents.emit("progress", { progress: 0, phase: "Initializing" });
++    setNotice("");
++    void generate().then(() => {
++      if (
++        useSettingsStore.getState().projects[name]?.printLog?.events[0] !==
++        jobs[0]
++      )
++        setNotice(
++          "PDF exported. Mark the selected cards printed after checking the physical copies.",
++        );
++    });
++  }
++  const busy = isRendering || !!confirm;
++  return (
++    <>
++      <DialogBody>
++        <VStack gap="3" align="stretch">
++          <HStack wrap="wrap">
++            {["Changes", "All cards", "Remove", "History"].map((t, i) => (
++              <Button
++                key={t}
++                size="sm"
++                variant={tab === t ? "solid" : "outline"}
++                disabled={busy}
++                onClick={() => move(t)}
++              >
++                {t} (
++                {[pending.length, rows.length, removed.length, jobs.length][i]})
++              </Button>
++            ))}
++          </HStack>
++          {stale && (
++            <Text role="alert" color="orange.fg">
++              Save any edits and resolve missing images before printing. Reopen
++              the project if needed.
++            </Text>
++          )}
++          {notice && (
++            <Text role="status" color="green.fg">
++              {notice}
++            </Text>
++          )}
++          {!p.printLog?.owned.length && p.library?.printed && (
++            <Text>
++              Only a previous print date is available. Select the copies you own
++              and mark them printed to establish a starting point.
++            </Text>
++          )}
++          {tab === "History" ? (
++            <>
++              <Text fontSize="sm">
++                PDF exports and confirmed physical changes are recorded
++                separately. Undo reverses the latest physical update.
++              </Text>
++              {p.printLog?.undo && (
++                <Button
++                  size="sm"
++                  disabled={busy || stale}
++                  onClick={() => ask("Undo")}
++                >
++                  Undo last physical update
++                </Button>
++              )}
++              {!jobs.length && <Text>No history yet.</Text>}
++              {jobs.map((e, i) => (
++                <details key={i}>
++                  <summary style={{ cursor: "pointer" }}>
++                    {e.kind} · {new Date(e.when).toLocaleString()} ·{" "}
++                    {e.kind === "Removed" ? e.removed.length : e.cards.length}{" "}
++                    cards{" "}
++                    {e.mode && " · " + e.mode + " · " + e.pages + " pages"}
++                  </summary>
++                  {e.cards.map((c, n) => (
++                    <Text key={n} fontSize="sm">
++                      {label(c)}
++                    </Text>
++                  ))}
++                  {e.removed.map((c, n) => (
++                    <Text key={"old" + n} fontSize="sm">
++                      Removed or replaced · {label(c)}
++                    </Text>
++                  ))}
++                  {e.cards.length > 0 && (
++                    <Button
++                      size="xs"
++                      disabled={busy}
++                      onClick={() => {
++                        const ids = matchJob(rows, e.cards);
++                        move("All cards");
++                        select(ids);
++                        setNotice(
++                          ids.length +
++                            " of " +
++                            e.cards.length +
++                            " copies still match and are selected.",
++                        );
++                      }}
++                    >
++                      Select matching copies
++                    </Button>
++                  )}
++                </details>
++              ))}
++            </>
++          ) : tab === "Remove" ? (
++            <>
++              <Text>
++                Pull these extra copies from the physical deck. Replacements are
++                listed with their new artwork under Changes.
++              </Text>
++              {!removed.length && <Text>No extra copies to remove.</Text>}
++              {removed.map((c, i) => (
++                <label key={i}>
++                  <input
++                    type="checkbox"
++                    disabled={busy}
++                    checked={pulls.includes(i)}
++                    onChange={() => setPulls(toggle(pulls, i))}
++                  />{" "}
++                  {label(c)}
++                </label>
++              ))}
++            </>
++          ) : (
++            <>
++              <Text fontSize="sm">
++                {tab === "Changes"
++                  ? "New cards and replacements are selected by default."
++                  : "Choose individual copies to reprint, including damaged cards."}{" "}
++                Selecting cards here leaves the saved layout intact.
++              </Text>
++              <HStack wrap="wrap">
++                <Input
++                  flex="1"
++                  minW="150px"
++                  size="sm"
++                  placeholder="Find a card or finish"
++                  value={query}
++                  onChange={(e) => search(e.target.value)}
++                />
++                <Button
++                  size="xs"
++                  disabled={busy}
++                  onClick={() => select(view.map((r) => r.index))}
++                >
++                  Select shown
++                </Button>
++                <Button size="xs" disabled={busy} onClick={() => select([])}>
++                  Clear
++                </Button>
++                <Button
++                  size="xs"
++                  disabled={busy}
++                  onClick={() => select(rows.map((r) => r.index))}
++                >
++                  Select whole deck
++                </Button>
++              </HStack>
++              {!view.length && (
++                <Text>
++                  {query
++                    ? "No matching cards."
++                    : "No new cards to print. Use All cards for individual reprints."}
++                </Text>
++              )}
++              {view.map((r) => (
++                <HStack
++                  key={r.index}
++                  as="label"
++                  cursor="pointer"
++                  borderBottomWidth="1px"
++                  py="1"
++                >
++                  <input
++                    disabled={busy}
++                    type="checkbox"
++                    checked={selected.includes(r.index)}
++                    onChange={() => select(toggle(selected, r.index))}
++                  />
++                  <VStack gap="0" flex="1" align="stretch">
++                    <Text fontWeight="medium">
++                      {r.index + 1}. {r.card.name}
++                    </Text>
++                    <Text fontSize="xs" color="fg.muted">
++                      {r.card.version} · {r.card.foil ? "Foil" : "Regular"}
++                      {r.before?.when &&
++                        " · Printed " +
++                          new Date(r.before.when).toLocaleDateString()}
++                    </Text>
++                    {r.before && r.reason !== "Printed" && (
++                      <Text fontSize="xs" color="orange.fg">
++                        Replace {label(r.before)}
++                      </Text>
++                    )}
++                  </VStack>
++                  <Badge
++                    colorPalette={r.reason === "Printed" ? "green" : "blue"}
++                  >
++                    {r.reason}
++                  </Badge>
++                </HStack>
++              ))}
++            </>
++          )}
++        </VStack>
++      </DialogBody>
++      <DialogFooter flexWrap="wrap" justifyContent="space-between">
++        {confirm ? (
++          <>
++            <Text fontSize="sm">
++              {confirm === "Undo"
++                ? "Restore the previous physical inventory?"
++                : confirm === "Removed"
++                  ? "Confirm " + pulls.length + " copies were removed?"
++                  : "Confirm " +
++                    selected.length +
++                    " physical copies, including any replacements?"}
++            </Text>
++            <Button size="sm" onClick={() => ask(undefined)}>
++              Cancel
++            </Button>
++            <Button
++              size="sm"
++              colorPalette="green"
++              disabled={stale}
++              onClick={apply}
++            >
++              Confirm
++            </Button>
++          </>
++        ) : tab === "Remove" ? (
++          <>
++            <Button
++              size="sm"
++              onClick={() => setPulls(removed.map((_, i) => i))}
++            >
++              Select all removals
++            </Button>
++            <Button
++              size="sm"
++              disabled={!pulls.length || stale}
++              onClick={() => ask("Removed")}
++            >
++              Mark removed ({pulls.length})
++            </Button>
++          </>
++        ) : tab === "History" ? null : (
++          <>
++            <Text fontSize="sm">
++              {selected.length} selected ·{" "}
++              {selectedRows.filter((r) => r.card.foil).length} foil ·{" "}
++              {pages.length} pages · {mode}
++            </Text>
++            <Text fontSize="xs">
++              {blocker && selected.length ? blocker : ""}
++            </Text>
++            <HStack wrap="wrap">
++              <Button
++                size="sm"
++                variant="outline"
++                disabled={!selected.length || isRendering || stale}
++                onClick={() => ask("Printed")}
++              >
++                Mark selected printed
++              </Button>
++              <Button
++                size="sm"
++                colorPalette="blue"
++                disabled={!selected.length || !!blocker || stale}
++                onClick={pdf}
++              >
++                {tab === "Changes" &&
++                selected.length === ids.length &&
++                ids.every((id) => selected.includes(id))
++                  ? "Print Only Changes"
++                  : "Export selected PDF"}
++              </Button>
++            </HStack>
++          </>
++        )}
++      </DialogFooter>
++    </>
++  );
++}
++export function PrintCenter() {
++  const {
++    activeProjectName: name,
++    projects,
++    isLoadingProject,
++    isRendering,
++  } = useContext(ImagesContext);
++  const [target, setTarget] = useState("");
++  useEffect(() => {
++    function open(e: Event) {
++      setTarget((e as CustomEvent<string>).detail);
++    }
++    window.addEventListener("foil-print", open);
++    return () => window.removeEventListener("foil-print", open);
++  }, []);
++  const p = name ? projects[name] : undefined;
++  const open = !!target && target === name && !isLoadingProject && !!p;
++  return (
++    <>
++      {name && p && !backupName(name) && (
++        <Button
++          size="xs"
++          variant="subtle"
++          disabled={isRendering || isLoadingProject}
++          onClick={() => setTarget(name)}
++        >
++          Print center
++        </Button>
++      )}
++      <DialogRoot
++        open={open}
++        onOpenChange={(e) => {
++          if (!e.open && !isRendering) setTarget("");
++        }}
++        scrollBehavior="inside"
++        size="xl"
++        unmountOnExit
++      >
++        <DialogContent>
++          <DialogHeader>
++            <DialogTitle>Print center · {name}</DialogTitle>
++          </DialogHeader>
++          {open && p && name && <Desk key={name} name={name} p={p} />}
++          {!isRendering && <DialogCloseTrigger />}
++        </DialogContent>
++      </DialogRoot>
++    </>
 +  );
 +}
 diff --git a/src/components/Header/SyncAll.tsx b/src/components/Header/SyncAll.tsx
@@ -1668,7 +2124,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..f1a102f 100644
+index 5484f0b..194e535 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -1710,7 +2166,7 @@ index 5484f0b..f1a102f 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 1.9 · Updates"}
++            : "Foil 2.0 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -2365,10 +2821,10 @@ index 0ca785b..e1d6814 100644
      <SettingsForm />
    </VStack>
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
-index c6be4ba..45788cb 100644
+index c6be4ba..3ccbca4 100644
 --- a/src/context/ImagesContext.ts
 +++ b/src/context/ImagesContext.ts
-@@ -31,12 +31,30 @@ export type EmptyImageData = {
+@@ -31,12 +31,31 @@ export type EmptyImageData = {
  
  export type ImageData = GoogleImageData | LocalImageData | ScryfallImageData;
  
@@ -2390,6 +2846,7 @@ index c6be4ba..45788cb 100644
  };
  
  export type ProjectData = {
++  printLog?: import("@/utils/print-history").Ledger;
 +  library?: {
 +    favorite?: boolean;
 +    folder?: string;
@@ -2399,7 +2856,7 @@ index c6be4ba..45788cb 100644
    slots: SlotInputData[];
  };
  
-@@ -51,6 +69,8 @@ export type Image = BaseImage & ImageData;
+@@ -51,6 +70,8 @@ export type Image = BaseImage & ImageData;
  export type PossiblyEmptyImage = BaseImage & (ImageData | EmptyImageData);
  
  export type CardSlot = {
@@ -2408,7 +2865,7 @@ index c6be4ba..45788cb 100644
    id: string;
    front: Image | null;
    back: Image | null;
-@@ -95,7 +115,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
+@@ -95,7 +116,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
  };
  
  export const getSortedSlots = (slots: CardSlotsMap): CardSlot[] => {
@@ -2420,7 +2877,7 @@ index c6be4ba..45788cb 100644
  };
  
  export const getFronts = (slots: CardSlotsMap): Image[] => {
-@@ -179,6 +202,7 @@ export type ImagesContextValue = {
+@@ -179,6 +203,7 @@ export type ImagesContextValue = {
    onInsertEmptySlot: (position: number) => void;
    onError: (image: FailedImage) => void;
    onRemove: (uuid: string) => void;
@@ -2428,7 +2885,7 @@ index c6be4ba..45788cb 100644
    onClear: (uuids?: string[]) => void;
    onClearErrors: () => void;
    projects: ProjectsMap;
-@@ -212,6 +236,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
+@@ -212,6 +237,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
    onMoveSlotToAbsoluteIndex: () => {},
    onError: () => {},
    onRemove: () => {},
@@ -2437,10 +2894,18 @@ index c6be4ba..45788cb 100644
    onClearErrors: () => {},
    projects: {},
 diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
-index 179d583..348c91f 100644
+index 179d583..65eff90 100644
 --- a/src/context/ImagesProvider.tsx
 +++ b/src/context/ImagesProvider.tsx
-@@ -237,7 +237,14 @@ export const ImagesProvider = (
+@@ -23,6 +23,7 @@ import {
+   persistImageQueryData,
+   removeImageQueryData,
+ } from "@/utils/imageQueryCache";
++import { printOrder } from "@/utils/print-history";
+ 
+ import { useImageDownloadManager } from "./ImageDownloadManager";
+ import {
+@@ -237,7 +238,14 @@ export const ImagesProvider = (
        const slotId = nanoid();
        const front = item.front ? { ...item.front, uuid: slotId } : null;
        const back = item.back ? { ...item.back, uuid: `${slotId}:back` } : null;
@@ -2456,7 +2921,7 @@ index 179d583..348c91f 100644
      });
  
      // Trigger all downloads OUTSIDE the state updater. React may invoke state
-@@ -284,6 +291,10 @@ export const ImagesProvider = (
+@@ -284,6 +292,10 @@ export const ImagesProvider = (
    ) => {
      onAddSlots(
        data.map((item) => ({
@@ -2467,16 +2932,21 @@ index 179d583..348c91f 100644
          front: item,
          back: null,
        })),
-@@ -589,6 +600,8 @@ export const ImagesProvider = (
+@@ -586,9 +598,12 @@ export const ImagesProvider = (
+     const saved = storeProjects[activeProjectName];
+     if (!saved) return false;
+     if (current.length !== saved.slots.length) return true;
++    const order = printOrder(saved.slots);
      return current.some((slot, i) => {
-       const s = saved.slots[i];
+-      const s = saved.slots[i];
++      const s = saved.slots[order[i]];
        if (
 +        JSON.stringify(slot.source) !== JSON.stringify(s.source) ||
 +        !!slot.isFoil !== !!s.isFoil ||
          imageKey(slot.front) !== imageKey(s.front) ||
          imageKey(slot.back) !== imageKey(s.back)
        )
-@@ -649,9 +662,59 @@ export const ImagesProvider = (
+@@ -649,9 +664,59 @@ export const ImagesProvider = (
      };
    }, [isProjectDirty]);
  
@@ -2536,7 +3006,7 @@ index 179d583..348c91f 100644
        front: slot.front,
        back: slot.back,
      }));
-@@ -685,7 +748,7 @@ export const ImagesProvider = (
+@@ -685,7 +750,7 @@ export const ImagesProvider = (
    };
  
    const loadProject = async (name: string) => {
@@ -2545,7 +3015,7 @@ index 179d583..348c91f 100644
      if (!project) return;
      setIsLoadingProject(true);
      try {
-@@ -759,6 +822,7 @@ export const ImagesProvider = (
+@@ -759,6 +824,7 @@ export const ImagesProvider = (
      onClear,
      onRemove,
      onAdd,
@@ -2724,6 +3194,80 @@ index 0000000..dee9963
 +  };
 +  return { paste, submit, busy, cancel };
 +}
+diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
+index 101ddfe..caf75aa 100644
+--- a/src/hooks/useGeneratePdf.ts
++++ b/src/hooks/useGeneratePdf.ts
+@@ -25,6 +25,7 @@ import { buildPdfManifest } from "@/utils/pdf-manifest/schema";
+ import { createPdfSink, type PdfSink } from "@/utils/pdf-output";
+ import { PdfUserError } from "@/utils/pdf-user-error";
+ import { workerStartError } from "@/utils/pdf-worker-start-error";
++import { printOrder, record } from "@/utils/print-history";
+ import { coveringWidthMm } from "@/utils/print-margin";
+ import { progressEvents } from "@/utils/progress-events";
+ import PdfWorker from "@/workers/pdf-worker?worker";
+@@ -105,15 +106,25 @@ const decodeImage = (src: string) =>
+ 
+ export const useGeneratePdf = (
+   contentRef: React.RefObject<HTMLElement | null>,
++  selection?: import("@/context/ImagesContext").CardSlot[],
+ ) => {
+   const queryClient = useQueryClient();
+   const settings = useSettingsStore((s) => s.settings);
+   const activeBasePdf = useSettingsStore(selectActiveBasePdf);
+   const basePdfBytes = activeBasePdf?.bytes ?? null;
+   const basePdfPageCount = activeBasePdf?.pageCount ?? 1;
+-  const { sortedSlots, setIsRendering } = useContext(ImagesContext);
++  const {
++    sortedSlots: all,
++    setIsRendering,
++    activeProjectName,
++    isProjectDirty,
++  } = useContext(ImagesContext);
++  const sortedSlots = selection ?? all;
++  const project = activeProjectName
++    ? useSettingsStore.getState().projects[activeProjectName]
++    : undefined;
+   const defaultCardBack = useSettingsStore((s) => s.defaultCardBack);
+-  const { pages, cardsPerPage } = usePreviewData();
++  const { pages, cardsPerPage } = usePreviewData(selection);
+   const cardPositionMeta = useCardPositionMeta();
+ 
+   const generatePdf = () =>
+@@ -170,7 +181,7 @@ export const useGeneratePdf = (
+       const guidesThickness = guideBorderWidth;
+       const guidesAtBleedEdge = settings.guidesAtBleedEdge;
+       const guideLength = Number(settings.guideLength);
+-      const pdfName = `${settings.filename}.pdf`;
++      const pdfName = `${settings.filename}${selection ? "-selected" : ""}.pdf`;
+       const extendedGuidesOnly = settings.extendedGuidesOnly;
+       const backPagesShowGuides = settings.backPagesShowGuides;
+       const cardHeight = Number(settings.cardHeight);
+@@ -606,6 +617,24 @@ export const useGeneratePdf = (
+           settled = true;
+           finish();
+           resolve();
++          if (
++            activeProjectName &&
++            project &&
++            !isProjectDirty &&
++            useSettingsStore.getState().projects[activeProjectName] === project
++          ) {
++            const chosen = new Set(sortedSlots.map((s) => s.id));
++            const order = printOrder(project.slots);
++            const indices = all.flatMap((s, i) =>
++              chosen.has(s.id) ? [order[i]] : [],
++            );
++            useSettingsStore.getState().importProjects({
++              [activeProjectName]: record(project, "PDF", indices, [], {
++                mode: settings.printMode,
++                pages: numberOfPages,
++              }),
++            });
++          }
+         } catch (error) {
+           console.error("Error merging PDFs", error);
+           fail(error);
 diff --git a/src/hooks/useGetCardsForDecklist.ts b/src/hooks/useGetCardsForDecklist.ts
 index 7935d6a..2680d6d 100644
 --- a/src/hooks/useGetCardsForDecklist.ts
@@ -2765,7 +3309,7 @@ index 7935d6a..2680d6d 100644
  
  /**
 diff --git a/src/hooks/usePreviewData.ts b/src/hooks/usePreviewData.ts
-index b5d139d..3b414db 100644
+index b5d139d..f06d8be 100644
 --- a/src/hooks/usePreviewData.ts
 +++ b/src/hooks/usePreviewData.ts
 @@ -9,6 +9,7 @@ import {
@@ -2784,7 +3328,17 @@ index b5d139d..3b414db 100644
    items: PreviewPageItem[];
    /** front/back: duplex pages; side-by-side: interleaved pairs on one page */
    pageType: "front" | "back" | "side-by-side";
-@@ -82,7 +84,7 @@ export const usePreviewData = () => {
+@@ -75,14 +77,15 @@ function buildBackRow(
+     .reverse(); // Mirror columns for duplex printing alignment
+ }
+ 
+-export const usePreviewData = () => {
+-  const { sortedSlots } = useContext(ImagesContext);
++export const usePreviewData = (selection?: CardSlot[]) => {
++  const { sortedSlots: all } = useContext(ImagesContext);
++  const sortedSlots = selection ?? all;
+   const settings = useSettingsStore((s) => s.settings);
+   const defaultCardBack = useSettingsStore((s) => s.defaultCardBack);
    const { cardsPerPage, rowsPerPage, columnsPerPage } = usePageLimits();
    const printMode = settings.printMode;
  
@@ -2793,7 +3347,7 @@ index b5d139d..3b414db 100644
      if (sortedSlots.length === 0) return [];
  
      if (printMode === "duplex") {
-@@ -306,7 +308,8 @@ export const usePreviewData = () => {
+@@ -306,7 +309,8 @@ export const usePreviewData = () => {
      }
  
      return [];
@@ -3692,13 +4246,14 @@ index 0000000..4e50969
 +});
 diff --git a/src/utils/library.ts b/src/utils/library.ts
 new file mode 100644
-index 0000000..6eb8c13
+index 0000000..7de1c0b
 --- /dev/null
 +++ b/src/utils/library.ts
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,162 @@
 +import type { ProjectsMap, ProjectData } from "@/context/ImagesContext";
 +
 +import { checkLink, projectLinks, type ReadResult } from "./deck-checks";
++import { comparePrints } from "./print-history";
 +
 +export const backupName = (name: string) =>
 +  / · before sync(?: \d+)?$/.test(name);
@@ -3809,6 +4364,7 @@ index 0000000..6eb8c13
 +      synced,
 +      search,
 +      backup: backupName(name),
++      pending: comparePrints(slots, project.printLog?.owned).pending.length,
 +      cards: slots.filter((s) => s.front || s.back).length,
 +      foils: slots.filter((s) => s.isFoil).length,
 +    };
@@ -3837,6 +4393,7 @@ index 0000000..6eb8c13
 +        r.search.includes(query.trim().toLowerCase()) &&
 +        (!filter ||
 +          r.status === filter ||
++          (filter === "pending" && r.pending > 0) ||
 +          (filter === "foil" && r.foils > 0) ||
 +          (filter === "printed" && r.meta.printed) ||
 +          (filter === "unprinted" && !r.meta.printed)),
@@ -3949,6 +4506,257 @@ index 9deaa87..868367c 100644
          // Update original line to reflect the combined state
          existing.originalLine = `${existing.originalLine} + ${trimmedLine}`;
        } else {
+diff --git a/src/utils/print-history.test.ts b/src/utils/print-history.test.ts
+new file mode 100644
+index 0000000..7746095
+--- /dev/null
++++ b/src/utils/print-history.test.ts
+@@ -0,0 +1,84 @@
++import { it, expect } from "vitest";
++
++import type { SlotInputData, ProjectData } from "@/context/ImagesContext";
++
++import { printOrder, comparePrints, matchJob, record } from "./print-history";
++
++const card = (name: string, id: string, foil = false): SlotInputData => ({
++  source: {
++    deck: "1",
++    entry: id,
++    name,
++    printing: id,
++    title: "Deck",
++    oracle: name,
++  },
++  front: { name, uri: "https://cards.scryfall.io/" + id + ".jpg" },
++  isFoil: foil,
++  back: null,
++});
++const land = card("Island", "1"),
++  red = card("Red", "2"),
++  foil = card("Island", "1", true);
++const project: ProjectData = { slots: [land, land, red] };
++const printed = record(project, "Printed", [0, 1, 2], [], undefined, 100);
++const diff = (p: ProjectData) => comparePrints(p.slots, p.printLog?.owned);
++it("PDF history never marks a card as printed", () => {
++  const p = record(project, "PDF", [1], [], { pages: 1, mode: "fronts-only" });
++  expect(diff(p).pending).toHaveLength(3);
++  expect(p.printLog?.events[0].cards).toHaveLength(1);
++  expect(p.library?.printed).toBeUndefined();
++});
++it("matches copies regardless of order and detects quantity changes", () => {
++  expect(diff({ ...printed, slots: [red, land, land] }).pending).toHaveLength(
++    0,
++  );
++  expect(
++    diff({ ...printed, slots: [red, land, land, land] }).pending,
++  ).toHaveLength(1);
++  expect(diff({ ...printed, slots: [red, land] }).removed).toHaveLength(1);
++});
++it("matches identical art before replacements and preserves prior foil status", () => {
++  const d = diff({ ...printed, slots: [foil, land, card("Red", "5")] });
++  expect(d.pending.map((r) => r.reason)).toEqual(["To foil", "Artwork"]);
++  expect(d.removed).toHaveLength(0);
++});
++it("counts selected prints and records an individual reprint only once", () => {
++  const partial = record(project, "Printed", [0], []);
++  expect(diff(partial).pending).toHaveLength(2);
++  const again = record(partial, "Printed", [0], []);
++  expect(again.printLog?.owned).toHaveLength(1);
++  expect(again.printLog?.events).toHaveLength(2);
++});
++it("undoes a partial removal and keeps export log separate", () => {
++  const smaller = { ...printed, slots: [red] };
++  const pulled = record(smaller, "Removed", [], [0]);
++  expect(diff(pulled).removed).toHaveLength(1);
++  const undone = record(record(pulled, "PDF", [0], []), "Undo", [], []);
++  expect(diff(undone).removed).toHaveLength(2);
++  expect(undone.library?.printed).toBe(100);
++});
++it("retains unchanged MPC art despite updated entry metadata and flags reverse swaps", () => {
++  const front = { id: "custom", name: "custom.png" };
++  const prior = record({ slots: [{ ...red, front }] }, "Printed", [0], []);
++  const current = { ...prior, slots: [{ ...card("Red", "99"), front }] };
++  expect(diff(current).pending).toHaveLength(0);
++  expect(
++    diff({
++      ...prior,
++      slots: [{ ...red, front, back: { id: "new", name: "new" } }],
++    }).pending,
++  ).toHaveLength(1);
++});
++it("reselects matching historical copies without reusing the same slot", () => {
++  expect(
++    matchJob(diff({ slots: [land] }).rows, printed.printLog!.owned),
++  ).toEqual([0]);
++});
++it("keeps a previous manual date without inferring ownership", () => {
++  expect(diff({ ...project, library: { printed: 20 } }).pending).toHaveLength(
++    3,
++  );
++});
++it("maps regular and foil selections back to saved copy indices", () =>
++  expect(printOrder([foil, red, land, foil])).toEqual([1, 2, 0, 3]));
+diff --git a/src/utils/print-history.ts b/src/utils/print-history.ts
+new file mode 100644
+index 0000000..4cd17c9
+--- /dev/null
++++ b/src/utils/print-history.ts
+@@ -0,0 +1,155 @@
++import type {
++  ImageData,
++  SlotInputData,
++  ProjectData,
++} from "@/context/ImagesContext";
++
++export type PrintedCard = {
++  name: string;
++  identity: string;
++  art: string;
++  foil: boolean;
++  when?: number;
++  version: string;
++};
++export type PrintRecord = {
++  when: number;
++  kind: "PDF" | "Printed" | "Removed" | "Undo";
++  cards: PrintedCard[];
++  removed: PrintedCard[];
++  mode?: string;
++  pages?: number;
++};
++export type Ledger = {
++  owned: PrintedCard[];
++  events: PrintRecord[];
++  undo?: { owned: PrintedCard[]; printed?: number };
++};
++export type Change = {
++  index: number;
++  card: PrintedCard;
++  before?: PrintedCard;
++  reason: string;
++};
++function face(f: ImageData | null) {
++  return !f
++    ? ""
++    : "id" in f
++      ? "mpc:" + f.id
++      : "hash" in f
++        ? "file:" + f.hash
++        : "url:" + f.uri.split("?")[0];
++}
++export function describe(s: SlotInputData): PrintedCard {
++  const f = s.front ?? s.back;
++  const name =
++    s.source?.name || (f && ("name" in f ? f.name : f.file.name)) || "Card";
++  const identity = s.source?.oracle || name.trim().toLowerCase();
++  const version = !f
++    ? ""
++    : "id" in f
++      ? "MPCFill · " + f.name + " · " + f.id.slice(-7)
++      : "file" in f
++        ? f.file.name
++        : (s.source?.printing || f.uri.split("/").pop() || "").slice(0, 8);
++  return {
++    name,
++    identity,
++    art: JSON.stringify([face(s.front), face(s.back)]),
++    foil: !!s.isFoil,
++    version,
++  };
++}
++export const physicalKey = (c: PrintedCard) => JSON.stringify([c.art, c.foil]);
++export function comparePrints(
++  slots: SlotInputData[],
++  owned: PrintedCard[] = [],
++) {
++  const previous = new Set(owned.map((_, i) => i));
++  const rows: Change[] = slots.flatMap((s, index) =>
++    s.front || s.back ? [{ index, card: describe(s), reason: "New" }] : [],
++  );
++  const match = (test: (a: PrintedCard, b: PrintedCard) => boolean) => {
++    for (const r of rows) {
++      if (r.before) continue;
++      for (const i of previous) {
++        const old = owned[i];
++        if (!test(r.card, old)) continue;
++        previous.delete(i);
++        r.before = old;
++        const differences = [];
++        if (old.art !== r.card.art) differences.push("Artwork");
++        if (old.foil !== r.card.foil)
++          differences.push(r.card.foil ? "To foil" : "To regular");
++        r.reason = differences.join(" + ") || "Printed";
++        break;
++      }
++    }
++  };
++  match((a, b) => physicalKey(a) === physicalKey(b));
++  match((a, b) => a.art === b.art);
++  match((a, b) => a.identity === b.identity && a.foil === b.foil);
++  match((a, b) => a.identity === b.identity);
++  const pending = rows.filter((r) => r.reason !== "Printed");
++  return { rows, pending, removed: [...previous].map((i) => owned[i]) };
++}
++export function record(
++  project: ProjectData,
++  kind: PrintRecord["kind"],
++  selected: number[],
++  pulls: number[],
++  details?: { mode: string; pages: number },
++  when = Date.now(),
++): ProjectData {
++  const ledger: Ledger = project.printLog ?? { owned: [], events: [] };
++  const { rows, removed } = comparePrints(project.slots, ledger.owned);
++  const picked = new Set(selected);
++  const batch = rows.filter((r) => picked.has(r.index));
++  const cards = batch.map((r) => r.card);
++  let owned = ledger.owned,
++    undo = ledger.undo,
++    printed = project.library?.printed;
++  const discarded: PrintedCard[] = [];
++  if (kind === "Undo") {
++    if (!undo) return project;
++    owned = undo.owned;
++    printed = undo.printed;
++    undo = undefined;
++  } else if (kind !== "PDF") {
++    const drop = new Set<PrintedCard>();
++    for (const i of pulls) if (removed[i]) drop.add(removed[i]);
++    for (const r of batch) if (r.before) drop.add(r.before);
++    if (!drop.size && !cards.length) return project;
++    discarded.push(...drop);
++    undo = { owned, printed };
++    owned = [
++      ...owned.filter((o) => !drop.has(o)),
++      ...cards.map((c) => ({ ...c, when })),
++    ];
++    if (cards.length) printed = when;
++  }
++  const event = { when, kind, cards, removed: discarded, ...details };
++  return {
++    ...project,
++    library: { ...project.library, printed },
++    printLog: { owned, events: [event, ...ledger.events], undo },
++  };
++}
++export function matchJob(rows: Change[], cards: PrintedCard[]) {
++  const rest = new Set(rows);
++  const ids: number[] = [];
++  for (const c of cards) {
++    const r = [...rest].find((row) => physicalKey(row.card) === physicalKey(c));
++    if (r) {
++      ids.push(r.index);
++      rest.delete(r);
++    }
++  }
++  return ids;
++}
++
++// Saved projects can arrive in Archidekt order. The editor always groups regular copies first.
++export const printOrder = (slots: SlotInputData[]) =>
++  slots
++    .map((_, i) => i)
++    .sort((a, b) => Number(!!slots[a].isFoil) - Number(!!slots[b].isFoil));
 diff --git a/src/utils/separate-sheets.test.ts b/src/utils/separate-sheets.test.ts
 new file mode 100644
 index 0000000..ecfcea9

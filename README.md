@@ -1,4 +1,4 @@
-# Print My Proxy · Foil Edition 1.9
+# Print My Proxy · Foil Edition 2.0
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
@@ -6,13 +6,21 @@ Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxier
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
 
+## Print center
+
+Open **Print center** on a saved deck. The **Changes** tab preselects new and replaced copies. **Print Only Changes** exports that selection to a PDF using your current settings. Regular and foil cards stay on separate sheets. Use **All cards** to reprint individual copies and **Remove** to track extras to take out of the deck.
+
+After checking the physical cards, choose **Mark selected printed** and confirm. Use **Select whole deck** to establish a starting point for an existing printed deck. A v1.9 print date alone cannot identify the artwork you printed.
+
+**History** logs PDF exports for saved layouts and confirmed physical changes locally. You can select matching copies from an earlier job or undo your last physical update. The library shows pending counts and a pending prints filter.
+
 ## Deck library
 
 Open **Decks → Library** or launch with saved projects. Use **Open editor** to start a new layout or turn off **Open library on startup** to go straight to the editor.
 
 Search by project, card or folder. Filter by sync status, foil or print date. Star favorites, browse backups and use the three-dot menu to rename, duplicate, move to a folder, archive, restore or delete a local project. Archived projects stay out of automatic checks and Sync All.
 
-Linked projects show commander art and color identity when available. Existing decks can pick these up during a successful check. New Archidekt imports use the source folder. Sync dates start with new imports and saved refreshes. Choose **Mark printed today** to record the last print date manually. Library organization and print dates are local to this installation.
+Linked projects show commander art and color identity when available. Existing decks can pick these up during a successful check. New Archidekt imports use the source folder. Sync dates start with new imports and saved refreshes. Confirm physical copies in Print center to record the print date. Library organization and print dates are local to this installation.
 
 ## Sharper Windows interface
 
@@ -56,7 +64,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 1.9 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 2.0 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
