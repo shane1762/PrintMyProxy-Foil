@@ -1,10 +1,19 @@
-# Print My Proxy · Foil Edition 2.6
+# Print My Proxy · Foil Edition 2.7
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Print preflight in Foil Edition 2.7
+
+Generate PDF, Print Center exports and combined print jobs now open a review before saving. Review the warnings and choose Continue to PDF. Missing or unreadable artwork and clipped cards block export until corrected.
+
+- Inspect the selected artwork for decode failures and resolution problems. Retry failed images, reset alignment or switch to fronts only where appropriate. In the editor, review higher-resolution MPCFill suggestions for low-resolution fronts and apply a replacement. Searches use the card name and respect hidden art and official-only mode.
+- Check duplicates, linked quantities, foil choices and missing double-faced reverses. New Archidekt imports store reference details. Choose Compare with Archidekt for older projects or a live comparison without syncing. Restore a finish or reverse in the editor. Partial jobs use the full project for linked quantity checks.
+- Zoom in on regular and foil pages with an adjustable printer margin. This layout preview omits cut guides and PDF backgrounds. Check your final PDF before printing.
+- Costs shows sheet counts, unused positions, paper, ink and laminate estimates, with totals per card and deck. Shared sheets are split by occupied positions. Duplex uses two ink charges per sheet. Edit USD rates and safe margin on this device. Starting estimates use $0.55 per sheet, $9.99 per 36 laminate sheets, $0.10 ink per printed side and a 3 mm margin. Set laminate to zero when using pre-foiled stock.
 
 ## Complete Backup & Recovery
 
@@ -118,7 +127,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 2.6 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 2.7 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 

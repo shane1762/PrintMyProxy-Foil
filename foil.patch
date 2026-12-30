@@ -48,6 +48,52 @@ index dd35406..c6b7ab2 100644
        <PaginationPrevTrigger />
        {/* Numbered pages need more room than a phone has, so fall back to a
            "3 of 12" readout on narrow screens. */}
+diff --git a/src/components/BottomBar/PreviewActions.tsx b/src/components/BottomBar/PreviewActions.tsx
+index 0c6926f..a72929c 100644
+--- a/src/components/BottomBar/PreviewActions.tsx
++++ b/src/components/BottomBar/PreviewActions.tsx
+@@ -36,6 +36,7 @@ import {
+ } from "@/components/ui/select";
+ import { Tooltip } from "@/components/ui/tooltip";
+ 
++import { usePreflight } from "@/components/Preflight";
+ import { DownloadDialog } from "@/components/Preview/Card/DownloadDialog";
+ import { useCardActions } from "@/components/Preview/Card/useCardActions";
+ import { useDownloadPrompt } from "@/components/Preview/Card/useDownloadPrompt";
+@@ -107,7 +108,7 @@ const PrintModeToggle = () => {
+ };
+ 
+ export const PreviewActions = () => {
+-  const { isRendering, isLoadingProject, setIsRendering, images } =
++  const { isRendering, isLoadingProject, setIsRendering, images, sortedSlots } =
+     useContext(ImagesContext);
+   const { contentRef } = useContext(PreviewContext);
+   const isLoadingImages = useDownloadProgressStore((s) => s.pending > 0);
+@@ -134,6 +135,7 @@ export const PreviewActions = () => {
+     void generatePdf();
+   };
+ 
++  const preflight = usePreflight({ slots: sortedSlots, pages }, handleSave);
+   const { remove, isDownloading, downloadImages, pairedBackCount } =
+     useCardActions({
+       images,
+@@ -148,6 +150,7 @@ export const PreviewActions = () => {
+ 
+   return (
+     <HStack gap={{ base: "1", md: "2" }} minWidth="0">
++      {preflight.dialog}
+       <PrintModeToggle />
+       <Tooltip
+         disabled={generateBlocker === null}
+@@ -160,7 +163,7 @@ export const PreviewActions = () => {
+           size={{ base: "xs", md: "md" }}
+           flexShrink={0}
+           disabled={generateBlocker !== null}
+-          onClick={() => handleSave()}
++          onClick={preflight.start}
+         >
+           <Box as="span" hideBelow="sm">
+             Generate PDF
 diff --git a/src/components/DecklistDialog.tsx b/src/components/DecklistDialog.tsx
 index fd0cf75..d67c26e 100644
 --- a/src/components/DecklistDialog.tsx
@@ -2562,10 +2608,10 @@ index 0000000..7a7d48c
 +}
 diff --git a/src/components/Header/PrintCenter.tsx b/src/components/Header/PrintCenter.tsx
 new file mode 100644
-index 0000000..babad3a
+index 0000000..a78424d
 --- /dev/null
 +++ b/src/components/Header/PrintCenter.tsx
-@@ -0,0 +1,446 @@
+@@ -0,0 +1,450 @@
 +import { Button, HStack, Text, VStack, Input, Badge } from "@chakra-ui/react";
 +import { useContext, useState, useEffect } from "react";
 +
@@ -2578,6 +2624,8 @@ index 0000000..babad3a
 +  DialogFooter,
 +  DialogCloseTrigger,
 +} from "@/components/ui/dialog";
++
++import { usePreflight } from "@/components/Preflight";
 +
 +import { ImagesContext, type ProjectData } from "@/context/ImagesContext";
 +import { PreviewContext } from "@/context/PreviewContext";
@@ -2691,9 +2739,11 @@ index 0000000..babad3a
 +        );
 +    });
 +  }
++  const preflight = usePreflight({ slots: chosen, pages, partial: true }, pdf);
 +  const busy = isRendering || !!confirm;
 +  return (
 +    <>
++      {preflight.dialog}
 +      <DialogBody>
 +        <VStack gap="3" align="stretch">
 +          <HStack wrap="wrap">
@@ -2948,7 +2998,7 @@ index 0000000..babad3a
 +                size="sm"
 +                colorPalette="blue"
 +                disabled={!selected.length || !!blocker || stale}
-+                onClick={pdf}
++                onClick={preflight.start}
 +              >
 +                {tab === "Changes" &&
 +                selected.length === ids.length &&
@@ -3014,13 +3064,14 @@ index 0000000..babad3a
 +}
 diff --git a/src/components/Header/PrintQueue.tsx b/src/components/Header/PrintQueue.tsx
 new file mode 100644
-index 0000000..e86b7b7
+index 0000000..612cb09
 --- /dev/null
 +++ b/src/components/Header/PrintQueue.tsx
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,501 @@
 +import { Button, HStack, Text, Badge, Input } from "@chakra-ui/react";
 +import { useContext, useState, useMemo, useRef, useEffect } from "react";
 +
++import { usePreflight } from "@/components/Preflight";
 +import { MeasurementCard, PageGrid } from "@/components/Preview/Preview";
 +
 +import { ImagesContext } from "@/context/ImagesContext";
@@ -3175,6 +3226,10 @@ index 0000000..e86b7b7
 +    progressEvents.emit("progress", { progress: 0, phase: "Initializing" });
 +    void generate();
 +  }
++  const preflight = usePreflight(
++    { slots: job.slots, pages, queue: job },
++    exportJob,
++  );
 +  async function guidePdf() {
 +    setGuideBusy(true);
 +    try {
@@ -3190,6 +3245,7 @@ index 0000000..e86b7b7
 +  const query = search.toLowerCase().trim();
 +  return (
 +    <div className="foil-queue">
++      {preflight.dialog}
 +      <div className="queue-summary">
 +        <div>
 +          <b>
@@ -3262,7 +3318,7 @@ index 0000000..e86b7b7
 +          size="sm"
 +          colorPalette="blue"
 +          disabled={disabled || confirm}
-+          onClick={exportJob}
++          onClick={preflight.start}
 +        >
 +          {isRendering ? "Generating PDF…" : "Export combined PDF"}
 +        </Button>
@@ -4902,7 +4958,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..5a2d709 100644
+index 5484f0b..3385e48 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -4944,7 +5000,7 @@ index 5484f0b..5a2d709 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 2.6 · Updates"}
++            : "Foil 2.7 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -5307,6 +5363,892 @@ index e34fe24..860548b 100644
      return null;
    }
  
+diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
+new file mode 100644
+index 0000000..9e6eeea
+--- /dev/null
++++ b/src/components/Preflight.tsx
+@@ -0,0 +1,880 @@
++import {
++  Button,
++  Stack,
++  HStack,
++  Text,
++  Box,
++  Input,
++  SimpleGrid,
++} from "@chakra-ui/react";
++import { useQueryClient, type QueryClient } from "@tanstack/react-query";
++import { useState, useRef, useEffect, useContext } from "react";
++
++import {
++  DialogRoot,
++  DialogContent,
++  DialogHeader,
++  DialogTitle,
++  DialogBody,
++  DialogFooter,
++  DialogCloseTrigger,
++} from "@/components/ui/dialog";
++
++import {
++  ImagesContext,
++  getIsImage,
++  type Image as Face,
++  type CardSlot,
++  type SlotInputData,
++} from "@/context/ImagesContext";
++import type { Settings } from "@/context/SettingsContext";
++import { FOIL_DESKTOP } from "@/desktop/window";
++import { loadDeck } from "@/hooks/useDeckLink";
++import type { PreviewPage } from "@/hooks/usePreviewData";
++import {
++  getQueryDataForImage,
++  getQueryKeyForImage,
++  type ImageQueryData,
++} from "@/queries/images";
++import {
++  getMpcFillCards,
++  searchMpcFill,
++  getIsMpcFillCardDownloadable,
++  type MpcFillCard,
++} from "@/queries/mpcfill/client";
++import {
++  parseMpcFillQuery,
++  normalizeMpcFillQuery,
++  formatMpcFillQuery,
++} from "@/queries/mpcfill/normalize-query";
++import { useSettingsStore } from "@/store/settingsStore";
++import { quality, useArt } from "@/utils/artwork";
++import { getImageName, getMpcFillSearchTerm } from "@/utils/change-print-queue";
++import {
++  hydrateImageQueryData,
++  persistImageQueryData,
++} from "@/utils/imageQueryCache";
++import {
++  rates,
++  estimate,
++  geometry,
++  audit,
++  type Issue,
++  type Rates,
++} from "@/utils/preflight";
++import { PRINT_MARGIN_MM, coveringWidthMm } from "@/utils/print-margin";
++import { processCanvas, activeTone } from "@/utils/print-profile";
++import type { QueueJob } from "@/utils/print-queue";
++
++type Job = {
++  slots: CardSlot[];
++  pages: PreviewPage[];
++  queue?: QueueJob;
++  partial?: boolean;
++};
++const money = (n: number) => "$" + n.toFixed(2);
++const storeKey = "foil-costs-1";
++function read() {
++  const p = { ...rates };
++  try {
++    const raw = JSON.parse(localStorage.getItem(storeKey) || "{}");
++    for (const k of Object.keys(rates) as (keyof Rates)[])
++      if (Number.isFinite(raw[k]) && raw[k] >= 0) p[k] = raw[k];
++  } catch {}
++  return p;
++}
++async function dataFor(
++  client: QueryClient,
++  image: Face,
++  s: Settings,
++  refresh = false,
++): Promise<ImageQueryData> {
++  const key = getQueryKeyForImage(image);
++  if (!refresh) {
++    const cached =
++      client.getQueryData<ImageQueryData>(key) ??
++      (await hydrateImageQueryData(key));
++    if (cached) return cached;
++  }
++  const data = await client.fetchQuery({
++    ...getQueryDataForImage(image, s),
++    staleTime: 0,
++    retry: false,
++    networkMode: "always",
++  });
++  if (refresh) {
++    const probe = await createImageBitmap(data.data);
++    probe.close();
++  }
++  await persistImageQueryData(key, data).catch(() => {});
++  return data;
++}
++async function inspect(
++  client: QueryClient,
++  image: Face,
++  s: Settings,
++  refresh: boolean,
++) {
++  const d = await dataFor(client, image, s, refresh);
++  const b = await createImageBitmap(d.data);
++  try {
++    const result = quality(
++      b.width,
++      b.height,
++      +s.cardWidth,
++      +s.cardHeight,
++      PRINT_MARGIN_MM,
++      +s.bleedEdge,
++      +s.maxDpi,
++    );
++    if ("original" in d && d.isUpscaled) {
++      const original = await createImageBitmap(d.original);
++      try {
++        const before = quality(
++          original.width,
++          original.height,
++          +s.cardWidth,
++          +s.cardHeight,
++          d.hasBleed ? 0 : PRINT_MARGIN_MM,
++          0,
++        );
++        if (before.ppi < 300)
++          result.issues.push("Upscaled from " + before.ppi + " PPI");
++      } finally {
++        original.close();
++      }
++    }
++    return result;
++  } finally {
++    b.close();
++  }
++}
++function Sheet({
++  p,
++  s,
++  margin,
++}: {
++  p: PreviewPage;
++  s: Settings;
++  margin: number;
++}) {
++  const ref = useRef<HTMLCanvasElement>(null);
++  const client = useQueryClient();
++  const [zoom, set] = useState(100);
++  useEffect(() => {
++    let stop = false;
++    async function draw() {
++      const c = ref.current!;
++      const { points, angle, w, h, W, H } = geometry(p, s);
++      const scale = Math.min(2200 / W, 3200 / H);
++      c.width = Math.round(W * scale);
++      c.height = Math.round(H * scale);
++      const ctx = c.getContext("2d")!;
++      ctx.scale(scale, scale);
++      ctx.fillStyle = "white";
++      ctx.fillRect(0, 0, W, H);
++      for (const [i, item] of p.items.entries()) {
++        if (stop) return;
++        if (!getIsImage(item.image) || !points[i]) continue;
++        const pt = points[i];
++        ctx.save();
++        ctx.translate(pt.x, pt.y);
++        ctx.rotate(angle);
++        ctx.beginPath();
++        ctx.rect(-w / 2, -h / 2, w, h);
++        ctx.clip();
++        try {
++          const d = await dataFor(client, item.image, s);
++          if (stop) return;
++          const b = await createImageBitmap(d.data);
++          const iw = coveringWidthMm(
++              +s.cardWidth,
++              +s.cardHeight,
++              b.width / b.height,
++            ),
++            ih = (iw * b.height) / b.width;
++          if (stop) {
++            b.close();
++            return;
++          }
++          ctx.drawImage(b, -iw / 2, -ih / 2, iw, ih);
++          b.close();
++        } catch {
++          if (stop) return;
++          ctx.fillStyle = "#ffe1df";
++          ctx.fillRect(-w / 2, -h / 2, w, h);
++        }
++        ctx.restore();
++      }
++      if (stop) return;
++      processCanvas(ctx, activeTone());
++      ctx.strokeStyle = "#cc3838";
++      ctx.setLineDash([1, 1]);
++      ctx.lineWidth = 0.22;
++      if (margin > 0)
++        ctx.strokeRect(margin, margin, W - 2 * margin, H - 2 * margin);
++    }
++    void draw();
++    return () => {
++      stop = true;
++    };
++  }, [p, s, margin, client]);
++  return (
++    <Stack>
++      <HStack>
++        <label>
++          Zoom　
++          <input
++            type="range"
++            aria-label="Preview zoom"
++            min="60"
++            max="400"
++            step="10"
++            value={zoom}
++            onChange={(e) => set(+e.target.value)}
++          />{" "}
++          {zoom}%
++        </label>
++      </HStack>
++      <Box bg="bg.muted" overflow="auto" maxH="55vh" p="2">
++        <canvas
++          ref={ref}
++          style={{
++            width: zoom + "%",
++            maxWidth: "none",
++            display: "block",
++            margin: "auto",
++          }}
++        />
++      </Box>
++      <Text fontSize="xs">
++        Layout preview · dashed red shows your safe margin. Cut guides and
++        background PDFs are omitted.
++      </Text>
++    </Stack>
++  );
++}
++
++function Suggestion({
++  issue,
++  apply,
++}: {
++  issue: Issue;
++  apply?: (card: MpcFillCard, query: string) => void;
++}) {
++  const [best, set] = useState<MpcFillCard>();
++  const [msg, show] = useState("Looking for higher resolution…");
++  const image = issue.slot!.front!;
++  const server = useSettingsStore((v) => v.mpcFillServerUrl);
++  const prefs = useArt();
++  const { query, cardType } = parseMpcFillQuery(getMpcFillSearchTerm(image));
++  const client = useQueryClient();
++  useEffect(() => {
++    if (prefs.official || !navigator.onLine) return;
++    let stop = false;
++    const term = normalizeMpcFillQuery(query);
++    void client
++      .fetchQuery({
++        queryKey: ["preflight-art", server, term, cardType],
++        queryFn: async () => {
++          const ids = await searchMpcFill(server, term, cardType, {
++            fuzzySearch: false,
++            sourceId: null,
++          });
++          return getMpcFillCards(server, ids.slice(0, 60));
++        },
++        staleTime: 300000,
++        retry: false,
++      })
++      .then((list) => {
++        if (stop) return;
++        const option = list
++          .filter(
++            (a) =>
++              getIsMpcFillCardDownloadable(a) &&
++              !prefs.hidden[a.identifier] &&
++              (!("id" in image) || a.identifier !== image.id) &&
++              (a.dpi ?? 0) > (issue.ppi ?? 0) &&
++              (a.dpi ?? 0) >= prefs.dpi,
++          )
++          .sort((a, b) => (b.dpi ?? 0) - (a.dpi ?? 0))[0];
++        set(option);
++        show("No higher DPI match in the first 60 MPCFill results.");
++      })
++      .catch(() => {
++        if (!stop) show("MPCFill search unavailable.");
++      });
++    return () => {
++      stop = true;
++    };
++  }, [server, query, cardType, client, prefs, image, issue.ppi]);
++  if (prefs.official)
++    return (
++      <Text fontSize="xs">
++        Official only · try a larger Scryfall scan or upscale the original.
++      </Text>
++    );
++  if (!navigator.onLine)
++    return <Text fontSize="xs">Reconnect to search MPCFill.</Text>;
++  return best ? (
++    <HStack wrap="wrap">
++      <Text fontSize="sm">
++        MPCFill · {best.name} · {best.sourceName} · {best.dpi} DPI reported
++      </Text>
++      {apply && (
++        <Button
++          size="xs"
++          onClick={() => apply(best, formatMpcFillQuery(query, cardType))}
++        >
++          Use higher resolution
++        </Button>
++      )}
++    </HStack>
++  ) : (
++    <Text fontSize="xs">{msg}</Text>
++  );
++}
++
++function Check({
++  job,
++  close,
++  proceed,
++}: {
++  job: Job;
++  close: () => void;
++  proceed: () => void;
++}) {
++  const { slots, pages, queue, partial } = job;
++  const ctx = useContext(ImagesContext);
++  const client = useQueryClient();
++  const s = useSettingsStore((v) => v.settings);
++  const [prices, setPrices] = useState(read);
++  const [tab, go] = useState("Checks"),
++    [page, jump] = useState(0);
++  const [rows, set] = useState<Issue[]>([]),
++    [progress, mark] = useState(0),
++    [ready, finish] = useState(false);
++  const [busy, wait] = useState(false),
++    [note, say] = useState(""),
++    [run, scan] = useState(0),
++    [offset, more] = useState(0);
++  const [source, compare] = useState(new Map<string, SlotInputData[]>());
++  const failed = useRef(new Set<string>());
++  const [full] = useState(ctx.sortedSlots);
++  const [errors] = useState(ctx.imagesWithError);
++  const [project] = useState(ctx.activeProjectName || "Current deck");
++  const owners = new Map(
++    slots.map((slot) => [
++      slot.id,
++      queue?.owners.get(slot.id)?.name ?? slot.source?.title ?? project,
++    ]),
++  );
++  const stats = estimate(pages, s, prices, owners);
++  const editable = !queue && !partial;
++  const front = slots.filter((v) => v.front || v.back);
++  const foil = front.filter((v) => v.isFoil).length;
++  const groups = new Map<string, SlotInputData[]>();
++  if (queue) for (const [name, p] of queue.sources) groups.set(name, p.slots);
++  else for (const name of owners.values()) groups.set(name, full);
++  const ids = [
++    ...new Set(slots.flatMap((v) => (v.source ? [v.source.deck] : []))),
++  ];
++  const unverified = slots.some(
++    (v) => v.source && !v.source.expected && !source.has(v.source.deck),
++  );
++  async function verify() {
++    wait(true);
++    say("");
++    const next = new Map(source);
++    try {
++      for (const id of ids)
++        next.set(
++          id,
++          (await loadDeck(id, AbortSignal.timeout(20000))).slotItems,
++        );
++      compare(next);
++      say("Compared with Archidekt. Saved decks have not changed.");
++    } catch {
++      say("Live comparison unavailable. Using saved import information.");
++    } finally {
++      wait(false);
++    }
++  }
++  useEffect(() => {
++    let stop = false;
++    async function check() {
++      finish(false);
++      mark(0);
++      set([]);
++      more(0);
++      const linked = slots.map((v) => {
++        const src = v.source;
++        if (!src || !source.has(src.deck)) return v;
++        const fresh = source.get(src.deck)!;
++        const match = fresh.find((m) =>
++          src.entry
++            ? m.source?.entry === src.entry
++            : m.source?.printing === src.printing,
++        );
++        return {
++          ...v,
++          source: {
++            ...src,
++            expected: match?.source?.expected ?? {
++              qty: 0,
++              foil: !!v.isFoil,
++              total: fresh.length,
++            },
++          },
++        };
++      });
++      const issues = audit(linked, groups, owners, s);
++      const byId = new Map(linked.map((v) => [v.id, v]));
++      if (!queue)
++        for (const image of errors)
++          issues.push({
++            text: "Failed image may have been omitted · " + getImageName(image),
++            error: true,
++          });
++      const known = new Map<
++        string,
++        Awaited<ReturnType<typeof inspect>> | null
++      >();
++      const warned = new Set<string>();
++      for (const [index, p] of pages.entries()) {
++        for (const item of p.items) {
++          if (stop) return;
++          if (!item.slotId) continue;
++          const slot = byId.get(item.slotId);
++          if (!slot) continue;
++          if (!getIsImage(item.image)) {
++            if (
++              item.face === "back" &&
++              slot.front &&
++              !slot.source?.expected?.back &&
++              !warned.has("empty")
++            ) {
++              warned.add("empty");
++              issues.push({
++                text: "One or more backs are blank. Set a default back or print fronts only.",
++                fix: "fronts",
++                page: index,
++              });
++            }
++            continue;
++          }
++          const key = JSON.stringify(getQueryKeyForImage(item.image));
++          if (!known.has(key)) {
++            try {
++              known.set(
++                key,
++                await inspect(
++                  client,
++                  item.image,
++                  s,
++                  run > 0 && failed.current.has(key),
++                ),
++              );
++              failed.current.delete(key);
++            } catch {
++              failed.current.add(key);
++              known.set(key, null);
++            }
++          }
++          const result = known.get(key);
++          if (warned.has(key)) continue;
++          const label = getImageName(item.image);
++          if (!result) {
++            issues.push({
++              text: label + " · missing, unreadable or corrupt image",
++              error: true,
++              fix: "retry",
++              slot,
++              page: index,
++            });
++            warned.add(key);
++          } else if (result.issues.length) {
++            issues.push({
++              text:
++                label +
++                " · " +
++                result.ppi +
++                " PPI · " +
++                result.issues.join(", "),
++              slot,
++              page: index,
++              ppi: result.ppi,
++              fix:
++                item.face === "front" && result.ppi < 300 ? "art" : undefined,
++            });
++            warned.add(key);
++          }
++        }
++        if (!stop) mark(index + 1);
++      }
++      if (!stop) {
++        set(issues);
++        finish(true);
++      }
++    }
++    void check().catch(() => {
++      if (!stop) {
++        set([{ text: "Inspection failed. Retry the scan.", error: true }]);
++        finish(true);
++      }
++    });
++    return () => {
++      stop = true;
++    };
++  }, [job, client, s, source, run]);
++  const issues = rows.slice();
++  for (const [index, p] of pages.entries()) {
++    const m = geometry(p, s).margin;
++    if (m < prices.margin - 0.001)
++      issues.push({
++        page: index,
++        text:
++          (m < 0 ? "Clipping · outside page by " : "Printer margin · only ") +
++          Math.abs(m).toFixed(2) +
++          " mm",
++        error: m < -0.001,
++        fix: "center",
++      });
++  }
++  const critical = issues.filter((r) => r.error).length;
++  const names = [
++    "Regular paper / sheet",
++    "Foil paper / sheet",
++    "Laminate / foil sheet",
++    "Ink / printed side",
++    "Safe margin (mm)",
++  ];
++  async function swap(v: CardSlot, a: MpcFillCard, query: string) {
++    wait(true);
++    try {
++      await ctx.onReplaceWithMpcFillImage([v.id], "front", {
++        id: a.identifier,
++        name: a.name + "." + a.extension,
++        query,
++      });
++      close();
++    } catch {
++      say("Download failed. Original artwork kept.");
++    } finally {
++      wait(false);
++    }
++  }
++  function fix(i: Issue) {
++    const slot = i.slot;
++    if (i.fix === "retry") {
++      scan(run + 1);
++      return;
++    }
++    if (i.fix === "center")
++      useSettingsStore.getState().setSettings((old) => ({
++        ...old,
++        offsetX: "0",
++        offsetY: "0",
++        pageRotation: "0",
++        backOffsetX: "0",
++        backOffsetY: "0",
++        backPageRotation: "0",
++      }));
++    if (i.fix === "fronts")
++      useSettingsStore
++        .getState()
++        .setSettings((old) => ({ ...old, printMode: "fronts-only" }));
++    if (i.fix === "back" && slot?.source?.expected?.back)
++      ctx.onAddBack(slot.id, slot.source.expected.back);
++    if (i.fix === "foil" && slot?.source?.expected)
++      ctx.correctFinish?.(slot.id, slot.source.expected.foil);
++    close();
++  }
++  return (
++    <DialogRoot
++      open
++      onOpenChange={(e) => {
++        if (!busy && !e.open) close();
++      }}
++      size="xl"
++      scrollBehavior="inside"
++    >
++      <DialogContent>
++        <DialogHeader>
++          <Stack gap="3" width="full" pr="6">
++            <DialogTitle>Print preflight</DialogTitle>
++            <SimpleGrid columns={3} gap="2">
++              <Box>
++                <Text fontWeight="bold">{front.length} cards</Text>
++                <Text fontSize="sm">
++                  {front.length - foil} regular · {foil} foil
++                </Text>
++              </Box>
++              <Box>
++                <Text fontWeight="bold">
++                  {stats.normal + stats.foil} sheets
++                </Text>
++                <Text fontSize="sm">
++                  {stats.normal} regular · {stats.foil} foil
++                </Text>
++              </Box>
++              <Box>
++                <Text fontWeight="bold">{money(stats.total)} estimated</Text>
++                <Text fontSize="sm">
++                  {money(stats.total / Math.max(1, front.length))} / card
++                </Text>
++              </Box>
++            </SimpleGrid>
++            <Text fontSize="sm">
++              {pages.length} PDF pages · {stats.unused} unused spaces ·{" "}
++              {ready
++                ? critical +
++                  " errors · " +
++                  (issues.length - critical) +
++                  " warnings"
++                : "Inspecting page " +
++                  Math.min(progress + 1, pages.length) +
++                  " of " +
++                  pages.length}
++            </Text>
++            <HStack wrap="wrap">
++              {["Checks", "Sheet preview", "Costs"].map((t) => (
++                <Button
++                  size="sm"
++                  key={t}
++                  variant={t === tab ? "solid" : "outline"}
++                  onClick={() => go(t)}
++                >
++                  {t}
++                </Button>
++              ))}
++            </HStack>
++            {note && (
++              <Text fontSize="sm" role="status">
++                {note}
++              </Text>
++            )}
++          </Stack>
++        </DialogHeader>
++        <DialogBody>
++          <Stack gap="3" pb="3">
++            {tab === "Checks" && (
++              <>
++                {!!ids.length && (
++                  <HStack wrap="wrap">
++                    <Text fontSize="sm" flex="1">
++                      {unverified
++                        ? "Older deck data · compare with Archidekt to check quantities, finishes and backs."
++                        : source.size
++                          ? "Checking against live Archidekt data."
++                          : "Checking against saved Archidekt quantities, finishes and backs."}
++                    </Text>
++                    <Button
++                      size="xs"
++                      disabled={busy || !ready}
++                      onClick={verify}
++                    >
++                      Compare with Archidekt
++                    </Button>
++                  </HStack>
++                )}
++                {!editable && (
++                  <Text fontSize="sm">
++                    Edit artwork and card details in the source deck, then save
++                    and review the selection again.
++                  </Text>
++                )}
++                {ready && !issues.length && (
++                  <Text color="green.fg" fontWeight="bold">
++                    No problems detected.
++                  </Text>
++                )}
++                {issues.slice(offset, offset + 8).map((i, j) => (
++                  <Stack
++                    key={offset + j + i.text}
++                    gap="1"
++                    borderTopWidth="1px"
++                    pt="2"
++                  >
++                    <HStack wrap="wrap">
++                      <Text
++                        color={i.error ? "red.fg" : "orange.fg"}
++                        fontSize="sm"
++                        flex="1"
++                      >
++                        {i.error ? "Error" : "Review"} · {i.text}
++                      </Text>
++                      {i.page !== undefined && (
++                        <Button
++                          size="xs"
++                          variant="outline"
++                          onClick={() => {
++                            jump(i.page!);
++                            go("Sheet preview");
++                          }}
++                        >
++                          Page {i.page + 1}
++                        </Button>
++                      )}
++                      {i.fix &&
++                        i.fix !== "art" &&
++                        (editable ||
++                          ["center", "fronts", "retry"].includes(i.fix)) && (
++                          <Button
++                            disabled={busy}
++                            size="xs"
++                            onClick={() => fix(i)}
++                          >
++                            {
++                              {
++                                center: "Reset alignment",
++                                back: "Restore reverse",
++                                foil: "Restore finish",
++                                fronts: "Fronts only",
++                                retry: "Retry scan",
++                              }[i.fix]
++                            }
++                          </Button>
++                        )}
++                    </HStack>
++                    {i.fix === "art" && i.slot?.front && (
++                      <Suggestion
++                        issue={i}
++                        apply={
++                          editable && !busy
++                            ? (a, q) => swap(i.slot!, a, q)
++                            : undefined
++                        }
++                      />
++                    )}
++                  </Stack>
++                ))}
++                {issues.length > 8 && (
++                  <HStack>
++                    <Button
++                      size="xs"
++                      disabled={!offset}
++                      onClick={() => more(offset - 8)}
++                    >
++                      Previous checks
++                    </Button>
++                    <Button
++                      size="xs"
++                      disabled={offset + 8 >= issues.length}
++                      onClick={() => more(offset + 8)}
++                    >
++                      More checks
++                    </Button>
++                  </HStack>
++                )}
++              </>
++            )}
++            {tab === "Sheet preview" && (
++              <>
++                <HStack>
++                  <Button
++                    size="xs"
++                    disabled={!page}
++                    onClick={() => jump(page - 1)}
++                  >
++                    Previous
++                  </Button>
++                  <Text>
++                    Page {page + 1} / {pages.length} ·{" "}
++                    {pages[page].isFoil ? "Foil" : "Regular"} ·{" "}
++                    {pages[page].pageType}
++                  </Text>
++                  <Button
++                    size="xs"
++                    disabled={page + 1 >= pages.length}
++                    onClick={() => jump(page + 1)}
++                  >
++                    Next
++                  </Button>
++                </HStack>
++                <Sheet p={pages[page]} s={s} margin={prices.margin} />
++              </>
++            )}
++            {tab === "Costs" && (
++              <>
++                <Text fontSize="sm">
++                  Editable USD estimates. Paper starts at $55 / 100 sheets,
++                  laminate at $9.99 / 36 sheets and ink at an assumed $0.10 per
++                  page. Set laminate to zero for pre-foiled stock. Verify the
++                  margin with your printer.
++                </Text>
++                <SimpleGrid columns={2} gap="3">
++                  {(Object.keys(rates) as (keyof Rates)[]).map((key, i) => (
++                    <label key={key}>
++                      {names[i]}
++                      <Input
++                        type="number"
++                        min={0}
++                        step="any"
++                        value={prices[key]}
++                        onChange={(e) => {
++                          const next = {
++                            ...prices,
++                            [key]: Math.max(0, Number(e.target.value) || 0),
++                          };
++                          setPrices(next);
++                          more(0);
++                          try {
++                            localStorage.setItem(
++                              storeKey,
++                              JSON.stringify(next),
++                            );
++                          } catch {
++                            say("Prices apply to this session only.");
++                          }
++                        }}
++                      />
++                    </label>
++                  ))}
++                </SimpleGrid>
++                <Text>
++                  Paper {money(stats.paper)} · Ink {money(stats.ink)} · Laminate{" "}
++                  {money(stats.laminate)}
++                </Text>
++                <Text fontSize="sm">
++                  Shared sheets are split by occupied spaces.
++                </Text>
++                {[...stats.totals].map(([n, v]) => (
++                  <HStack key={n} justify="space-between">
++                    <Text>{n}</Text>
++                    <Text>{money(v)}</Text>
++                  </HStack>
++                ))}
++              </>
++            )}
++          </Stack>
++        </DialogBody>
++        <DialogFooter>
++          <Button variant="outline" disabled={busy} onClick={close}>
++            Back to editing
++          </Button>
++          <Button disabled={busy || !ready || critical > 0} onClick={proceed}>
++            Continue to PDF
++          </Button>
++        </DialogFooter>
++        <DialogCloseTrigger disabled={busy} />
++      </DialogContent>
++    </DialogRoot>
++  );
++}
++export function usePreflight(job: Job, exportPdf: () => void) {
++  const [current, set] = useState<Job>();
++  return {
++    start: () => (FOIL_DESKTOP ? set(job) : exportPdf()),
++    dialog: current ? (
++      <Check
++        job={current}
++        close={() => set(undefined)}
++        proceed={() => {
++          set(undefined);
++          exportPdf();
++        }}
++      />
++    ) : null,
++  };
++}
 diff --git a/src/components/Preview/Card/ArtControls.tsx b/src/components/Preview/Card/ArtControls.tsx
 new file mode 100644
 index 0000000..fdc53ff
@@ -6330,14 +7272,20 @@ index 0ca785b..e1d6814 100644
      <SettingsForm />
    </VStack>
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
-index c6be4ba..3ccbca4 100644
+index c6be4ba..587b953 100644
 --- a/src/context/ImagesContext.ts
 +++ b/src/context/ImagesContext.ts
-@@ -31,12 +31,31 @@ export type EmptyImageData = {
+@@ -31,12 +31,37 @@ export type EmptyImageData = {
  
  export type ImageData = GoogleImageData | LocalImageData | ScryfallImageData;
  
 +export type DeckSource = {
++  expected?: {
++    qty: number;
++    foil: boolean;
++    total: number;
++    back?: { name: string; uri: string };
++  };
 +  commander?: string[];
 +  synced?: number;
 +  deck: string;
@@ -6365,7 +7313,7 @@ index c6be4ba..3ccbca4 100644
    slots: SlotInputData[];
  };
  
-@@ -51,6 +70,8 @@ export type Image = BaseImage & ImageData;
+@@ -51,6 +76,8 @@ export type Image = BaseImage & ImageData;
  export type PossiblyEmptyImage = BaseImage & (ImageData | EmptyImageData);
  
  export type CardSlot = {
@@ -6374,7 +7322,7 @@ index c6be4ba..3ccbca4 100644
    id: string;
    front: Image | null;
    back: Image | null;
-@@ -95,7 +116,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
+@@ -95,7 +122,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
  };
  
  export const getSortedSlots = (slots: CardSlotsMap): CardSlot[] => {
@@ -6386,7 +7334,15 @@ index c6be4ba..3ccbca4 100644
  };
  
  export const getFronts = (slots: CardSlotsMap): Image[] => {
-@@ -179,6 +203,7 @@ export type ImagesContextValue = {
+@@ -172,6 +202,7 @@ export type ImagesContextValue = {
+     face: "front" | "back",
+     data: GoogleImageData,
+   ) => Promise<void>;
++  correctFinish?: (id: string, foil: boolean) => void;
+   onRemoveBack: (slotId: string) => void;
+   onRemoveBackFromSlots: (slotIds: string[]) => void;
+   /** Swap front and back faces for slots that have their own back. */
+@@ -179,6 +210,7 @@ export type ImagesContextValue = {
    onInsertEmptySlot: (position: number) => void;
    onError: (image: FailedImage) => void;
    onRemove: (uuid: string) => void;
@@ -6394,7 +7350,7 @@ index c6be4ba..3ccbca4 100644
    onClear: (uuids?: string[]) => void;
    onClearErrors: () => void;
    projects: ProjectsMap;
-@@ -212,6 +237,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
+@@ -212,6 +244,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
    onMoveSlotToAbsoluteIndex: () => {},
    onError: () => {},
    onRemove: () => {},
@@ -6403,7 +7359,7 @@ index c6be4ba..3ccbca4 100644
    onClearErrors: () => {},
    projects: {},
 diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
-index 179d583..ae08da8 100644
+index 179d583..0d318bd 100644
 --- a/src/context/ImagesProvider.tsx
 +++ b/src/context/ImagesProvider.tsx
 @@ -8,6 +8,7 @@ import {
@@ -6548,7 +7504,7 @@ index 179d583..ae08da8 100644
              void removeImageQueryData(qk);
            }
          }
-@@ -759,6 +826,7 @@ export const ImagesProvider = (
+@@ -759,11 +826,17 @@ export const ImagesProvider = (
      onClear,
      onRemove,
      onAdd,
@@ -6556,6 +7512,16 @@ index 179d583..ae08da8 100644
      onAddSlots,
      onAddBack,
      onAddBackToSlots,
+     onReplaceScryfallPrinting,
+     onReplaceWithMpcFillImage,
++    correctFinish: (id: string, foil: boolean) =>
++      setSlots((old) => {
++        const slot = old.get(id);
++        return slot ? new Map(old).set(id, { ...slot, isFoil: foil }) : old;
++      }),
+     onRemoveBack,
+     onRemoveBackFromSlots,
+     onFlipSlots,
 diff --git a/src/context/SettingsContext.ts b/src/context/SettingsContext.ts
 index 5bb33ae..4ffe9ea 100644
 --- a/src/context/SettingsContext.ts
@@ -8049,10 +9015,10 @@ index 0000000..e21e261
 +});
 diff --git a/src/utils/archidekt.ts b/src/utils/archidekt.ts
 new file mode 100644
-index 0000000..6b406ac
+index 0000000..96ca4c2
 --- /dev/null
 +++ b/src/utils/archidekt.ts
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,105 @@
 +import type { SlotInputData } from "@/context/ImagesContext";
 +
 +import { preferred, useArt } from "./artwork";
@@ -8103,6 +9069,7 @@ index 0000000..6b406ac
 +    const uri = face?.image_uris?.png;
 +    return face && uri ? { uri, name: face.name } : null;
 +  }
++  const total = deck.Cards.reduce((n, line) => n + line.Quantity, 0);
 +  for (const line of deck.Cards) {
 +    const card = byID.get(line.ID);
 +    const front = image(card) ?? image(card?.card_faces?.[0]);
@@ -8122,6 +9089,12 @@ index 0000000..6b406ac
 +          ? {
 +              source: {
 +                deck: deckID,
++                expected: {
++                  qty: line.Quantity,
++                  foil: line.Foil,
++                  total,
++                  back: back ?? undefined,
++                },
 +                synced,
 +                commander:
 +                  deck.Commanders?.find((c) => c.ID === line.ID)?.Colors ??
@@ -9393,6 +10366,311 @@ index 9deaa87..868367c 100644
          // Update original line to reflect the combined state
          existing.originalLine = `${existing.originalLine} + ${trimmedLine}`;
        } else {
+diff --git a/src/utils/preflight.test.ts b/src/utils/preflight.test.ts
+new file mode 100644
+index 0000000..e26af7e
+--- /dev/null
++++ b/src/utils/preflight.test.ts
+@@ -0,0 +1,102 @@
++import { describe, it, expect } from "vitest";
++
++import type { CardSlot } from "@/context/ImagesContext";
++import type { Settings } from "@/context/SettingsContext";
++import type { PreviewPage } from "@/hooks/usePreviewData";
++
++import { audit, estimate, rates, geometry } from "./preflight";
++
++const s = {
++  cardWidth: "63",
++  cardHeight: "88",
++  pageWidth: "210",
++  pageHeight: "297",
++  unit: "mm",
++  offsetX: "0",
++  offsetY: "0",
++  pageRotation: "0",
++  rowGap: "0",
++  columnGap: "0",
++  bleedEdge: "0",
++  guidesThickness: "0",
++  printMode: "fronts-only",
++} as Settings;
++const page = (n: number, isFoil = false) =>
++  ({
++    gridColumns: 3,
++    isFoil,
++    pageType: "front",
++    items: Array.from({ length: 9 }, (_, i) => ({
++      slotId: String(i),
++      image: { name: i < n ? "test" : "empty" },
++    })),
++  }) as unknown as PreviewPage;
++describe("preflight", () => {
++  it("accounts for separated foil sheets and unused positions", () => {
++    const pages = [
++      ...Array(9).fill(page(9)),
++      page(1),
++      page(9, true),
++      page(9, true),
++    ];
++    const result = estimate(pages, s, rates, new Map());
++    expect(result).toMatchObject({ normal: 10, foil: 2, unused: 8 });
++    expect(result.total).toBeCloseTo(8.355, 4);
++  });
++  it("charges ink twice for duplex and shares sheet costs between owners", () => {
++    const front = page(3, true);
++    const result = estimate(
++      [front, { ...front, pageType: "back" }],
++      { ...s, printMode: "duplex" },
++      rates,
++      new Map([["0", "Test"]]),
++    );
++    expect(result.foil).toBe(1);
++    expect(result.ink).toBeCloseTo(0.2);
++    expect(result.totals.get("Test")).toBeCloseTo(result.total / 3);
++  });
++  it("flags rotation and offset beyond the printable page", () => {
++    expect(geometry(page(9), s).margin).toBeCloseTo(10.5);
++    expect(geometry(page(9), { ...s, offsetX: "11" }).margin).toBeLessThan(0);
++    expect(geometry(page(9), { ...s, pageRotation: "15" }).margin).toBeLessThan(
++      0,
++    );
++  });
++  const slot = {
++    id: "1",
++    front: { name: "Dragon" },
++    source: {
++      name: "Dragon",
++      entry: 3,
++      deck: "1",
++      expected: { qty: 2, foil: true, total: 2, back: {} },
++    },
++  } as unknown as CardSlot;
++  it("checks a selection against the whole project", () => {
++    const r = audit(
++      [slot],
++      new Map([["Current deck", [slot, slot]]]),
++      new Map(),
++      s,
++    );
++    expect(r.map((v) => v.fix)).toEqual(["back", "foil"]);
++    expect(
++      audit([slot], new Map(), new Map(), s).filter((v) =>
++        v.text.includes("expected"),
++      ),
++    ).toHaveLength(2);
++  });
++  it("keeps duplicate checks separate for each project", () => {
++    const pair = [slot, { ...slot, id: "2" }];
++    expect(
++      audit(pair, new Map(), new Map(), s).some((v) =>
++        v.text.includes("duplicates"),
++      ),
++    ).toBe(true);
++    expect(
++      audit(pair, new Map(), new Map([["2", "Other"]]), s).some((v) =>
++        v.text.includes("duplicates"),
++      ),
++    ).toBe(false);
++  });
++});
+diff --git a/src/utils/preflight.ts b/src/utils/preflight.ts
+new file mode 100644
+index 0000000..d7cc35c
+--- /dev/null
++++ b/src/utils/preflight.ts
+@@ -0,0 +1,191 @@
++import {
++  getIsImage,
++  type SlotInputData,
++  type CardSlot,
++} from "@/context/ImagesContext";
++import type { Settings } from "@/context/SettingsContext";
++import type { PreviewPage } from "@/hooks/usePreviewData";
++
++import { getImageName } from "./change-print-queue";
++import { computeGridLimits, computeCardSlotCenters } from "./gridLayout";
++
++export const rates = {
++  regular: 0.55,
++  foil: 0.55,
++  laminate: 0.2775,
++  ink: 0.1,
++  margin: 3,
++};
++export type Rates = typeof rates;
++export function estimate(
++  pages: PreviewPage[],
++  s: Settings,
++  prices: Rates,
++  owners: Map<string, string>,
++) {
++  let normal = 0,
++    foil = 0,
++    unused = 0;
++  const totals = new Map<string, number>();
++  const duplex = s.printMode === "duplex";
++  for (const p of pages) {
++    if (duplex && p.pageType === "back") continue;
++    if (p.isFoil) foil++;
++    else normal++;
++    const cells = p.items.filter((i) => i.slotId && getIsImage(i.image));
++    unused += p.items.length - cells.length;
++    const price =
++      (p.isFoil ? prices.foil + prices.laminate : prices.regular) +
++      prices.ink * (duplex ? 2 : 1);
++    for (const cell of cells) {
++      const name = owners.get(cell.slotId!) || "Current deck";
++      totals.set(name, (totals.get(name) ?? 0) + price / cells.length);
++    }
++  }
++  const paper = normal * prices.regular + foil * prices.foil,
++    ink = pages.length * prices.ink,
++    laminate = foil * prices.laminate;
++  return {
++    normal,
++    foil,
++    unused,
++    totals,
++    paper,
++    ink,
++    laminate,
++    total: paper + ink + laminate,
++  };
++}
++export function geometry(p: PreviewPage, s: Settings) {
++  const g = computeGridLimits(s),
++    back = p.pageType === "back";
++  const bleed = Number(
++    back && s.useBackBleedEdge ? s.backBleedEdge : s.bleedEdge,
++  );
++  const extra = 2 * bleed + Number(s.guidesThickness);
++  const w = Number(s.cardWidth) + extra,
++    h = Number(s.cardHeight) + extra;
++  const custom = back && s.useBackCardSpacing;
++  const centers = computeCardSlotCenters({
++    ...g,
++    columnsPerPage: p.gridColumns,
++    itemWidthMm: w,
++    itemHeightMm: h,
++    rowGapMm: Number(custom ? s.backRowGap : s.rowGap),
++    columnGapMm: Number(custom ? s.backColumnGap : s.columnGap),
++  });
++  const W = g.pageWidthMm,
++    H = g.pageHeightMm;
++  const angle =
++    (Number(back ? s.backPageRotation : s.pageRotation) * Math.PI) / 180;
++  const cos = Math.cos(angle),
++    sin = Math.sin(angle);
++  let margin = Infinity;
++  const points = centers.map(({ cx, cy }, i) => {
++    const x = cx - W / 2 + Number(back ? s.backOffsetX : s.offsetX),
++      y = H / 2 - cy + Number(back ? s.backOffsetY : s.offsetY);
++    const a = W / 2 + x * cos - y * sin,
++      b = H / 2 + x * sin + y * cos;
++    if (p.items[i] && getIsImage(p.items[i].image)) {
++      const dx = (Math.abs(w * cos) + Math.abs(h * sin)) / 2,
++        dy = (Math.abs(h * cos) + Math.abs(w * sin)) / 2;
++      margin = Math.min(margin, a - dx, W - a - dx, b - dy, H - b - dy);
++    }
++    return { x: a, y: b };
++  });
++  return { points, angle, margin, W, H, w, h };
++}
++export type Issue = {
++  text: string;
++  slot?: CardSlot;
++  fix?: "center" | "back" | "foil" | "fronts" | "retry" | "art";
++  error?: boolean;
++  page?: number;
++  ppi?: number;
++};
++export function audit(
++  slots: CardSlot[],
++  groups: Map<string, SlotInputData[]>,
++  owner: Map<string, string>,
++  s: Settings,
++) {
++  const issues: Issue[] = [];
++  const seen = new Map<string, { label: string; n: number; slot: CardSlot }>(),
++    reported = new Set<string>();
++  for (const slot of slots) {
++    const src = slot.source;
++    const project = owner.get(slot.id) ?? "Current deck";
++    const label =
++      src?.name || (slot.front && getImageName(slot.front)) || "Empty front";
++    if (!slot.front && !slot.back) continue;
++    if (!slot.front && s.printMode !== "backs-only")
++      issues.push({ text: "Missing front · " + label, slot, error: true });
++    const key = JSON.stringify([
++      project,
++      src?.deck,
++      src?.oracle || label.toLowerCase(),
++    ]);
++    const prev = seen.get(key);
++    if (prev) prev.n++;
++    else seen.set(key, { label, n: 1, slot });
++    const exp = src?.expected;
++    if (exp?.back && !slot.back)
++      issues.push({
++        text: label + " · missing double-faced reverse",
++        slot,
++        fix: "back",
++      });
++    else if (!exp && !slot.back && src?.name.includes(" // "))
++      issues.push({ text: label + " · check reverse or split card", slot });
++    if (src && exp) {
++      if (exp.foil !== !!slot.isFoil)
++        issues.push({
++          text: label + " · imported as " + (exp.foil ? "foil" : "regular"),
++          slot,
++          fix: "foil",
++        });
++      const group = groups.get(project) ?? slots;
++      const deckKey = JSON.stringify([project, src.deck]);
++      if (!reported.has(deckKey)) {
++        reported.add(deckKey);
++        const count = group.filter((a) => a.source?.deck === src.deck).length;
++        if (count !== exp.total)
++          issues.push({
++            text:
++              project + " · " + count + " linked copies, expected " + exp.total,
++          });
++      }
++      if (src.entry) {
++        const entry = JSON.stringify([project, src.deck, src.entry]);
++        if (!reported.has(entry)) {
++          reported.add(entry);
++          const n = group.filter(
++            (a) => a.source?.deck === src.deck && a.source.entry === src.entry,
++          ).length;
++          if (n !== exp.qty)
++            issues.push({
++              text:
++                label +
++                " · " +
++                n +
++                " copies of this entry, expected " +
++                exp.qty,
++              slot,
++            });
++        }
++      }
++    }
++  }
++  for (const { label, n, slot } of seen.values())
++    if (
++      n > 1 &&
++      !/^(Plains|Island|Swamp|Mountain|Forest|Wastes|Snow-Covered (Plains|Island|Swamp|Mountain|Forest))$/i.test(
++        label,
++      )
++    )
++      issues.push({
++        text: label + " · " + n + " copies selected, check duplicates",
++        slot,
++      });
++  return issues;
++}
 diff --git a/src/utils/print-history.test.ts b/src/utils/print-history.test.ts
 new file mode 100644
 index 0000000..7746095
@@ -11137,7 +12415,7 @@ index 0000000..f1c59ef
 +] as const;
 +export type Category = (typeof categories)[number];
 diff --git a/src/utils/transfer/schema.ts b/src/utils/transfer/schema.ts
-index e15b181..2c555f8 100644
+index e15b181..f57986c 100644
 --- a/src/utils/transfer/schema.ts
 +++ b/src/utils/transfer/schema.ts
 @@ -2,6 +2,8 @@ import * as zod from "zod";
@@ -11149,7 +12427,7 @@ index e15b181..2c555f8 100644
  export const FORMAT_VERSION = 1;
  
  export const BundleImageRefSchema = zod.union([
-@@ -80,20 +82,80 @@ export const BundlePresetSchema = zod.object({
+@@ -80,20 +82,90 @@ export const BundlePresetSchema = zod.object({
  export type BundlePreset = zod.infer<typeof BundlePresetSchema>;
  
  export const BundleSlotSchema = zod.object({
@@ -11161,6 +12439,16 @@ index e15b181..2c555f8 100644
 +      synced: zod.number().optional(),
 +      commander: zod.array(zod.string()).optional(),
 +      printing: zod.string(),
++      expected: zod
++        .object({
++          qty: zod.number(),
++          foil: zod.boolean(),
++          total: zod.number(),
++          back: zod
++            .object({ name: zod.string(), uri: zod.string() })
++            .optional(),
++        })
++        .optional(),
 +      oracle: zod.string(),
 +      name: zod.string(),
 +    })
