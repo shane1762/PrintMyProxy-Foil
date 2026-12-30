@@ -529,6 +529,379 @@ index 0000000..4eccc89
 +    </VStack>
 +  );
 +}
+diff --git a/src/components/Header/Artwork.tsx b/src/components/Header/Artwork.tsx
+new file mode 100644
+index 0000000..32fe02b
+--- /dev/null
++++ b/src/components/Header/Artwork.tsx
+@@ -0,0 +1,367 @@
++import {
++  Button,
++  HStack,
++  Stack,
++  Text,
++  SimpleGrid,
++  Input,
++} from "@chakra-ui/react";
++import { useQueryClient } from "@tanstack/react-query";
++import { useState, useContext, useEffect } from "react";
++
++import {
++  DialogRoot,
++  DialogBody,
++  DialogContent,
++  DialogHeader,
++  DialogTitle,
++  DialogCloseTrigger,
++} from "@/components/ui/dialog";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { getQueryKeyForImage, type ImageQueryData } from "@/queries/images";
++import { useSettingsStore } from "@/store/settingsStore";
++import { artId, useArt, quality } from "@/utils/artwork";
++import {
++  getFaceImage,
++  getImageName,
++  type CardFace,
++} from "@/utils/change-print-queue";
++
++import { Filters } from "../Preview/Card/ArtControls";
++import { ChangePrintDialog } from "../Preview/Card/ChangePrintDialog";
++
++type Row = {
++  id: string;
++  face: CardFace;
++  name: string;
++  detail: string;
++  issues: string[];
++};
++function broadBorder(bitmap: ImageBitmap) {
++  const canvas = document.createElement("canvas");
++  canvas.width = 100;
++  canvas.height = 140;
++  const ctx = canvas.getContext("2d");
++  if (!ctx) return false;
++  ctx.drawImage(bitmap, 0, 0, 100, 140);
++  const data = ctx.getImageData(0, 0, 100, 140).data;
++  for (const x of [12, 87]) {
++    let dark = 0,
++      light = 0;
++    for (let y = 20; y < 120; y++) {
++      const i = 4 * (y * 100 + x);
++      if (Math.max(data[i], data[i + 1], data[i + 2]) < 36) dark++;
++      if (Math.min(data[i], data[i + 1], data[i + 2]) > 232) light++;
++    }
++    if (Math.max(dark, light) < 96) return false;
++  }
++  return true;
++}
++function Inspect({ edit }: { edit: (row: Row) => void }) {
++  const { sortedSlots, imagesWithError } = useContext(ImagesContext);
++  const settings = useSettingsStore((s) => s.settings),
++    back = useSettingsStore((s) => s.defaultCardBack);
++  const client = useQueryClient();
++  const [rows, set] = useState<Row[]>([]),
++    [run, scan] = useState(0),
++    [only, toggle] = useState(false),
++    [done, finish] = useState(false);
++  useEffect(() => {
++    let stop = false;
++    async function check() {
++      const seen = new Map<string, string>(),
++        results: Row[] = [];
++      const faces: CardFace[] =
++        settings.printMode === "fronts-only"
++          ? ["front"]
++          : settings.printMode === "backs-only"
++            ? ["back"]
++            : ["front", "back"];
++      finish(false);
++      set([]);
++      for (const slot of sortedSlots)
++        for (const face of faces) {
++          if (stop) return;
++          const image = getFaceImage(slot, face, back);
++          const name =
++            slot.source?.name ||
++            (slot.front && getImageName(slot.front)) ||
++            "Card " + (slot.position + 1);
++          const row: Row = { id: slot.id, face, name, detail: "", issues: [] };
++          results.push(row);
++          if (!image) {
++            row.issues.push("Missing " + face);
++            continue;
++          }
++          const key = getQueryKeyForImage(image);
++          const data = client.getQueryData<ImageQueryData>(key);
++          if (!data) {
++            row.issues.push("Image unavailable · rescan after downloads");
++            continue;
++          }
++          try {
++            const original = "original" in data;
++            const bitmap = await createImageBitmap(
++              original ? data.original : data.data,
++            );
++            try {
++              const { width, height } = bitmap;
++              const q = quality(
++                width,
++                height,
++                Number(settings.cardWidth),
++                Number(settings.cardHeight),
++                original && data.hasBleed ? 0 : 3.175,
++                Number(settings.bleedEdge),
++                Number(settings.maxDpi),
++              );
++              row.detail =
++                width + " × " + height + " · " + q.ppi + " PPI · " + q.grade;
++              row.issues = q.issues;
++              if (broadBorder(bitmap)) row.issues.push("Check wide borders");
++              if (face === "front") {
++                const k = JSON.stringify(key),
++                  previous = seen.get(k);
++                if (previous) row.issues.push("Repeated image · " + previous);
++                else seen.set(k, name);
++              }
++            } finally {
++              bitmap.close();
++            }
++          } catch {
++            row.issues.push("Could not read image");
++          }
++          if (!stop && results.length % 10 === 0) set([...results]);
++        }
++      if (!stop) {
++        set(results);
++        finish(true);
++      }
++    }
++    void check();
++    return () => {
++      stop = true;
++    };
++  }, [sortedSlots, settings, back, client, run]);
++  const warnings = rows.filter((r) => r.issues.length);
++  return (
++    <Stack gap="3">
++      <HStack wrap="wrap">
++        <Text fontWeight="bold">
++          {done ? "Checked" : "Checking"} {rows.length} faces ·{" "}
++          {warnings.length} to review
++        </Text>
++        <Button size="xs" onClick={() => scan(run + 1)}>
++          Rescan
++        </Button>
++        <label>
++          <input
++            type="checkbox"
++            checked={only}
++            onChange={() => toggle(!only)}
++          />{" "}
++          Issues only
++        </label>
++      </HStack>
++      <Text fontSize="sm" color="fg.muted">
++        Estimated from original pixels at your card size and export limit.
++        MPCFill assumes ⅛ in margins. Repeated images and border warnings can be
++        intentional.
++      </Text>
++      {imagesWithError.map((i) => (
++        <Text key={i.uuid} color="fg.error">
++          Failed download or file · {getImageName(i)}
++        </Text>
++      ))}
++      {!sortedSlots.length && (
++        <Text>Open a deck or import cards to check print quality.</Text>
++      )}
++      {(only ? warnings : rows).map((r) => (
++        <HStack key={r.id + r.face} borderBottomWidth="1px" py="2">
++          <Stack flex="1" gap="0">
++            <Text fontWeight="medium">
++              {r.name} · {r.face}
++            </Text>
++            <Text fontSize="sm">{r.detail}</Text>
++            {r.issues.length > 0 && (
++              <Text color="orange.fg" fontSize="sm">
++                {r.issues.join(" / ")}
++              </Text>
++            )}
++          </Stack>
++          {r.issues.includes("Missing back") ? (
++            <Text>Set a default back</Text>
++          ) : (
++            !r.issues.includes("Missing front") && (
++              <Button size="xs" variant="outline" onClick={() => edit(r)}>
++                Change print
++              </Button>
++            )
++          )}
++        </HStack>
++      ))}
++    </Stack>
++  );
++}
++function Gallery() {
++  const p = useArt(),
++    [query, search] = useState("");
++  return (
++    <Stack gap="4">
++      <Filters />
++      <Text fontSize="sm">
++        Deck choices take priority over global choices. Forgetting a choice
++        leaves existing projects intact. Preferences stay on this device.
++      </Text>
++      <Input
++        placeholder="Find a card or deck"
++        value={query}
++        onChange={(e) => search(e.target.value)}
++      />
++      {!Object.keys(p.rules).length && (
++        <Text>
++          Right-click a linked card, choose Change print and set Remember
++          artwork before picking an image.
++        </Text>
++      )}
++      <SimpleGrid minChildWidth="175px" gap="4">
++        {Object.entries(p.rules)
++          .filter(([, r]) =>
++            (r.label + " " + (r.deck ?? ""))
++              .toLowerCase()
++              .includes(query.toLowerCase()),
++          )
++          .map(([key, r]) => (
++            <Stack key={key} p="3" borderWidth="1px" rounded="md">
++              <img
++                loading="lazy"
++                style={{ height: 210, objectFit: "contain" }}
++                alt={r.pick.front.name}
++                src={
++                  "id" in r.pick.front
++                    ? "https://img.mpcautofill.com/" +
++                      encodeURIComponent(r.pick.front.id) +
++                      "-small-google_drive"
++                    : r.pick.front.uri
++                }
++              />
++              <Text fontWeight="bold">{r.label}</Text>
++              <Text fontSize="sm">
++                {r.deck ?? "All decks"}
++                {p.hidden[artId(r.pick)] ? " · Hidden" : ""}
++              </Text>
++              <Button
++                size="xs"
++                variant="outline"
++                onClick={() => {
++                  const rules = { ...p.rules };
++                  delete rules[key];
++                  useArt.setState({ rules });
++                }}
++              >
++                Forget
++              </Button>
++            </Stack>
++          ))}
++      </SimpleGrid>
++      <Text fontWeight="bold">Favorite creators · {p.stars.length}</Text>
++      <HStack wrap="wrap">
++        {p.stars.map((x) => (
++          <Button
++            size="xs"
++            key={x}
++            onClick={() =>
++              useArt.setState({ stars: p.stars.filter((s) => s !== x) })
++            }
++          >
++            {x} ×
++          </Button>
++        ))}
++      </HStack>
++      <Text fontWeight="bold">
++        Hidden artwork · {Object.keys(p.hidden).length}
++      </Text>
++      {Object.entries(p.hidden).map(([id, name]) => (
++        <HStack key={id}>
++          {name}
++          <Button
++            size="xs"
++            onClick={() => {
++              const hidden = { ...p.hidden };
++              delete hidden[id];
++              useArt.setState({ hidden });
++            }}
++          >
++            Restore
++          </Button>
++        </HStack>
++      ))}
++    </Stack>
++  );
++}
++export function Artwork() {
++  const [open, show] = useState(false),
++    [inspect, tab] = useState(true),
++    [row, edit] = useState<Row>();
++  return (
++    <>
++      <Button size="sm" variant="ghost" onClick={() => show(true)}>
++        Artwork
++      </Button>
++      <DialogRoot
++        size="xl"
++        open={open}
++        scrollBehavior="inside"
++        onOpenChange={(e) => show(e.open)}
++      >
++        <DialogContent>
++          <DialogHeader>
++            <Stack>
++              <DialogTitle>Artwork</DialogTitle>
++              <HStack>
++                {["Print quality", "My gallery"].map((name, i) => (
++                  <Button
++                    key={name}
++                    size="sm"
++                    variant={inspect === (i === 0) ? "solid" : "outline"}
++                    onClick={() => tab(i === 0)}
++                  >
++                    {name}
++                  </Button>
++                ))}
++              </HStack>
++            </Stack>
++          </DialogHeader>
++          <DialogBody>
++            {open &&
++              (inspect ? (
++                <Inspect
++                  edit={(r) => {
++                    show(false);
++                    edit(r);
++                  }}
++                />
++              ) : (
++                <Gallery />
++              ))}
++          </DialogBody>
++          <DialogCloseTrigger />
++        </DialogContent>
++      </DialogRoot>
++      {row && (
++        <ChangePrintDialog
++          open
++          initialSlotId={row.id}
++          face={row.face}
++          onOpenChange={(e) => {
++            if (!e.open) {
++              edit(undefined);
++              show(true);
++            }
++          }}
++        />
++      )}
++    </>
++  );
++}
 diff --git a/src/components/Header/DeckChecks.tsx b/src/components/Header/DeckChecks.tsx
 new file mode 100644
 index 0000000..997a940
@@ -1035,27 +1408,29 @@ index 0000000..997a940
 +  );
 +}
 diff --git a/src/components/Header/Header.tsx b/src/components/Header/Header.tsx
-index 9a58612..3a19576 100644
+index 9a58612..268a24b 100644
 --- a/src/components/Header/Header.tsx
 +++ b/src/components/Header/Header.tsx
-@@ -2,9 +2,11 @@ import { Box, Center, HStack } from "@chakra-ui/react";
+@@ -2,9 +2,12 @@ import { Box, Center, HStack } from "@chakra-ui/react";
  
  import { InstallAppButton } from "@/components/InstallApp/InstallAppButton";
  
 -import { TITLE_BAR_ID, windowFrame } from "@/desktop/window";
 +import { FOIL_DESKTOP, TITLE_BAR_ID, windowFrame } from "@/desktop/window";
  
++import { Artwork } from "./Artwork";
  import { CommunityBanner } from "./CommunityBanner";
 +import { DeckChecks } from "./DeckChecks";
 +import { PrintCenter } from "./PrintCenter";
  import { SocialLinks } from "./SocialLinks";
  import { UpdateButton } from "./UpdateButton";
  import { WindowControls } from "./WindowControls";
-@@ -61,6 +63,8 @@ export const Header = () => {
+@@ -61,6 +64,9 @@ export const Header = () => {
          </Box>
          <HStack gap={{ base: "1", md: "2" }}>
            <InstallAppButton />
 +          {FOIL_DESKTOP && <DeckChecks />}
++          {FOIL_DESKTOP && <Artwork />}
 +          {FOIL_DESKTOP && <PrintCenter />}
            <UpdateButton />
            <SocialLinks />
@@ -2656,7 +3031,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..f28fd69 100644
+index 5484f0b..e410162 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -2698,7 +3073,7 @@ index 5484f0b..f28fd69 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 2.1 · Updates"}
++            : "Foil 2.2 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -3061,6 +3436,162 @@ index e34fe24..860548b 100644
      return null;
    }
  
+diff --git a/src/components/Preview/Card/ArtControls.tsx b/src/components/Preview/Card/ArtControls.tsx
+new file mode 100644
+index 0000000..fdc53ff
+--- /dev/null
++++ b/src/components/Preview/Card/ArtControls.tsx
+@@ -0,0 +1,150 @@
++import { Button, HStack, Stack, Text } from "@chakra-ui/react";
++import { useQuery } from "@tanstack/react-query";
++import { useState, useEffect } from "react";
++
++import { getQueryDataForImage } from "@/queries/images";
++import { useSettingsStore } from "@/store/settingsStore";
++import { useArt, artId, type PickArt } from "@/utils/artwork";
++
++export function Filters() {
++  const p = useArt();
++  return (
++    <HStack wrap="wrap" fontSize="sm">
++      <select
++        aria-label="Minimum MPCFill DPI"
++        value={p.dpi}
++        onChange={(e) => useArt.setState({ dpi: Number(e.target.value) })}
++      >
++        {[0, 300, 400, 600, 800, 1200].map((n) => (
++          <option key={n} value={n}>
++            {n ? n + "+ DPI" : "Any DPI"}
++          </option>
++        ))}
++      </select>
++      <select
++        aria-label="Frame preference"
++        value={p.frame}
++        onChange={(e) => useArt.setState({ frame: e.target.value })}
++      >
++        {[
++          "Any frame",
++          "Borderless",
++          "Full art",
++          "Showcase",
++          "Extended art",
++          "Retro",
++        ].map((n) => (
++          <option key={n}>{n}</option>
++        ))}
++      </select>
++      <label>
++        <input
++          type="checkbox"
++          checked={p.official}
++          onChange={(e) => useArt.setState({ official: e.target.checked })}
++        />{" "}
++        Official only (Scryfall)
++      </label>
++    </HStack>
++  );
++}
++function Zoom({ pick }: { pick: PickArt }) {
++  const settings = useSettingsStore((s) => s.settings);
++  const q = useQuery(
++    getQueryDataForImage({ ...pick.front, uuid: "comparison" }, settings),
++  );
++  const [url, set] = useState("");
++  useEffect(() => {
++    if (q.data) {
++      const u = URL.createObjectURL(q.data.data);
++      set(u);
++      return () => URL.revokeObjectURL(u);
++    }
++  }, [q.data]);
++  return (
++    <Stack flex="1" minW={0}>
++      {url ? (
++        <img src={url} alt={pick.front.name} />
++      ) : q.isError ? (
++        "Preview unavailable"
++      ) : (
++        "Loading…"
++      )}
++      <Text fontSize="xs">{pick.front.name}</Text>
++    </Stack>
++  );
++}
++export function useCompare() {
++  const [pair, set] = useState<PickArt[]>([]);
++  function actions(pick: PickArt, creator?: string) {
++    const id = artId(pick),
++      active = pair.some((a) => artId(a) === id);
++    const stars = useArt.getState().stars;
++    return (
++      <HStack gap="1" wrap="wrap">
++        <Button
++          size="2xs"
++          variant={active ? "solid" : "outline"}
++          onClick={() =>
++            set(
++              active
++                ? pair.filter((a) => artId(a) !== id)
++                : [...pair.slice(-1), pick],
++            )
++          }
++        >
++          {active ? "Remove" : "Compare"}
++        </Button>
++        {creator && (
++          <Button
++            size="2xs"
++            title={"Favorite " + creator}
++            onClick={() =>
++              useArt.setState({
++                stars: stars.includes(creator)
++                  ? stars.filter((x) => x !== creator)
++                  : [...stars, creator],
++              })
++            }
++          >
++            {stars.includes(creator) ? "★" : "☆"}
++          </Button>
++        )}
++        <Button
++          size="2xs"
++          variant="ghost"
++          onClick={() => {
++            useArt.setState((p) => ({
++              hidden: { ...p.hidden, [id]: pick.front.name },
++            }));
++            set(pair.filter((a) => artId(a) !== id));
++          }}
++        >
++          Hide
++        </Button>
++      </HStack>
++    );
++  }
++  return {
++    actions,
++    panel: pair.length > 0 && (
++      <Stack>
++        <HStack justify="space-between">
++          <Text>
++            {pair.length === 1
++              ? "Select another image to compare"
++              : "Compare artwork"}
++          </Text>
++          <Button size="xs" onClick={() => set([])}>
++            Clear comparison
++          </Button>
++        </HStack>
++        <HStack align="start">
++          {pair.map((p) => (
++            <Zoom key={artId(p)} pick={p} />
++          ))}
++        </HStack>
++      </Stack>
++    ),
++  };
++}
 diff --git a/src/components/Preview/Card/CardContextMenu.tsx b/src/components/Preview/Card/CardContextMenu.tsx
 index 96472cc..b7212f6 100644
 --- a/src/components/Preview/Card/CardContextMenu.tsx
@@ -3084,19 +3615,29 @@ index 96472cc..b7212f6 100644
                value="change-print"
                onSelect={() => openChangePrint(slotId, face)}
 diff --git a/src/components/Preview/Card/ChangePrintDialog.tsx b/src/components/Preview/Card/ChangePrintDialog.tsx
-index e0e7075..ff55e14 100644
+index e0e7075..ccb7f1b 100644
 --- a/src/components/Preview/Card/ChangePrintDialog.tsx
 +++ b/src/components/Preview/Card/ChangePrintDialog.tsx
-@@ -15,7 +15,7 @@ import {
+@@ -15,8 +15,9 @@ import {
  import { SegmentedControl } from "@/components/ui/segmented-control";
  
  import { getIsGoogleImage, ImagesContext } from "@/context/ImagesContext";
 -import { IS_DESKTOP } from "@/desktop/window";
 +import { HAS_MPCFILL } from "@/desktop/window";
  import { useSettingsStore } from "@/store/settingsStore";
++import { useArt, artKey, type PickArt } from "@/utils/artwork";
  import {
    CardFace,
-@@ -75,16 +75,16 @@ export const ChangePrintDialog = ({
+   getChangePrintCards,
+@@ -28,6 +29,7 @@ import {
+ } from "@/utils/change-print-queue";
+ import { ScryfallLanguageFilter } from "@/utils/scryfall-languages";
+ 
++import { Filters } from "./ArtControls";
+ import type { MpcFillFilters } from "./MpcFillPrintings";
+ import { ScryfallPrintings } from "./ScryfallPrintings";
+ 
+@@ -75,16 +77,16 @@ export const ChangePrintDialog = ({
      sortedSlots,
      face,
      defaultCardBack,
@@ -3116,6 +3657,462 @@ index e0e7075..ff55e14 100644
        ? "mpcfill"
        : "scryfall",
    );
+@@ -96,13 +98,51 @@ export const ChangePrintDialog = ({
+     fuzzySearch: false,
+     sourceId: null,
+   });
++  const pref = useArt();
++  const [scope, setScope] = useState("This copy");
+   const [isReplacing, setIsReplacing] = useState(false);
+ 
+   // The card can go away while the dialog is open, if its image fails.
+   if (!card) return null;
+ 
+   const copies = getCopies(cards, card);
+-  const targets = changeCopiesTogether ? copies : [card];
++  const slot = sortedSlots.find((s) => s.id === slotId)!;
++  const linked = face === "front" && slot.source;
++  const bulk = linked && scope !== "This copy";
++  const targets = bulk
++    ? cards.filter(
++        (c) =>
++          artKey(
++            sortedSlots.find((s) => s.id === c.slotId)!,
++            scope === "This deck",
++          ) === artKey(slot, scope === "This deck"),
++      )
++    : changeCopiesTogether
++      ? copies
++      : [card];
++  function remember(pick: PickArt) {
++    if (!bulk || !slot.source) return;
++    const local = scope === "This deck";
++    useArt.setState((p) => ({
++      rules: {
++        ...p.rules,
++        [artKey(slot, local)]: {
++          label: slot.source!.name,
++          deck: local ? slot.source!.title : undefined,
++          pick,
++        },
++      },
++    }));
++  }
++  const current = slot.front;
++  const remembered =
++    pref.rules[artKey(slot, scope === "This deck")]?.pick.front;
++  const same =
++    remembered &&
++    current &&
++    ("id" in remembered
++      ? "id" in current && remembered.id === current.id
++      : "uri" in current && remembered.uri === current.uri);
+   const targetIds = targets.map((target) => target.slotId);
+   const targetImages = targets.map((target) => target.image);
+ 
+@@ -121,7 +161,7 @@ export const ChangePrintDialog = ({
+     <DialogRoot
+       open={open}
+       onOpenChange={onOpenChange}
+-      size="xl"
++      size="cover"
+       scrollBehavior="inside"
+     >
+       <DialogContent>
+@@ -137,14 +177,16 @@ export const ChangePrintDialog = ({
+                     aria-label="Source"
+                     size="sm"
+                     items={PRINT_SOURCES}
+-                    value={source}
++                    value={pref.official ? "scryfall" : source}
+                     disabled={isReplacing}
+-                    onValueChange={(details) =>
+-                      setSource(details.value as PrintSource)
+-                    }
++                    onValueChange={(details) => {
++                      if (details.value === "mpcfill")
++                        useArt.setState({ official: false });
++                      setSource(details.value as PrintSource);
++                    }}
+                   />
+                 ) : null}
+-                {copies.length > 1 ? (
++                {!bulk && copies.length > 1 ? (
+                   <Checkbox
+                     checked={changeCopiesTogether}
+                     disabled={isReplacing}
+@@ -157,11 +199,68 @@ export const ChangePrintDialog = ({
+                 ) : null}
+               </HStack>
+             ) : null}
++            {canPickSource && (
++              <HStack wrap="wrap" gap="4">
++                {linked && (
++                  <label>
++                    Remember artwork{" "}
++                    <select
++                      disabled={isReplacing}
++                      value={scope}
++                      onChange={(e) => {
++                        setScope(e.target.value);
++                        setChangeCopiesTogether(false);
++                      }}
++                    >
++                      {["This copy", "This deck", "All decks"].map((n) => (
++                        <option key={n}>{n}</option>
++                      ))}
++                    </select>
++                  </label>
++                )}
++                {bulk && current && !("file" in current) && (
++                  <Button
++                    size="xs"
++                    variant="outline"
++                    disabled={!!same || isReplacing}
++                    onClick={() =>
++                      remember(
++                        "id" in current
++                          ? {
++                              front: {
++                                id: current.id,
++                                name: current.name,
++                                query: current.query,
++                              },
++                            }
++                          : {
++                              front: { uri: current.uri, name: current.name },
++                              back:
++                                slot.back && "uri" in slot.back
++                                  ? { uri: slot.back.uri, name: slot.back.name }
++                                  : null,
++                            },
++                      )
++                    }
++                  >
++                    {same ? "Remembered" : "Remember current art"}
++                  </Button>
++                )}
++                <Filters />
++              </HStack>
++            )}
++            {bulk && (
++              <Text fontSize="xs">
++                Choosing art changes {targets.length} matching copies here and
++                sets a default for future Archidekt imports. Existing saved
++                decks stay unchanged.
++              </Text>
++            )}
+           </Stack>
+         </DialogHeader>
+         {/* Keyed so every card starts at the top with its own search. */}
+         <DialogBody key={`${card.slotId}:${source}`}>
+-          {source === "mpcfill" ? (
++          {source === "mpcfill" && (!pref.official || face === "back") ? (
+             <Suspense
+               fallback={
+                 <HStack justifyContent="center" paddingY="8">
+@@ -177,7 +276,9 @@ export const ChangePrintDialog = ({
+                 onFiltersChange={setMpcFillFilters}
+                 onSelect={(data) =>
+                   trackReplacing(
+-                    onReplaceWithMpcFillImage(targetIds, face, data),
++                    onReplaceWithMpcFillImage(targetIds, face, data).then(() =>
++                      remember({ front: data }),
++                    ),
+                   )
+                 }
+               />
+@@ -190,7 +291,11 @@ export const ChangePrintDialog = ({
+               languageFilter={languageFilter}
+               onLanguageFilterChange={setLanguageFilter}
+               onSelect={(printing) =>
+-                trackReplacing(onReplaceScryfallPrinting(targetIds, printing))
++                trackReplacing(
++                  onReplaceScryfallPrinting(targetIds, printing).then(() =>
++                    remember(printing),
++                  ),
++                )
+               }
+             />
+           )}
+diff --git a/src/components/Preview/Card/MpcFillPrintings.tsx b/src/components/Preview/Card/MpcFillPrintings.tsx
+index e9150e9..1314ec3 100644
+--- a/src/components/Preview/Card/MpcFillPrintings.tsx
++++ b/src/components/Preview/Card/MpcFillPrintings.tsx
+@@ -47,6 +47,7 @@ import {
+   useMpcFillSources,
+ } from "@/queries/useMpcFillSearch";
+ import { useSettingsStore } from "@/store/settingsStore";
++import { useArt } from "@/utils/artwork";
+ import { getIsSamePicture } from "@/utils/change-print-queue";
+ import {
+   DEFAULT_MPCFILL_SERVER_URL,
+@@ -54,6 +55,7 @@ import {
+ } from "@/utils/mpcfill-server";
+ import { formatCount } from "@/utils/pluralize";
+ 
++import { useCompare } from "./ArtControls";
+ import { FallbackImage } from "./FallbackImage";
+ 
+ const ALL_SOURCES = "all";
+@@ -247,7 +249,28 @@ export const MpcFillPrintings = ({
+     [sources],
+   );
+ 
+-  const results = cards.data?.pages.flat() ?? [];
++  const pref = useArt(),
++    compare = useCompare();
++  const results = (cards.data?.pages.flat() ?? [])
++    .filter(
++      (c) =>
++        !pref.hidden[c.identifier] && (!pref.dpi || (c.dpi ?? 0) >= pref.dpi),
++    )
++    .sort((a, b) => {
++      function rank(c: MpcFillCard) {
++        return (
++          Number(pref.stars.includes(c.sourceName)) * 2 +
++          Number(
++            pref.frame !== "Any frame" &&
++              c.name
++                .toLowerCase()
++                .replace(/[^a-z]/g, "")
++                .includes(pref.frame.toLowerCase().replace(/ /g, "")),
++          )
++        );
++      }
++      return rank(b) - rank(a);
++    });
+   const error = search.error ?? cards.error;
+   const isSearching = search.isLoading || (cards.isLoading && !cards.data);
+ 
+@@ -372,6 +395,11 @@ export const MpcFillPrintings = ({
+         </Checkbox>
+       </Stack>
+       <MpcFillServerSettings />
++      <Text fontSize="xs" color="fg.muted">
++        Favorites and frame names rank first among loaded results. DPI is
++        reported by MPCFill. Restore hidden images under Artwork.
++      </Text>
++      {compare.panel}
+       {selectionError ? <Text color="fg.error">{selectionError}</Text> : null}
+       {params.query.length === 0 ? (
+         <Text color="fg.muted">Enter a card name to search for.</Text>
+@@ -405,7 +433,8 @@ export const MpcFillPrintings = ({
+       ) : (
+         <>
+           <Text fontSize="sm" color="fg.muted">
+-            {formatCount(identifiers.length, "image")} found
++            {formatCount(identifiers.length, "image")} found · {results.length}{" "}
++            shown
+           </Text>
+           <SimpleGrid columns={{ base: 2, sm: 3, md: 4 }} gap="3">
+             {results.map((card) => {
+@@ -417,36 +446,53 @@ export const MpcFillPrintings = ({
+               const isDownloadable = getIsMpcFillCardDownloadable(card);
+ 
+               return (
+-                <Button
+-                  key={card.identifier}
+-                  variant={isCurrent ? "solid" : "outline"}
+-                  colorPalette={isCurrent ? "accent" : undefined}
+-                  height="auto"
+-                  padding="1"
+-                  whiteSpace="normal"
+-                  disabled={
+-                    isUsedByAll || !isDownloadable || selectedId !== null
+-                  }
+-                  loading={isSelecting}
+-                  onClick={() => void handleSelect(card)}
+-                >
+-                  <Stack gap="1" width="full">
+-                    <FallbackImage
+-                      uris={getMpcFillThumbnailUris(card)}
+-                      alt={`${card.name}, from ${card.sourceName}`}
+-                    />
+-                    <Text fontSize="xs" fontWeight="semibold" lineClamp="2">
+-                      {card.name}
+-                    </Text>
+-                    <Text fontSize="xs" color="fg.muted" lineClamp="1">
+-                      {isDownloadable
+-                        ? [card.sourceName, card.dpi ? `${card.dpi} DPI` : null]
+-                            .filter(Boolean)
+-                            .join(" · ")
+-                        : "Not on Google Drive"}
+-                    </Text>
+-                  </Stack>
+-                </Button>
++                <Stack key={card.identifier} gap="1">
++                  <Button
++                    variant={isCurrent ? "solid" : "outline"}
++                    colorPalette={isCurrent ? "accent" : undefined}
++                    height="auto"
++                    padding="1"
++                    whiteSpace="normal"
++                    disabled={
++                      isUsedByAll || !isDownloadable || selectedId !== null
++                    }
++                    loading={isSelecting}
++                    onClick={() => void handleSelect(card)}
++                  >
++                    <Stack gap="1" width="full">
++                      <FallbackImage
++                        uris={getMpcFillThumbnailUris(card)}
++                        alt={`${card.name}, from ${card.sourceName}`}
++                      />
++                      <Text fontSize="xs" fontWeight="semibold" lineClamp="2">
++                        {card.name}
++                      </Text>
++                      <Text fontSize="xs" color="fg.muted" lineClamp="1">
++                        {isDownloadable
++                          ? [
++                              card.sourceName,
++                              card.dpi ? `${card.dpi} DPI` : null,
++                            ]
++                              .filter(Boolean)
++                              .join(" · ")
++                          : "Not on Google Drive"}
++                      </Text>
++                    </Stack>
++                  </Button>
++                  {compare.actions(
++                    {
++                      front: {
++                        id: card.identifier,
++                        name: card.name + "." + card.extension,
++                        query: formatMpcFillQuery(
++                          card.searchq || params.query,
++                          params.cardType,
++                        ),
++                      },
++                    },
++                    card.sourceName,
++                  )}
++                </Stack>
+               );
+             })}
+           </SimpleGrid>
+diff --git a/src/components/Preview/Card/ScryfallPrintings.tsx b/src/components/Preview/Card/ScryfallPrintings.tsx
+index 3650c8d..81e6bc0 100644
+--- a/src/components/Preview/Card/ScryfallPrintings.tsx
++++ b/src/components/Preview/Card/ScryfallPrintings.tsx
+@@ -25,12 +25,14 @@ import {
+ import { Image, ScryfallImageData } from "@/context/ImagesContext";
+ import { getScryfallUris } from "@/queries/images";
+ import { useScryfallPrintings } from "@/queries/useScryfallPrintings";
++import { useArt } from "@/utils/artwork";
+ import { getIsSamePicture } from "@/utils/change-print-queue";
+ import {
+   SCRYFALL_LANGUAGES,
+   ScryfallLanguageFilter,
+ } from "@/utils/scryfall-languages";
+ 
++import { useCompare } from "./ArtControls";
+ import { FallbackImage } from "./FallbackImage";
+ 
+ export type PrintingImages = {
+@@ -140,11 +142,34 @@ export const ScryfallPrintings = ({
+         ) ?? [],
+     [data],
+   );
+-  const printings =
++  const pref = useArt(),
++    compare = useCompare();
++  const byLanguage =
+     languageFilter === "all"
+       ? allPrintings
+       : allPrintings.filter(({ card }) => card.lang === languageFilter);
+ 
++  const printings = byLanguage
++    .filter((p) => !pref.hidden[p.images.front.uri])
++    .sort((a, b) => {
++      function rank(c: ScryfallCard.Any) {
++        const effects = String(c.frame_effects ?? "");
++        return Number(
++          pref.frame === "Borderless"
++            ? c.border_color === "borderless"
++            : pref.frame === "Full art"
++              ? c.full_art
++              : pref.frame === "Showcase"
++                ? effects.includes("showcase")
++                : pref.frame === "Extended art"
++                  ? effects.includes("extendedart")
++                  : pref.frame === "Retro"
++                    ? ["1993", "1997"].includes(c.frame)
++                    : false,
++        );
++      }
++      return rank(b.card) - rank(a.card);
++    });
+   const handleSelect = async (printing: PrintingImages) => {
+     setSelectionError(null);
+     setSelectedUri(printing.front.uri);
+@@ -205,6 +230,7 @@ export const ScryfallPrintings = ({
+           ))}
+         </SelectContent>
+       </SelectRoot>
++      {compare.panel}
+       <SimpleGrid columns={{ base: 2, sm: 3, md: 4 }} gap="3">
+         {printings.map(({ card, images }) => {
+           const isCurrent = getIsSamePicture(image, images.front.uri);
+@@ -214,31 +240,33 @@ export const ScryfallPrintings = ({
+           const isSelecting = selectedUri === images.front.uri;
+ 
+           return (
+-            <Button
+-              key={card.id}
+-              variant={isCurrent ? "solid" : "outline"}
+-              colorPalette={isCurrent ? "accent" : undefined}
+-              height="auto"
+-              padding="1"
+-              whiteSpace="normal"
+-              disabled={isUsedByAll || selectedUri !== null}
+-              loading={isSelecting}
+-              onClick={() => void handleSelect(images)}
+-            >
+-              <Stack gap="1" width="full">
+-                <FallbackImage
+-                  key={images.front.previewUri}
+-                  uris={getScryfallUris(images.front.previewUri)}
+-                  alt={`${card.name}, ${card.set.toUpperCase()} ${card.collector_number}`}
+-                />
+-                <Text fontSize="xs" fontWeight="semibold">
+-                  {card.set.toUpperCase()} #{card.collector_number}
+-                </Text>
+-                <Text fontSize="xs" color="fg.muted">
+-                  {getLanguageLabel(card.lang)}
+-                </Text>
+-              </Stack>
+-            </Button>
++            <Stack key={card.id} gap="1">
++              <Button
++                variant={isCurrent ? "solid" : "outline"}
++                colorPalette={isCurrent ? "accent" : undefined}
++                height="auto"
++                padding="1"
++                whiteSpace="normal"
++                disabled={isUsedByAll || selectedUri !== null}
++                loading={isSelecting}
++                onClick={() => void handleSelect(images)}
++              >
++                <Stack gap="1" width="full">
++                  <FallbackImage
++                    key={images.front.previewUri}
++                    uris={getScryfallUris(images.front.previewUri)}
++                    alt={`${card.name}, ${card.set.toUpperCase()} ${card.collector_number}`}
++                  />
++                  <Text fontSize="xs" fontWeight="semibold">
++                    {card.set.toUpperCase()} #{card.collector_number}
++                  </Text>
++                  <Text fontSize="xs" color="fg.muted">
++                    {getLanguageLabel(card.lang)}
++                  </Text>
++                </Stack>
++              </Button>
++              {compare.actions(images)}
++            </Stack>
+           );
+         })}
+       </SimpleGrid>
 diff --git a/src/components/Preview/Preview.tsx b/src/components/Preview/Preview.tsx
 index 32e3332..e130ee1 100644
 --- a/src/components/Preview/Preview.tsx
@@ -4316,11 +5313,13 @@ index 0000000..e21e261
 +});
 diff --git a/src/utils/archidekt.ts b/src/utils/archidekt.ts
 new file mode 100644
-index 0000000..54f91a3
+index 0000000..6b406ac
 --- /dev/null
 +++ b/src/utils/archidekt.ts
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,98 @@
 +import type { SlotInputData } from "@/context/ImagesContext";
++
++import { preferred, useArt } from "./artwork";
 +
 +export function archidektID(input: string) {
 +  const text = input.trim();
@@ -4409,12 +5408,187 @@ index 0000000..54f91a3
 +  if (deck.Excluded) counts.push(deck.Excluded + " outside the main deck");
 +  if (missing) counts.push(missing + " unsupported or missing exact prints");
 +  return {
-+    slotItems,
++    slotItems: slotItems.map((s) => preferred(s, useArt.getState())),
 +    missing,
 +    summary:
 +      counts.join(" · ") +
 +      (names.size ? " — " + [...names].slice(0, 5).join(", ") : ""),
 +  };
++}
+diff --git a/src/utils/artwork.test.ts b/src/utils/artwork.test.ts
+new file mode 100644
+index 0000000..1cbb0f3
+--- /dev/null
++++ b/src/utils/artwork.test.ts
+@@ -0,0 +1,78 @@
++import { it, expect } from "vitest";
++
++import { artKey, preferred, defaults, quality } from "./artwork";
++import { planSync } from "./sync-deck";
++
++const slot = {
++  front: { uri: "original", name: "Plains" },
++  back: { uri: "back", name: "Other" },
++  source: {
++    oracle: "o",
++    deck: "d",
++    title: "Deck",
++    name: "Plains",
++    entry: "1",
++    printing: "p",
++  },
++  isFoil: true,
++};
++const rule = (id: string) => ({
++  label: "Plains",
++  pick: { front: { id, name: "Plains" } },
++});
++const prefs = {
++  ...defaults,
++  rules: {
++    [artKey(slot)]: rule("global"),
++    [artKey(slot, true)]: rule("local"),
++  },
++};
++it("uses the deck override, preserves finish and back, and isolates other decks", () => {
++  expect(preferred(slot, prefs)).toEqual({
++    ...slot,
++    front: rule("local").pick.front,
++  });
++  expect(
++    preferred({ ...slot, source: { ...slot.source, deck: "other" } }, prefs)
++      .front,
++  ).toEqual(rule("global").pick.front);
++  expect(
++    preferred({ ...slot, source: { ...slot.source, oracle: "another" } }, prefs)
++      .front,
++  ).toEqual(slot.front);
++});
++it("skips blocked defaults and unofficial sources when requested", () => {
++  expect(
++    preferred(slot, { ...prefs, hidden: { local: "Hidden" } }).front,
++  ).toEqual(rule("global").pick.front);
++  expect(preferred(slot, { ...prefs, official: true })).toBe(slot);
++  expect(preferred({ ...slot, source: undefined }, prefs).front).toEqual(
++    slot.front,
++  );
++});
++it("sync preserves explicit overrides while remembering art for new copies", () => {
++  const fresh = preferred(slot, prefs);
++  const { next } = planSync(
++    [{ ...slot, front: rule("manual").pick.front }],
++    [fresh, { ...fresh }],
++    "d",
++  );
++  expect(next.map((s) => s.front)).toEqual([
++    rule("manual").pick.front,
++    rule("local").pick.front,
++  ]);
++});
++it.each([
++  [1200, "Exceptional"],
++  [600, "Excellent"],
++  [400, "Very good"],
++  [300, "Acceptable"],
++  [299, "Review"],
++] as const)("grades %i PPI", (n, label) => {
++  expect(quality(n * 3, n * 4, 76.2, 101.6, 0, 0).grade).toBe(label);
++});
++it("accounts for bleed and export cap and flags crop risk", () => {
++  const q = quality(3000, 3000, 63, 88, 3.175, 5, 600);
++  expect(q.ppi).toBe(600);
++  expect(q.issues).toHaveLength(2);
++});
+diff --git a/src/utils/artwork.ts b/src/utils/artwork.ts
+new file mode 100644
+index 0000000..55f7745
+--- /dev/null
++++ b/src/utils/artwork.ts
+@@ -0,0 +1,85 @@
++import { create } from "zustand";
++import { persist } from "zustand/middleware";
++
++import type {
++  SlotInputData,
++  GoogleImageData,
++  ScryfallImageData,
++} from "@/context/ImagesContext";
++
++export type PickArt = {
++  front: GoogleImageData | ScryfallImageData;
++  back?: ScryfallImageData | null;
++};
++export type Rule = { label: string; deck?: string; pick: PickArt };
++export type Preferences = {
++  rules: Record<string, Rule>;
++  hidden: Record<string, string>;
++  stars: string[];
++  dpi: number;
++  frame: string;
++  official: boolean;
++};
++export const defaults: Preferences = {
++  rules: {},
++  hidden: {},
++  stars: [],
++  dpi: 0,
++  frame: "Any frame",
++  official: false,
++};
++export const useArt = create<Preferences>()(
++  persist(() => defaults, { name: "foil-art-v1" }),
++);
++export function artKey(s: SlotInputData, deck = false) {
++  const src = s.source;
++  if (!src) return "";
++  return JSON.stringify([
++    deck ? src.deck : "*",
++    src.oracle || src.name.toLowerCase(),
++  ]);
++}
++export function artId(p: PickArt) {
++  return "id" in p.front ? p.front.id : p.front.uri;
++}
++export function preferred(slot: SlotInputData, p: Preferences): SlotInputData {
++  if (!slot.source) return slot;
++  for (const local of [true, false]) {
++    const pick = p.rules[artKey(slot, local)]?.pick;
++    if (!pick || p.hidden[artId(pick)] || (p.official && "id" in pick.front))
++      continue;
++    return { ...slot, front: pick.front, back: pick.back ?? slot.back };
++  }
++  return slot;
++}
++export function quality(
++  width: number,
++  height: number,
++  w: number,
++  h: number,
++  margin: number,
++  bleed: number,
++  cap = 0,
++) {
++  const x = w + 2 * margin,
++    y = h + 2 * margin;
++  const ppi = Math.round(
++    Math.min((width * 25.4) / x, (height * 25.4) / y, cap > 0 ? cap : Infinity),
++  );
++  const grade =
++    ppi >= 1200
++      ? "Exceptional"
++      : ppi >= 600
++        ? "Excellent"
++        : ppi >= 400
++          ? "Very good"
++          : ppi >= 300
++            ? "Acceptable"
++            : "Review";
++  const issues: string[] = [];
++  if (ppi < 300) issues.push("Low resolution");
++  if (Math.abs((width * y) / (height * x) - 1) > 0.025)
++    issues.push("Aspect ratio · possible cropping");
++  if (bleed > 3.1751) issues.push("Bleed exceeds ⅛ in");
++  return { ppi, grade, issues };
 +}
 diff --git a/src/utils/batch-sync.test.ts b/src/utils/batch-sync.test.ts
 new file mode 100644

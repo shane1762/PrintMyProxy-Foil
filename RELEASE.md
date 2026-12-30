@@ -1,7 +1,7 @@
-## Multi-deck print queue
+## Artwork and print quality
 
-Open **Decks → Library → Print queue** to add pending cards or individual reprints across saved projects. **Print all pending** replaces the selection with all pending copies from eligible decks. Archived projects, backups and a project with unsaved edits are excluded.
+Right-click a linked card and choose **Change print**. **This copy** keeps the swap in the project. **This deck** or **All decks** changes matching copies in the editor and remembers the choice for future Archidekt imports and new copies during sync. Use **Remember current art** to save a default without changing other copies. Save your project to keep edits. Existing saved projects are never rewritten in the background.
 
-Review sheet savings and the sheet map, then choose **Export combined PDF**. The queue packs regular copies together and starts foil copies on fresh sheets using your current editor settings. **Save sorting guide** creates a separate Letter PDF listing each card's deck, page, row, column, face and finish.
+**Artwork → My gallery** lists local defaults, favorite MPCFill creators and hidden art. Deck choices take precedence. Hide and restore individual results, compare two images side by side within a source, or prioritize a frame. MPCFill uses reported DPI and frame names among loaded results. Official only uses Scryfall and skips MPCFill defaults. Selecting MPCFill turns that filter off. Preferences stay on this device.
 
-After checking all physical copies, use **Mark queue printed** and confirm. A combined export adds a PDF entry to each participating deck without marking it printed. For partial jobs, use each project's Print center. Queue selections are stored locally.
+**Artwork → Print quality** checks the open project in the selected print mode. Review estimated PPI, aspect ratio, possible cropping, wide borders, repeated images, missing faces, download failures and excessive bleed. Use **Change print** beside a loaded face to replace it. Estimates assume ⅛ inch margins for MPCFill. Rescan after downloads and verify with a test print.
