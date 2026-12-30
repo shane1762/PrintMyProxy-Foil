@@ -1,10 +1,20 @@
-# Print My Proxy · Foil Edition 2.2
+# Print My Proxy · Foil Edition 2.3
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## ET-8550 print profiles
+
+Open **ET-8550** and choose Crowned Blue Core, Crowned Holographic, Canon Double-Sided Matte, Koala 250 GSM or Test Print. Crowned profiles start on A4. The others start on US Letter. These are neutral starting points, not measured ICC profiles.
+
+Use **Layout → Copy current editor layout** to keep custom margins, print mode, card dimensions, guide settings, spacing, offsets and export quality. **Driver** stores reminders for the Epson print dialog. Match those settings manually when printing the PDF.
+
+**Calibration** makes a nine-sample PDF from a card or the built-in chart. Choose brightness and saturation or contrast and sharpening. Print at actual size, measure the 50 mm line, allow the ink to dry, then select the preferred letter with the same starting settings. Use **Adjustments** to fine-tune warmth and the other controls.
+
+**Save and apply** stores the profile on this device and loads its layout. The dot next to ET-8550 indicates an active profile. Adjustments affect exported card images, including queue jobs and backs. Source art and the editor grid stay unchanged. **Turn off adjustments** keeps the current page layout.
 
 ## Artwork and print quality
 
@@ -80,7 +90,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 2.2 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 2.3 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
