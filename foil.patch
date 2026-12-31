@@ -12,13 +12,14 @@ index b99237c..9a49e8a 100644
        name="description"
        content="Lay out and print proxy playing cards at home, with bleed, cut guides, duplex alignment and auto-cutter support."
 diff --git a/src/Layout.tsx b/src/Layout.tsx
-index 87345e6..0f932bd 100644
+index 87345e6..15aa2f0 100644
 --- a/src/Layout.tsx
 +++ b/src/Layout.tsx
-@@ -7,8 +7,10 @@ import { ZoomControls } from "@/components/Preview/ZoomControls";
+@@ -7,8 +7,11 @@ import { ZoomControls } from "@/components/Preview/ZoomControls";
  import { Sidebar } from "@/components/Sidebar";
  
  import { Empty } from "./components/Empty";
++import { PrintWindow } from "./components/PrintProof";
 +import { Workspace } from "./components/Workspace";
  import { ImagesContext } from "./context/ImagesContext";
  import { PreviewContext } from "./context/PreviewContext";
@@ -26,7 +27,7 @@ index 87345e6..0f932bd 100644
  
  const Preview = await import("@/components/Preview").then((mod) => mod.Preview);
  
-@@ -17,9 +19,8 @@ export const Layout = () => {
+@@ -17,9 +20,8 @@ export const Layout = () => {
    const { viewportRef } = useContext(PreviewContext);
    const hasPreview = images.length > 0 || imagesWithError.length > 0;
  
@@ -37,12 +38,15 @@ index 87345e6..0f932bd 100644
        <HStack
          as="main"
          alignItems="stretch"
-@@ -40,4 +41,12 @@ export const Layout = () => {
+@@ -40,4 +42,15 @@ export const Layout = () => {
        <BottomBar />
      </>
    );
 +  return FOIL_DESKTOP ? (
-+    <Workspace>{editor}</Workspace>
++    <>
++      <Workspace>{editor}</Workspace>
++      <PrintWindow />
++    </>
 +  ) : (
 +    <>
 +      <Header />
@@ -88,7 +92,7 @@ index dd35406..c6b7ab2 100644
        {/* Numbered pages need more room than a phone has, so fall back to a
            "3 of 12" readout on narrow screens. */}
 diff --git a/src/components/BottomBar/PreviewActions.tsx b/src/components/BottomBar/PreviewActions.tsx
-index 0c6926f..a72929c 100644
+index 0c6926f..1f4470b 100644
 --- a/src/components/BottomBar/PreviewActions.tsx
 +++ b/src/components/BottomBar/PreviewActions.tsx
 @@ -36,6 +36,7 @@ import {
@@ -99,7 +103,15 @@ index 0c6926f..a72929c 100644
  import { DownloadDialog } from "@/components/Preview/Card/DownloadDialog";
  import { useCardActions } from "@/components/Preview/Card/useCardActions";
  import { useDownloadPrompt } from "@/components/Preview/Card/useDownloadPrompt";
-@@ -107,7 +108,7 @@ const PrintModeToggle = () => {
+@@ -45,6 +46,7 @@ import { ImageSelectionContext } from "@/context/ImageSelectionContext";
+ import { ImagesContext } from "@/context/ImagesContext";
+ import { PreviewContext } from "@/context/PreviewContext";
+ import { PrintMode } from "@/context/SettingsContext";
++import { FOIL_DESKTOP } from "@/desktop/window";
+ import { useGeneratePdf } from "@/hooks/useGeneratePdf";
+ import { usePreviewData } from "@/hooks/usePreviewData";
+ import { useCardSizeRedrawStore } from "@/store/cardSizeRedrawStore";
+@@ -107,7 +109,7 @@ const PrintModeToggle = () => {
  };
  
  export const PreviewActions = () => {
@@ -108,15 +120,30 @@ index 0c6926f..a72929c 100644
      useContext(ImagesContext);
    const { contentRef } = useContext(PreviewContext);
    const isLoadingImages = useDownloadProgressStore((s) => s.pending > 0);
-@@ -134,6 +135,7 @@ export const PreviewActions = () => {
-     void generatePdf();
+@@ -123,7 +125,9 @@ export const PreviewActions = () => {
+   const generatePdf = useGeneratePdf(contentRef);
+   const { onSelectAllImages } = useContext(ImageSelectionContext);
+ 
+-  const handleSave = () => {
++  const handleSave = (
++    request?: import("@/utils/pdf-output/print").PrintRequest,
++  ) => {
+     setIsRendering(true);
+     console.time("save");
+     progressEvents.emit("progress", {
+@@ -131,9 +135,10 @@ export const PreviewActions = () => {
+       phase: "Initializing",
+     });
+     // Failures are reported and toasted inside useGeneratePdf.
+-    void generatePdf();
++    void generatePdf(request);
    };
  
 +  const preflight = usePreflight({ slots: sortedSlots, pages }, handleSave);
    const { remove, isDownloading, downloadImages, pairedBackCount } =
      useCardActions({
        images,
-@@ -148,6 +150,7 @@ export const PreviewActions = () => {
+@@ -148,6 +153,7 @@ export const PreviewActions = () => {
  
    return (
      <HStack gap={{ base: "1", md: "2" }} minWidth="0">
@@ -124,7 +151,7 @@ index 0c6926f..a72929c 100644
        <PrintModeToggle />
        <Tooltip
          disabled={generateBlocker === null}
-@@ -160,7 +163,7 @@ export const PreviewActions = () => {
+@@ -160,10 +166,10 @@ export const PreviewActions = () => {
            size={{ base: "xs", md: "md" }}
            flexShrink={0}
            disabled={generateBlocker !== null}
@@ -132,7 +159,11 @@ index 0c6926f..a72929c 100644
 +          onClick={preflight.start}
          >
            <Box as="span" hideBelow="sm">
-             Generate PDF
+-            Generate PDF
++            {FOIL_DESKTOP ? "Print / PDF" : "Generate PDF"}
+           </Box>
+           <Box as="span" hideFrom="sm">
+             PDF
 diff --git a/src/components/DecklistDialog.tsx b/src/components/DecklistDialog.tsx
 index fd0cf75..d67c26e 100644
 --- a/src/components/DecklistDialog.tsx
@@ -2185,7 +2216,7 @@ index 0000000..81e4fa8
 +}
 diff --git a/src/components/Header/Foils.tsx b/src/components/Header/Foils.tsx
 new file mode 100644
-index 0000000..b8db9e1
+index 0000000..9a75db4
 --- /dev/null
 +++ b/src/components/Header/Foils.tsx
 @@ -0,0 +1,708 @@
@@ -2746,11 +2777,11 @@ index 0000000..b8db9e1
 +  const { contentRef } = useContext(PreviewContext);
 +  const { pages } = usePreviewData(slots);
 +  const generate = useGeneratePdf(contentRef, slots, undefined, kind);
-+  const preflight = usePreflight({ slots, pages, partial: true }, () => {
++  const preflight = usePreflight({ slots, pages, partial: true }, (request) => {
 +    setIsRendering(true);
 +    console.time("save");
 +    progressEvents.emit("progress", { progress: 0, phase: "Initializing" });
-+    void generate();
++    void generate(request);
 +  });
 +  const blocker = getGeneratePdfBlocker({
 +    isRendering,
@@ -2815,7 +2846,7 @@ index 0000000..b8db9e1
 +        disabled={!!blocker || !slots.length}
 +        onClick={preflight.start}
 +      >
-+        Export {kind} PDF
++        Print / export {kind} PDF
 +      </Button>
 +      <Text fontSize="xs">{error || blocker}</Text>
 +    </Stack>
@@ -3442,7 +3473,7 @@ index 0000000..d0f6f53
 +}
 diff --git a/src/components/Header/PrintCenter.tsx b/src/components/Header/PrintCenter.tsx
 new file mode 100644
-index 0000000..a78424d
+index 0000000..f8d9a82
 --- /dev/null
 +++ b/src/components/Header/PrintCenter.tsx
 @@ -0,0 +1,450 @@
@@ -3557,19 +3588,19 @@ index 0000000..a78424d
 +          : "Prints recorded.",
 +    );
 +  }
-+  function pdf() {
++  function pdf(request?: import("@/utils/pdf-output/print").PrintRequest) {
 +    if (!chosen.length || blocker || stale) return;
 +    setIsRendering(true);
 +    console.time("save");
 +    progressEvents.emit("progress", { progress: 0, phase: "Initializing" });
 +    setNotice("");
-+    void generate().then(() => {
++    void generate(request).then(() => {
 +      if (
 +        useSettingsStore.getState().projects[name]?.printLog?.events[0] !==
 +        jobs[0]
 +      )
 +        setNotice(
-+          "PDF exported. Mark the selected cards printed after checking the physical copies.",
++          "PDF prepared. Mark the selected cards printed after checking the physical copies.",
 +        );
 +    });
 +  }
@@ -3838,7 +3869,7 @@ index 0000000..a78424d
 +                selected.length === ids.length &&
 +                ids.every((id) => selected.includes(id))
 +                  ? "Print Only Changes"
-+                  : "Export selected PDF"}
++                  : "Print / export selected PDF"}
 +              </Button>
 +            </HStack>
 +          </>
@@ -3898,10 +3929,10 @@ index 0000000..a78424d
 +}
 diff --git a/src/components/Header/PrintQueue.tsx b/src/components/Header/PrintQueue.tsx
 new file mode 100644
-index 0000000..612cb09
+index 0000000..5c816a9
 --- /dev/null
 +++ b/src/components/Header/PrintQueue.tsx
-@@ -0,0 +1,501 @@
+@@ -0,0 +1,503 @@
 +import { Button, HStack, Text, Badge, Input } from "@chakra-ui/react";
 +import { useContext, useState, useMemo, useRef, useEffect } from "react";
 +
@@ -4033,7 +4064,7 @@ index 0000000..612cb09
 +      if (kind === "PDF") {
 +        setReceipt(when);
 +        setNotice(
-+          "Combined PDF exported. Save the guide before changing the queue. Confirm only after checking the physical cards.",
++          "Combined PDF prepared. Save the guide before changing the queue. Confirm only after checking the physical cards.",
 +        );
 +      } else {
 +        change([], false, true);
@@ -4051,14 +4082,16 @@ index 0000000..612cb09
 +    }
 +  }
 +  const generate = useGeneratePdf(ref, job.slots, () => log("PDF"));
-+  function exportJob() {
++  function exportJob(
++    request?: import("@/utils/pdf-output/print").PrintRequest,
++  ) {
 +    if (disabled) return;
 +    setNotice("");
 +    setReceipt(0);
 +    setIsRendering(true);
 +    console.time("save");
 +    progressEvents.emit("progress", { progress: 0, phase: "Initializing" });
-+    void generate();
++    void generate(request);
 +  }
 +  const preflight = usePreflight(
 +    { slots: job.slots, pages, queue: job },
@@ -4154,7 +4187,7 @@ index 0000000..612cb09
 +          disabled={disabled || confirm}
 +          onClick={preflight.start}
 +        >
-+          {isRendering ? "Generating PDF…" : "Export combined PDF"}
++          {isRendering ? "Generating PDF…" : "Print / export combined PDF"}
 +        </Button>
 +        <Button
 +          size="sm"
@@ -6520,7 +6553,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..86da02a 100644
+index 5484f0b..607e395 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -6562,7 +6595,7 @@ index 5484f0b..86da02a 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 3.0 · Updates"}
++            : "Foil 3.1 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -7220,10 +7253,10 @@ index 0000000..80694db
 +}
 diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
 new file mode 100644
-index 0000000..0f5ee0c
+index 0000000..c540758
 --- /dev/null
 +++ b/src/components/Preflight.tsx
-@@ -0,0 +1,969 @@
+@@ -0,0 +1,994 @@
 +import {
 +  Button,
 +  Stack,
@@ -7280,6 +7313,7 @@ index 0000000..0f5ee0c
 +  hydrateImageQueryData,
 +  persistImageQueryData,
 +} from "@/utils/imageQueryCache";
++import type { PrintRequest } from "@/utils/pdf-output/print";
 +import {
 +  rates,
 +  estimate,
@@ -7291,6 +7325,8 @@ index 0000000..0f5ee0c
 +import { PRINT_MARGIN_MM, coveringWidthMm } from "@/utils/print-margin";
 +import { processCanvas, finishTone, useProfiles } from "@/utils/print-profile";
 +import type { QueueJob } from "@/utils/print-queue";
++
++import { showPrintProof } from "./PrintProof";
 +
 +type Job = {
 +  slots: CardSlot[];
@@ -7635,7 +7671,7 @@ index 0000000..0f5ee0c
 +}: {
 +  job: Job;
 +  close: () => void;
-+  proceed: () => void;
++  proceed: (mode?: "test" | "print") => void;
 +}) {
 +  const { slots, pages, queue, partial } = job;
 +  const ctx = useContext(ImagesContext);
@@ -8164,12 +8200,29 @@ index 0000000..0f5ee0c
 +            )}
 +          </Stack>
 +        </DialogBody>
-+        <DialogFooter>
++        <DialogFooter flexWrap="wrap">
 +          <Button variant="outline" disabled={busy} onClick={close}>
 +            Back to editing
 +          </Button>
-+          <Button disabled={busy || !ready || critical > 0} onClick={proceed}>
-+            Continue to PDF
++          <Button
++            disabled={busy || !ready || critical > 0}
++            variant="outline"
++            onClick={() => proceed()}
++          >
++            Save PDF
++          </Button>
++          <Button
++            disabled={busy || !ready || critical > 0}
++            variant="outline"
++            onClick={() => proceed("test")}
++          >
++            Test page 1
++          </Button>
++          <Button
++            disabled={busy || !ready || critical > 0}
++            onClick={() => proceed("print")}
++          >
++            Print preview
 +          </Button>
 +        </DialogFooter>
 +        <DialogCloseTrigger disabled={busy} />
@@ -8177,7 +8230,10 @@ index 0000000..0f5ee0c
 +    </DialogRoot>
 +  );
 +}
-+export function usePreflight(job: Job, exportPdf: () => void) {
++export function usePreflight(
++  job: Job,
++  exportPdf: (request?: PrintRequest) => void,
++) {
 +  const [current, set] = useState<Job>();
 +  return {
 +    start: () => (FOIL_DESKTOP ? set(job) : exportPdf()),
@@ -8185,9 +8241,11 @@ index 0000000..0f5ee0c
 +      <Check
 +        job={current}
 +        close={() => set(undefined)}
-+        proceed={() => {
++        proceed={(mode) => {
 +          set(undefined);
-+          exportPdf();
++          exportPdf(
++            mode ? { test: mode === "test", show: showPrintProof } : undefined,
++          );
 +        }}
 +      />
 +    ) : null,
@@ -9188,6 +9246,169 @@ index 32e3332..e130ee1 100644
    <Center
      className="page"
      flexDirection="column"
+diff --git a/src/components/PrintProof.tsx b/src/components/PrintProof.tsx
+new file mode 100644
+index 0000000..b20eece
+--- /dev/null
++++ b/src/components/PrintProof.tsx
+@@ -0,0 +1,125 @@
++import { Button, Text } from "@chakra-ui/react";
++import { useEffect, useState, useRef } from "react";
++import { createPortal } from "react-dom";
++
++import { downloadBlob } from "@/utils/download-blob";
++import type { Proof } from "@/utils/pdf-output/print";
++
++export function showPrintProof(proof: Proof) {
++  window.dispatchEvent(
++    new CustomEvent("foil-print-preview", { detail: proof }),
++  );
++}
++export function PrintWindow() {
++  const [proof, setProof] = useState<Proof>();
++  useEffect(() => {
++    const receive = (e: Event) => setProof((e as CustomEvent<Proof>).detail);
++    window.addEventListener("foil-print-preview", receive);
++    return () => window.removeEventListener("foil-print-preview", receive);
++  }, []);
++  return proof
++    ? createPortal(
++        <PrintProof proof={proof} close={() => setProof(undefined)} />,
++        document.body,
++      )
++    : null;
++}
++function PrintProof({ proof, close }: { proof: Proof; close: () => void }) {
++  const view = useRef<HTMLDialogElement>(null);
++  useEffect(() => {
++    const el = view.current;
++    el?.showModal();
++    return () => el?.close();
++  }, []);
++  const frame = useRef<HTMLIFrameElement>(null);
++  const viewer = navigator.pdfViewerEnabled !== false;
++  const [ready, setReady] = useState(false),
++    [hint, showHint] = useState(false);
++  useEffect(() => {
++    const el = frame.current;
++    if (!el) return;
++    const link = URL.createObjectURL(proof.file);
++    el.src = link;
++    return () => URL.revokeObjectURL(link);
++  }, [proof.file]);
++  function print() {
++    showHint(true);
++    try {
++      frame.current?.contentWindow?.print();
++    } catch {
++      /* PDF toolbar and Save PDF stay available */
++    }
++  }
++  return (
++    <dialog
++      ref={view}
++      aria-label="Print preview"
++      onCancel={close}
++      style={{
++        background: "var(--chakra-colors-bg)",
++        color: "var(--chakra-colors-fg)",
++        border: 0,
++        borderRadius: 14,
++        padding: 0,
++        margin: "auto",
++        width: "94vw",
++        maxWidth: 1440,
++        boxShadow: "0 16px 80px #0008",
++      }}
++    >
++      <div
++        style={{
++          display: "flex",
++          flexDirection: "column",
++          gap: 12,
++          padding: 20,
++          height: viewer ? "90vh" : "auto",
++        }}
++      >
++        <Text fontSize="lg" fontWeight="bold">
++          {proof.test ? "Test print · page 1 only" : "Print preview"} ·{" "}
++          {proof.count} {proof.count === 1 ? "page" : "pages"} · {proof.size}
++        </Text>
++        <Text fontSize="sm">
++          Choose your printer and matching paper size. Use Actual size (100%)
++          with borderless and Fit turned off. Check a cut card before printing
++          the rest.
++        </Text>
++        {viewer ? (
++          <iframe
++            title="Printable PDF"
++            style={{ width: "100%", flex: 1, minHeight: 0, background: "#333" }}
++            ref={frame}
++            onLoad={() => setReady(true)}
++          />
++        ) : (
++          <Text flex="1">
++            The built-in PDF viewer is unavailable. Select Save PDF, then open
++            the file in Acrobat and print at Actual size.
++          </Text>
++        )}
++        <Text fontSize="sm" role="status">
++          {hint
++            ? "If no print window appeared, use the PDF toolbar or save the PDF and print at Actual size in Acrobat."
++            : "If the preview is blank, save the PDF and open it in Acrobat. Printing does not change your inventory."}
++        </Text>
++        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
++          <Button variant="outline" onClick={close}>
++            Close
++          </Button>
++          <Button
++            variant="outline"
++            onClick={() => void downloadBlob(proof.file, proof.name)}
++          >
++            Save PDF
++          </Button>
++          {viewer && (
++            <Button disabled={!ready} onClick={print}>
++              Print…
++            </Button>
++          )}
++        </div>
++      </div>
++    </dialog>
++  );
++}
+diff --git a/src/components/ProgressOverlay.tsx b/src/components/ProgressOverlay.tsx
+index d24ae9a..e24307a 100644
+--- a/src/components/ProgressOverlay.tsx
++++ b/src/components/ProgressOverlay.tsx
+@@ -23,6 +23,7 @@ export const ProgressOverlay = () => {
+   const [phase, setPhase] = useState("");
+ 
+   useEffect(() => {
++    let printing = false;
+     const handleProgress = (data: ProgressData | void) => {
+       if (data && typeof data === "object" && "progress" in data) {
+         setProgress(data.progress);
+@@ -30,6 +31,7 @@ export const ProgressOverlay = () => {
+           setTotalProgressAmount(data.totalProgressAmount);
+         }
+         if (data.phase) {
++          printing = data.phase === "Preparing print preview";
+           setPhase(data.phase);
+         }
+         setIsVisible(true);
+@@ -37,6 +39,11 @@ export const ProgressOverlay = () => {
+     };
+ 
+     const handleComplete = () => {
++      if (printing) {
++        setIsVisible(false);
++        printing = false;
++        return;
++      }
+       setTimeout(() => {
+         setIsVisible(false);
+         setTotalProgressAmount(100);
 diff --git a/src/components/Sidebar/DeckSync.tsx b/src/components/Sidebar/DeckSync.tsx
 new file mode 100644
 index 0000000..c128d21
@@ -9513,7 +9734,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..ae34d6c
+index 0000000..210b278
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -9959,7 +10180,7 @@ index 0000000..ae34d6c
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 3.0</small>
++            Print My Proxy<small>FOIL EDITION 3.1</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -10073,7 +10294,7 @@ index 0000000..ae34d6c
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 3.0</b>
++                      <b>Foil Edition 3.1</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -11648,10 +11869,10 @@ index 0000000..dee9963
 +  return { paste, submit, busy, cancel };
 +}
 diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
-index 101ddfe..871c114 100644
+index 101ddfe..d2a54be 100644
 --- a/src/hooks/useGeneratePdf.ts
 +++ b/src/hooks/useGeneratePdf.ts
-@@ -19,13 +19,16 @@ import {
+@@ -19,13 +19,17 @@ import {
  import { selectActiveBasePdf, useSettingsStore } from "@/store/settingsStore";
  import { APP_OUTDATED_MESSAGE, checkAppVersion } from "@/utils/app-outdated";
  import { cardImageError } from "@/utils/card-image-error";
@@ -11660,6 +11881,7 @@ index 101ddfe..871c114 100644
  import { isOutOfMemoryError } from "@/utils/is-out-of-memory-error";
  import { buildPdfManifest } from "@/utils/pdf-manifest/schema";
  import { createPdfSink, type PdfSink } from "@/utils/pdf-output";
++import { printSink, type PrintRequest } from "@/utils/pdf-output/print";
  import { PdfUserError } from "@/utils/pdf-user-error";
  import { workerStartError } from "@/utils/pdf-worker-start-error";
 +import { printOrder, record } from "@/utils/print-history";
@@ -11668,7 +11890,7 @@ index 101ddfe..871c114 100644
  import { progressEvents } from "@/utils/progress-events";
  import PdfWorker from "@/workers/pdf-worker?worker";
  
-@@ -105,15 +108,27 @@ const decodeImage = (src: string) =>
+@@ -105,19 +109,32 @@ const decodeImage = (src: string) =>
  
  export const useGeneratePdf = (
    contentRef: React.RefObject<HTMLElement | null>,
@@ -11694,11 +11916,17 @@ index 101ddfe..871c114 100644
 +    : undefined;
    const defaultCardBack = useSettingsStore((s) => s.defaultCardBack);
 -  const { pages, cardsPerPage } = usePreviewData();
-+  const { pages, cardsPerPage } = usePreviewData(selection);
++  const { pages: allPages, cardsPerPage } = usePreviewData(selection);
    const cardPositionMeta = useCardPositionMeta();
  
-   const generatePdf = () =>
-@@ -160,6 +175,9 @@ export const useGeneratePdf = (
+-  const generatePdf = () =>
++  const generatePdf = (request?: PrintRequest) =>
+     new Promise<void>((resolve, reject) => {
++      const pages = request?.test ? allPages.slice(0, 1) : allPages;
+       const liveWorkers = new Set<Worker>();
+       // Whether any worker in this export has loaded its script, which
+       // proves the worker script loads here (see `workerStartError`).
+@@ -160,6 +177,9 @@ export const useGeneratePdf = (
        };
  
        // read settings
@@ -11708,7 +11936,7 @@ index 101ddfe..871c114 100644
        const pageHeight = Number(settings.pageHeight);
        const pageWidth = Number(settings.pageWidth);
        const guideBorderWidth = Number(settings.guidesThickness);
-@@ -170,7 +188,7 @@ export const useGeneratePdf = (
+@@ -170,7 +190,7 @@ export const useGeneratePdf = (
        const guidesThickness = guideBorderWidth;
        const guidesAtBleedEdge = settings.guidesAtBleedEdge;
        const guideLength = Number(settings.guideLength);
@@ -11717,7 +11945,7 @@ index 101ddfe..871c114 100644
        const extendedGuidesOnly = settings.extendedGuidesOnly;
        const backPagesShowGuides = settings.backPagesShowGuides;
        const cardHeight = Number(settings.cardHeight);
-@@ -262,6 +280,10 @@ export const useGeneratePdf = (
+@@ -262,6 +282,10 @@ export const useGeneratePdf = (
  
        const loadImageData = async (image: ImageType) => {
          const queryKey = getQueryKeyForImage(image);
@@ -11728,7 +11956,7 @@ index 101ddfe..871c114 100644
          return (
            queryClient.getQueryData<ImageQueryData>(queryKey) ??
            // Not loaded yet, or its download failed earlier: try once more.
-@@ -270,10 +292,12 @@ export const useGeneratePdf = (
+@@ -270,10 +294,12 @@ export const useGeneratePdf = (
        };
  
        const processCard = async ({
@@ -11741,7 +11969,7 @@ index 101ddfe..871c114 100644
          image: PossiblyEmptyImage;
          relativeIndex: number;
          effectiveBleedEdgeWidth: number;
-@@ -420,6 +444,7 @@ export const useGeneratePdf = (
+@@ -420,6 +446,7 @@ export const useGeneratePdf = (
                );
  
                try {
@@ -11749,7 +11977,7 @@ index 101ddfe..871c114 100644
                  imageBytes = await encodeCanvas(
                    cropCanvas,
                    mimeType,
-@@ -506,6 +531,7 @@ export const useGeneratePdf = (
+@@ -506,6 +533,7 @@ export const useGeneratePdf = (
          });
  
          processCard({
@@ -11757,10 +11985,29 @@ index 101ddfe..871c114 100644
            image,
            relativeIndex,
            effectiveBleedEdgeWidth,
-@@ -606,6 +632,28 @@ export const useGeneratePdf = (
+@@ -572,7 +600,7 @@ export const useGeneratePdf = (
+         progressEvents.emit("progress", {
+           progress: null,
+           totalProgressAmount,
+-          phase: "Saving PDF",
++          phase: request ? "Preparing print preview" : "Saving PDF",
+         });
+ 
+         const manifest = buildPdfManifest({
+@@ -592,7 +620,7 @@ export const useGeneratePdf = (
+               progressEvents.emit("progress", {
+                 progress: written,
+                 totalProgressAmount: total,
+-                phase: "Saving PDF",
++                phase: request ? "Preparing print preview" : "Saving PDF",
+               });
+             },
+           });
+@@ -606,6 +634,29 @@ export const useGeneratePdf = (
            settled = true;
            finish();
            resolve();
++          if (request?.test) return;
 +          if (queueSaved) {
 +            queueSaved();
 +            return;
@@ -11786,7 +12033,7 @@ index 101ddfe..871c114 100644
          } catch (error) {
            console.error("Error merging PDFs", error);
            fail(error);
-@@ -822,6 +870,7 @@ export const useGeneratePdf = (
+@@ -822,6 +873,7 @@ export const useGeneratePdf = (
            ? (workerIndex - 1) % basePdfPageCount
            : undefined;
  
@@ -11794,6 +12041,43 @@ index 101ddfe..871c114 100644
          const pageType = pages[workerIndex - 1]?.pageType;
          const isBack = pageType === "back";
          const pageTransformData = {
+@@ -862,7 +914,14 @@ export const useGeneratePdf = (
+       try {
+         // Still in the click: on the web this opens the save picker, which
+         // the browser only allows while the click counts as user activation.
+-        const pdfSink = createPdfSink(pdfName);
++        const pdfSink = request
++          ? printSink(
++              request,
++              pdfName,
++              numberOfPages,
++              pageWidth + " × " + pageHeight + " " + settings.unit,
++            )
++          : createPdfSink(pdfName);
+         sink = pdfSink;
+         void pdfSink.opened?.then((opened) => {
+           if (!opened) stop();
+@@ -875,17 +934,17 @@ export const useGeneratePdf = (
+       }
+     });
+ 
+-  return () =>
++  return (request?: PrintRequest) =>
+     Sentry.startSpan(
+       {
+         name: "generatePdf",
+         op: "pdf.generate",
+         attributes: {
+-          numberOfPages: pages.length,
++          numberOfPages: request?.test ? 1 : allPages.length,
+           cardsPerPage,
+         },
+       },
+-      generatePdf,
++      () => generatePdf(request),
+     ).catch((error: unknown) => {
+       const isUserError = error instanceof PdfUserError;
+       if (!isUserError) {
 diff --git a/src/hooks/useGetCardsForDecklist.ts b/src/hooks/useGetCardsForDecklist.ts
 index 7935d6a..2680d6d 100644
 --- a/src/hooks/useGetCardsForDecklist.ts
@@ -14625,6 +14909,168 @@ index 9deaa87..868367c 100644
          // Update original line to reflect the combined state
          existing.originalLine = `${existing.originalLine} + ${trimmedLine}`;
        } else {
+diff --git a/src/utils/pdf-output/file-targets.ts b/src/utils/pdf-output/file-targets.ts
+index 773968b..11329b3 100644
+--- a/src/utils/pdf-output/file-targets.ts
++++ b/src/utils/pdf-output/file-targets.ts
+@@ -14,7 +14,7 @@ import { PdfUserError } from "@/utils/pdf-user-error";
+ 
+ export type FileTarget = {
+   /** Shown in Sentry: which of the two this export used. */
+-  kind: "picked" | "opfs";
++  kind: "picked" | "opfs" | "preview";
+   write(bytes: Uint8Array<ArrayBuffer>): Promise<void>;
+   /** Completes the file: saved where picked, or handed to a download. */
+   close(): Promise<void>;
+diff --git a/src/utils/pdf-output/print.ts b/src/utils/pdf-output/print.ts
+new file mode 100644
+index 0000000..f44ebea
+--- /dev/null
++++ b/src/utils/pdf-output/print.ts
+@@ -0,0 +1,66 @@
++import { createStreamingPdfSink } from "./stream-sink";
++import type { PdfSink } from "./types";
++
++export type Proof = {
++  file: Blob;
++  name: string;
++  count: number;
++  size: string;
++  test: boolean;
++};
++export type PrintRequest = { test: boolean; show: (proof: Proof) => void };
++
++export function printSink(
++  request: PrintRequest,
++  name: string,
++  count: number,
++  size: string,
++): PdfSink {
++  const chunks: Blob[] = [];
++  let stopped = false;
++  function close() {
++    if (stopped) return;
++    if (!chunks.length) throw Error("No pages to print");
++    const file = new Blob(chunks, { type: "application/pdf" });
++    chunks.length = 0;
++    request.show({
++      file,
++      name: request.test ? "test-" + name : name,
++      count,
++      size,
++      test: request.test,
++    });
++  }
++  function cancel() {
++    stopped = true;
++    chunks.length = 0;
++  }
++  // A test page is already a complete worker PDF. Do not attach a whole-project manifest.
++  if (request.test)
++    return {
++      addPage(index, page) {
++        if (index !== 0 || count !== 1 || chunks.length)
++          return Promise.reject(Error("Expected one test page"));
++        if (!stopped) chunks.push(new Blob([page]));
++        return Promise.resolve();
++      },
++      finish() {
++        return Promise.resolve().then(close);
++      },
++      cancel,
++    };
++  return createStreamingPdfSink(name, {
++    kind: "preview",
++    write(bytes) {
++      if (!stopped) chunks.push(new Blob([bytes]));
++      return Promise.resolve();
++    },
++    close() {
++      return Promise.resolve().then(close);
++    },
++    abort() {
++      cancel();
++      return Promise.resolve();
++    },
++  });
++}
+diff --git a/src/utils/pdf-output/stream-sink.test.ts b/src/utils/pdf-output/stream-sink.test.ts
+index 7299117..93630ca 100644
+--- a/src/utils/pdf-output/stream-sink.test.ts
++++ b/src/utils/pdf-output/stream-sink.test.ts
+@@ -145,3 +145,43 @@ describe("createStreamingPdfSink", () => {
+     expect(close).not.toHaveBeenCalled();
+   });
+ });
++
++describe("print preview", () => {
++  it("keeps the original page size and order without asking for a file", async () => {
++    const { printSink } = await import("./print");
++    const show = vi.fn();
++    const sink = printSink({ test: false, show }, "cards.pdf", 2, "Letter");
++    await sink.addPage(1, await page(611));
++    await sink.addPage(0, await page(612));
++    await finish(sink, 2);
++    expect(target.open).not.toHaveBeenCalled();
++    expect(show).toHaveBeenCalledOnce();
++    const proof = show.mock.calls[0][0] as { file: Blob };
++    const pdf = await PDFDocument.load(await proof.file.arrayBuffer());
++    expect(pdf.getPages().map((p) => p.getWidth())).toEqual([612, 611]);
++  });
++  it("passes exactly the first worker page through for a test", async () => {
++    const { printSink } = await import("./print");
++    const show = vi.fn();
++    const sink = printSink({ test: true, show }, "cards.pdf", 1, "Letter");
++    const bytes = await page(612);
++    await sink.addPage(0, bytes);
++    await finish(sink, 1);
++    expect(show).toHaveBeenCalledWith(
++      expect.objectContaining({ count: 1, test: true, name: "test-cards.pdf" }),
++    );
++    const proof = show.mock.calls[0][0] as { file: Blob };
++    expect(new Uint8Array(await proof.file.arrayBuffer())).toEqual(bytes);
++  });
++  it("drops cancelled previews", async () => {
++    const { printSink } = await import("./print");
++    for (const test of [true, false]) {
++      const show = vi.fn();
++      const sink = printSink({ test, show }, "cards.pdf", 1, "Letter");
++      await sink.addPage(0, await page(612));
++      sink.cancel();
++      await finish(sink, 1);
++      expect(show).not.toHaveBeenCalled();
++    }
++  });
++});
+diff --git a/src/utils/pdf-output/stream-sink.ts b/src/utils/pdf-output/stream-sink.ts
+index a38c122..03a3daf 100644
+--- a/src/utils/pdf-output/stream-sink.ts
++++ b/src/utils/pdf-output/stream-sink.ts
+@@ -1,7 +1,7 @@
+ import * as Sentry from "@sentry/react";
+ 
+ import { buildManifestHead } from "./attach-manifest";
+-import { openFileTarget } from "./file-targets";
++import { openFileTarget, type FileTarget } from "./file-targets";
+ import { PdfStreamWriter } from "./pdf-stream-writer";
+ import type { PdfSink } from "./types";
+ import { createWebPdfSink } from "./web-sink";
+@@ -16,8 +16,13 @@ import { createWebPdfSink } from "./web-sink";
+  * The save picker opens as soon as this is created, so create it in the
+  * click that starts the export.
+  */
+-export const createStreamingPdfSink = (fileName: string): PdfSink => {
+-  const opening = openFileTarget(fileName);
++export const createStreamingPdfSink = (
++  fileName: string,
++  targetOverride?: FileTarget,
++): PdfSink => {
++  const opening = targetOverride
++    ? Promise.resolve(targetOverride)
++    : openFileTarget(fileName);
+   void opening.then((target) =>
+     Sentry.addBreadcrumb({
+       category: "pdf",
 diff --git a/src/utils/preflight.test.ts b/src/utils/preflight.test.ts
 new file mode 100644
 index 0000000..e26af7e

@@ -1,8 +1,11 @@
-## Foil Edition 3.0 · Desktop redesign
+## Foil Edition 3.1 · Print from your deck
 
-- Start on Home with recent decks, Archidekt changes and print statistics. Choose Customize to show or hide sections.
-- Collapse the sidebar, switch between light and dark themes, and use the bell to review activity and progress. Windows remembers the window size and position.
-- Press Ctrl+K to search saved decks, folders and card names. Settings lists navigation shortcuts and brings together printer profiles, backups and updates.
-- Open Print Studio and press Alt+O to organize cards. Resize thumbnails, drag cards within the same finish, or right-click to inspect a card, change artwork or move it. Save the project to keep edits.
-- Inspect high-resolution artwork and zoom the sheet preview up to 400%. Print Queue handles multi-deck jobs.
-- Collection counts copies marked printed in saved projects, including archived decks. It excludes automatic sync backups. Exporting a PDF alone does not add copies.
+Open Print Studio and select Print / PDF. Review preflight, then choose a destination.
+
+- Test page 1 prepares just the first PDF page without recording an export or a physical print. In duplex layouts this is only one side.
+- Print preview opens the generated PDF with cutting guides and finish grouping intact. Choose Print… and review your printer, page range, paper and scale. You can also print from the PDF toolbar or save the file for Acrobat.
+- Save PDF keeps the existing export workflow. Use this for very large jobs or if your WebView2 runtime cannot show PDFs.
+
+Selected cards, separate finishes and combined queues use the same preflight options. A full preview prepares a PDF and records it like an export where history is enabled. Only confirm physical copies after checking the printed sheets.
+
+Use matching paper sizes and Actual size (100%). Disable borderless expansion and Fit. Measure a test card before printing a full deck.
