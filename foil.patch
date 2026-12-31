@@ -92,7 +92,7 @@ index dd35406..c6b7ab2 100644
        {/* Numbered pages need more room than a phone has, so fall back to a
            "3 of 12" readout on narrow screens. */}
 diff --git a/src/components/BottomBar/PreviewActions.tsx b/src/components/BottomBar/PreviewActions.tsx
-index 0c6926f..4571188 100644
+index 0c6926f..e979770 100644
 --- a/src/components/BottomBar/PreviewActions.tsx
 +++ b/src/components/BottomBar/PreviewActions.tsx
 @@ -7,7 +7,7 @@ import {
@@ -112,7 +112,7 @@ index 0c6926f..4571188 100644
  import { DownloadDialog } from "@/components/Preview/Card/DownloadDialog";
  import { useCardActions } from "@/components/Preview/Card/useCardActions";
  import { useDownloadPrompt } from "@/components/Preview/Card/useDownloadPrompt";
-@@ -45,12 +46,15 @@ import { ImageSelectionContext } from "@/context/ImageSelectionContext";
+@@ -45,12 +46,16 @@ import { ImageSelectionContext } from "@/context/ImageSelectionContext";
  import { ImagesContext } from "@/context/ImagesContext";
  import { PreviewContext } from "@/context/PreviewContext";
  import { PrintMode } from "@/context/SettingsContext";
@@ -122,13 +122,14 @@ index 0c6926f..4571188 100644
  import { useCardSizeRedrawStore } from "@/store/cardSizeRedrawStore";
  import { useDownloadProgressStore } from "@/store/downloadProgressStore";
  import { useSettingsStore } from "@/store/settingsStore";
++import { useProfiles, type Profile } from "@/utils/print-profile";
  import { progressEvents } from "@/utils/progress-events";
 +import { stockForFinish, sheet } from "@/utils/quick-print";
 +import { launch } from "@/utils/workspace";
  
  import { getGeneratePdfBlocker } from "./generate-pdf-blocker";
  
-@@ -107,7 +111,7 @@ const PrintModeToggle = () => {
+@@ -107,7 +112,7 @@ const PrintModeToggle = () => {
  };
  
  export const PreviewActions = () => {
@@ -137,7 +138,7 @@ index 0c6926f..4571188 100644
      useContext(ImagesContext);
    const { contentRef } = useContext(PreviewContext);
    const isLoadingImages = useDownloadProgressStore((s) => s.pending > 0);
-@@ -123,7 +127,9 @@ export const PreviewActions = () => {
+@@ -123,7 +128,9 @@ export const PreviewActions = () => {
    const generatePdf = useGeneratePdf(contentRef);
    const { onSelectAllImages } = useContext(ImageSelectionContext);
  
@@ -148,7 +149,7 @@ index 0c6926f..4571188 100644
      setIsRendering(true);
      console.time("save");
      progressEvents.emit("progress", {
-@@ -131,9 +137,72 @@ export const PreviewActions = () => {
+@@ -131,9 +138,105 @@ export const PreviewActions = () => {
        phase: "Initializing",
      });
      // Failures are reported and toasted inside useGeneratePdf.
@@ -164,18 +165,51 @@ index 0c6926f..4571188 100644
 +  const [range, setRange] = useState("");
 +  const [picked, pick] = useState<string[]>([]);
 +  const advanced = useRef(preflight.start);
-+  const original = useRef<ReturnType<typeof sheet> | null>(null);
++  const original = useRef<Profile["page"] | null>(null);
 +  function select(n: string) {
 +    const store = useSettingsStore.getState();
-+    const { pageWidth, pageHeight, unit } = store.settings;
-+    original.current ??= { pageWidth, pageHeight, unit };
++    original.current ??= store.settings;
++    const base = original.current;
++    const preset = useProfiles.getState().profiles[n];
 +    const next = sheet(n);
-+    if (
-+      next.pageWidth !== pageWidth ||
-+      next.pageHeight !== pageHeight ||
-+      next.unit !== unit
-+    )
-+      store.setSettings((s) => ({ ...s, ...next }));
++    const saved = preset?.page;
++    const compatible =
++      saved &&
++      saved.unit === next.unit &&
++      +saved.pageWidth === +next.pageWidth &&
++      +saved.pageHeight === +next.pageHeight;
++    store.setSettings((s) => ({
++      ...s,
++      ...base,
++      ...next,
++      ...(compatible && preset?.registered
++        ? {
++            offsetX: saved.offsetX,
++            offsetY: saved.offsetY,
++            pageRotation: saved.pageRotation,
++            backOffsetX: saved.backOffsetX,
++            backOffsetY: saved.backOffsetY,
++            backPageRotation: saved.backPageRotation,
++          }
++        : {}),
++      ...(compatible &&
++      preset?.trim &&
++      +saved.cardWidth === +base.cardWidth &&
++      +saved.cardHeight === +base.cardHeight
++        ? {
++            guidesThickness: saved.guidesThickness,
++            guidesColor: saved.guidesColor,
++            extendedGuidesOnly: saved.extendedGuidesOnly,
++            backPagesShowGuides: saved.backPagesShowGuides,
++            guidesAtBleedEdge: saved.guidesAtBleedEdge,
++            bleedEdge: saved.bleedEdge,
++            rowGap: saved.rowGap,
++            columnGap: saved.columnGap,
++            useBackBleedEdge: saved.useBackBleedEdge,
++            useBackCardSpacing: saved.useBackCardSpacing,
++          }
++        : {}),
++    }));
 +    choose(n);
 +  }
 +  function openPrint() {
@@ -222,7 +256,7 @@ index 0c6926f..4571188 100644
    const { remove, isDownloading, downloadImages, pairedBackCount } =
      useCardActions({
        images,
-@@ -148,6 +217,37 @@ export const PreviewActions = () => {
+@@ -148,6 +251,37 @@ export const PreviewActions = () => {
  
    return (
      <HStack gap={{ base: "1", md: "2" }} minWidth="0">
@@ -260,7 +294,7 @@ index 0c6926f..4571188 100644
        <PrintModeToggle />
        <Tooltip
          disabled={generateBlocker === null}
-@@ -160,13 +260,13 @@ export const PreviewActions = () => {
+@@ -160,13 +294,13 @@ export const PreviewActions = () => {
            size={{ base: "xs", md: "md" }}
            flexShrink={0}
            disabled={generateBlocker !== null}
@@ -2456,6 +2490,300 @@ index 0000000..81e4fa8
 +        />
 +      )}
 +    </>
++  );
++}
+diff --git a/src/components/Header/Finishing.tsx b/src/components/Header/Finishing.tsx
+new file mode 100644
+index 0000000..ade814a
+--- /dev/null
++++ b/src/components/Header/Finishing.tsx
+@@ -0,0 +1,288 @@
++import { Button, Stack, Text, HStack } from "@chakra-ui/react";
++import { useState } from "react";
++
++import { scanFile, target } from "@/utils/finish-files";
++import {
++  align,
++  paperColor,
++  standardWindow,
++  trimmer,
++  validWindow,
++  type Scan,
++} from "@/utils/finishing";
++import { useProfiles, type Profile } from "@/utils/print-profile";
++
++export function Finishing({
++  p,
++  change,
++}: {
++  p: Profile;
++  change: (patch: Partial<Profile>) => void;
++}) {
++  const [front, setFront] = useState<Scan>(),
++    [back, setBack] = useState<Scan>();
++  const [note, say] = useState(""),
++    [working, wait] = useState(false);
++  const [box, setBox] = useState(p.foilWindow ?? standardWindow);
++  const { page } = p;
++  const saved = useProfiles((s) => s.profiles);
++  const compatible = Object.entries(saved).filter(
++    ([, v]) =>
++      v &&
++      v !== p &&
++      v.registered &&
++      v.page.unit === page.unit &&
++      +v.page.pageWidth === +page.pageWidth &&
++      +v.page.pageHeight === +page.pageHeight,
++  );
++
++  const good = validWindow(box, +page.cardWidth, +page.cardHeight);
++  async function action(task: () => Promise<void> | void) {
++    wait(true);
++    say("");
++    try {
++      await task();
++    } catch (e) {
++      say(e instanceof Error ? e.message : "Please try again.");
++    } finally {
++      wait(false);
++    }
++  }
++  const fix = front && back ? align(front, back) : undefined;
++  return (
++    <Stack gap="3">
++      <Text role="status" color="orange.fg">
++        {note}
++      </Text>
++      <Text fontWeight="bold">ET-8550 · Scan alignment and color</Text>
++      <Text fontSize="sm">
++        Print the two PDF pages on opposite sides of one sheet at actual size.
++        Flip on the long edge. Use the same paper, feed, quality and color mode
++        as your cards. Disable borderless expansion.
++      </Text>
++      <Button
++        disabled={working}
++        variant="outline"
++        onClick={() => void action(() => target(page))}
++      >
++        Save calibration PDF
++      </Button>
++      <Text fontSize="sm">
++        Scan each face upright at 300 dpi in color. Crop to all four paper
++        edges. Turn off automatic color and skew corrections. Scans stay on this
++        computer.
++      </Text>
++      {["Front", "Back"].map((label, i) => (
++        <label key={label}>
++          {label} scan · PNG or JPEG
++          <input
++            type="file"
++            aria-label={label + " scan"}
++            disabled={working}
++            accept="image/png,image/jpeg"
++            onChange={(e) => {
++              const file = e.target.files?.[0];
++              if (!file) return;
++              e.target.value = "";
++              const update = i ? setBack : setFront;
++              update(undefined);
++              void action(async () => update(await scanFile(file, page, !!i)));
++            }}
++          />
++          {(i ? back : front) && <strong> Ready</strong>}
++        </label>
++      ))}
++      {!!compatible.length && (
++        <label>
++          Reuse alignment for the same sheet size
++          <select
++            value=""
++            aria-label="Reuse alignment"
++            onChange={(e) => {
++              const source = saved[e.target.value];
++              if (!source) return;
++              const {
++                offsetX,
++                offsetY,
++                backOffsetX,
++                backOffsetY,
++                pageRotation,
++                backPageRotation,
++              } = source.page;
++              change({
++                page: {
++                  ...page,
++                  offsetX,
++                  offsetY,
++                  backOffsetX,
++                  backOffsetY,
++                  pageRotation,
++                  backPageRotation,
++                },
++                registered: true,
++              });
++              say(
++                "Copied alignment from " +
++                  e.target.value +
++                  ". Paper color settings are unchanged.",
++              );
++            }}
++          >
++            <option value="">Choose a saved profile</option>
++            {compatible.map(([name]) => (
++              <option key={name}>{name}</option>
++            ))}
++          </select>
++        </label>
++      )}
++      {fix && (
++        <>
++          <Text fontSize="sm">
++            Calculated offsets in mm and clockwise rotation · Front{" "}
++            {fix.offsetX}, {fix.offsetY}, {fix.pageRotation}° · Back{" "}
++            {fix.backOffsetX}, {fix.backOffsetY}, {fix.backPageRotation}°
++          </Text>
++          <Button
++            onClick={() => {
++              change({ page: { ...page, ...fix }, registered: true });
++              say(
++                "Both faces centered in the draft. Print one duplex proof after saving.",
++              );
++            }}
++          >
++            Use calculated alignment
++          </Button>
++        </>
++      )}
++      {front && (
++        <>
++          <Text fontSize="sm">
++            Estimate warmth, brightness, saturation and contrast from the six
++            patches. Scanner lighting can affect the estimate. Compare a proof
++            before printing a deck.
++          </Text>
++          <Button
++            variant="outline"
++            onClick={() =>
++              void action(() => {
++                const t = paperColor(front.colors, p.tone);
++                change({ tone: t });
++                say(
++                  "Draft · Brightness " +
++                    t.brightness +
++                    " · Contrast " +
++                    t.contrast +
++                    " · Warmth " +
++                    t.warmth +
++                    " · Saturation " +
++                    t.saturation,
++                );
++              })
++            }
++          >
++            Match this paper from front scan
++          </Button>
++        </>
++      )}
++      <Text fontWeight="bold">Hello Hobby 13-inch trimmer</Text>
++      <Text fontSize="sm">
++        Use a 3 × 3 layout with black trim lines in the margins. Cut strips
++        first, then use the trimmer ruler for the remaining cuts. Trim off the
++        bleed on both sides of each card.
++      </Text>
++      <Button
++        variant="outline"
++        onClick={() =>
++          void action(() => {
++            const next = trimmer(page);
++            change({ page: next, trim: true });
++            say(
++              "Trim guides ready · " +
++                next.bleedEdge +
++                " mm bleed per edge · " +
++                page.cardWidth +
++                " × " +
++                page.cardHeight +
++                " mm finished.",
++            );
++          })
++        }
++      >
++        Set guides and automatic bleed
++      </Button>
++      <Text fontWeight="bold">Selective holo · Front artwork</Text>
++      <Text fontSize="sm">
++        Measure the artwork from the trimmed card’s top left in mm. Cut clear
++        holographic film using the solid rectangles as a pattern. Apply only to
++        the artwork. One window fits all foil fronts in this profile.
++      </Text>
++      <HStack wrap="wrap">
++        {(Object.keys(box) as (keyof typeof box)[]).map((k) => (
++          <label key={k}>
++            {k}{" "}
++            <input
++              type="number"
++              min="0"
++              step=".5"
++              style={{ width: 64, border: "1px solid #888" }}
++              value={box[k]}
++              onChange={(e) => {
++                const next = { ...box, [k]: Number(e.target.value) };
++                setBox(next);
++                if (p.foilWindow)
++                  change({
++                    foilWindow: validWindow(
++                      next,
++                      +page.cardWidth,
++                      +page.cardHeight,
++                    )
++                      ? next
++                      : undefined,
++                  });
++              }}
++            />
++          </label>
++        ))}
++      </HStack>
++      {good ? (
++        <svg
++          width="105"
++          height="145"
++          viewBox={`0 0 ${page.cardWidth} ${page.cardHeight}`}
++          aria-label="Film placement"
++        >
++          <rect width="100%" height="100%" fill="#454553" />
++          <rect
++            x={box.left}
++            y={box.top}
++            width={box.width}
++            height={box.height}
++            fill="#76dfdb"
++          />
++        </svg>
++      ) : (
++        <Text>Window must fit the trimmed card.</Text>
++      )}
++      <label>
++        <input
++          type="checkbox"
++          checked={!!p.foilWindow}
++          disabled={!good}
++          onChange={(e) =>
++            change({ foilWindow: e.target.checked ? box : undefined })
++          }
++        />{" "}
++        Lighten only the foil art window by 14% for film
++      </label>
++      <Button
++        variant="outline"
++        disabled={!good || working}
++        onClick={() => void action(() => target(page, box))}
++      >
++        Save film cutting template
++      </Button>
++
++      <Text fontSize="sm">Save and apply to keep changes with this paper.</Text>
++    </Stack>
 +  );
 +}
 diff --git a/src/components/Header/Foils.tsx b/src/components/Header/Foils.tsx
@@ -4772,10 +5100,10 @@ index 0000000..b095256
 +}
 diff --git a/src/components/Header/Printer.tsx b/src/components/Header/Printer.tsx
 new file mode 100644
-index 0000000..9016aa2
+index 0000000..d3f0349
 --- /dev/null
 +++ b/src/components/Header/Printer.tsx
-@@ -0,0 +1,832 @@
+@@ -0,0 +1,847 @@
 +import {
 +  Button,
 +  Stack,
@@ -4796,6 +5124,8 @@ index 0000000..9016aa2
 +  DialogTitle,
 +  DialogCloseTrigger,
 +} from "@/components/ui/dialog";
++
++import { Finishing } from "@/components/Header/Finishing";
 +
 +import { ImagesContext } from "@/context/ImagesContext";
 +import {
@@ -5094,7 +5424,13 @@ index 0000000..9016aa2
 +            </Text>
 +          )}
 +          <HStack wrap="wrap">
-+            {["Adjustments", "Calibration", "Layout", "Driver"].map((t) => (
++            {[
++              "Adjustments",
++              "Calibration",
++              "Finishing",
++              "Layout",
++              "Driver",
++            ].map((t) => (
 +              <Button
 +                key={t}
 +                disabled={driverBusy || wizard}
@@ -5331,6 +5667,13 @@ index 0000000..9016aa2
 +                  )}
 +                </SimpleGrid>
 +              </>
++            )}
++            {tab === "Finishing" && (
++              <Finishing
++                key={paper + page.unit + page.pageWidth + "x" + page.pageHeight}
++                p={p}
++                change={change}
++              />
 +            )}
 +            {tab === "Layout" && (
 +              <>
@@ -7198,7 +7541,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..ded7787 100644
+index 5484f0b..2ff2dfd 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -7240,7 +7583,7 @@ index 5484f0b..ded7787 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 3.9 · Updates"}
++            : "Foil 4.0 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -8392,10 +8735,10 @@ index 0000000..80694db
 +}
 diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
 new file mode 100644
-index 0000000..68b3874
+index 0000000..e47d8ef
 --- /dev/null
 +++ b/src/components/Preflight.tsx
-@@ -0,0 +1,1040 @@
+@@ -0,0 +1,1053 @@
 +import {
 +  Button,
 +  Stack,
@@ -8614,6 +8957,19 @@ index 0000000..68b3874
 +          paint.drawImage(b, 0, 0, tile.width, tile.height);
 +          processCanvas(paint, finishTone(!!p.isFoil, undefined, item.image));
 +          ctx.drawImage(tile, -iw / 2, -ih / 2, iw, ih);
++          const film =
++            p.isFoil && item.face === "front"
++              ? selectedPaper(true)?.profile.foilWindow
++              : undefined;
++          if (film) {
++            ctx.fillStyle = "rgba(255,255,255,.14)";
++            ctx.fillRect(
++              film.left - +s.cardWidth / 2,
++              film.top - +s.cardHeight / 2,
++              film.width,
++              film.height,
++            );
++          }
 +          tile.width = 0;
 +          b.close();
 +        } catch {
@@ -11908,7 +12264,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..42a761e
+index 0000000..8464311
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -12354,7 +12710,7 @@ index 0000000..42a761e
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 3.9</small>
++            Print My Proxy<small>FOIL EDITION 4.0</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -12468,7 +12824,7 @@ index 0000000..42a761e
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 3.9</b>
++                      <b>Foil Edition 4.0</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -14053,13 +14409,14 @@ index 0000000..41cd498
 +  return { paste, submit, busy, cancel };
 +}
 diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
-index 101ddfe..9c2ad64 100644
+index 101ddfe..740a426 100644
 --- a/src/hooks/useGeneratePdf.ts
 +++ b/src/hooks/useGeneratePdf.ts
-@@ -19,14 +19,19 @@ import {
+@@ -19,14 +19,25 @@ import {
  import { selectActiveBasePdf, useSettingsStore } from "@/store/settingsStore";
  import { APP_OUTDATED_MESSAGE, checkAppVersion } from "@/utils/app-outdated";
  import { cardImageError } from "@/utils/card-image-error";
++import { liftArt, type WindowBox } from "@/utils/finishing";
 +import { hydrateImageQueryData } from "@/utils/imageQueryCache";
  import { invertHexColor } from "@/utils/invert-hex-color";
  import { isOutOfMemoryError } from "@/utils/is-out-of-memory-error";
@@ -14070,13 +14427,18 @@ index 101ddfe..9c2ad64 100644
  import { workerStartError } from "@/utils/pdf-worker-start-error";
 +import { printOrder, record } from "@/utils/print-history";
  import { coveringWidthMm } from "@/utils/print-margin";
-+import { finishTone, processCanvas, useProfiles } from "@/utils/print-profile";
++import {
++  selectedPaper,
++  finishTone,
++  processCanvas,
++  useProfiles,
++} from "@/utils/print-profile";
  import { progressEvents } from "@/utils/progress-events";
 +import { improve } from "@/utils/quick-print";
  import PdfWorker from "@/workers/pdf-worker?worker";
  
  import { useCardPositionMeta } from "./useCardClassNames";
-@@ -105,19 +110,34 @@ const decodeImage = (src: string) =>
+@@ -105,19 +116,34 @@ const decodeImage = (src: string) =>
  
  export const useGeneratePdf = (
    contentRef: React.RefObject<HTMLElement | null>,
@@ -14114,7 +14476,7 @@ index 101ddfe..9c2ad64 100644
        const liveWorkers = new Set<Worker>();
        // Whether any worker in this export has loaded its script, which
        // proves the worker script loads here (see `workerStartError`).
-@@ -160,6 +180,14 @@ export const useGeneratePdf = (
+@@ -160,6 +186,15 @@ export const useGeneratePdf = (
        };
  
        // read settings
@@ -14126,10 +14488,11 @@ index 101ddfe..9c2ad64 100644
 +            }
 +          : useProfiles.getState(),
 +        foilWorkers = new WeakSet<Worker>();
++      const foilFronts = new WeakMap<Worker, boolean[]>();
        const pageHeight = Number(settings.pageHeight);
        const pageWidth = Number(settings.pageWidth);
        const guideBorderWidth = Number(settings.guidesThickness);
-@@ -170,7 +198,7 @@ export const useGeneratePdf = (
+@@ -170,7 +205,7 @@ export const useGeneratePdf = (
        const guidesThickness = guideBorderWidth;
        const guidesAtBleedEdge = settings.guidesAtBleedEdge;
        const guideLength = Number(settings.guideLength);
@@ -14138,7 +14501,7 @@ index 101ddfe..9c2ad64 100644
        const extendedGuidesOnly = settings.extendedGuidesOnly;
        const backPagesShowGuides = settings.backPagesShowGuides;
        const cardHeight = Number(settings.cardHeight);
-@@ -262,6 +290,10 @@ export const useGeneratePdf = (
+@@ -262,6 +297,10 @@ export const useGeneratePdf = (
  
        const loadImageData = async (image: ImageType) => {
          const queryKey = getQueryKeyForImage(image);
@@ -14149,20 +14512,22 @@ index 101ddfe..9c2ad64 100644
          return (
            queryClient.getQueryData<ImageQueryData>(queryKey) ??
            // Not loaded yet, or its download failed earlier: try once more.
-@@ -270,10 +302,12 @@ export const useGeneratePdf = (
+@@ -270,10 +309,14 @@ export const useGeneratePdf = (
        };
  
        const processCard = async ({
++        film,
 +        treatment,
          image,
          relativeIndex,
          effectiveBleedEdgeWidth,
        }: {
++        film?: WindowBox;
 +        treatment: ReturnType<typeof finishTone>;
          image: PossiblyEmptyImage;
          relativeIndex: number;
          effectiveBleedEdgeWidth: number;
-@@ -387,7 +421,11 @@ export const useGeneratePdf = (
+@@ -387,7 +430,11 @@ export const useGeneratePdf = (
  
              console.debug("cardDpi", cardDpi);
              // Calculate scale factor based on DPI limit
@@ -14175,7 +14540,7 @@ index 101ddfe..9c2ad64 100644
  
              // Apply scaling to target dimensions
              const targetWidth = Math.round(sourceWidth * dpiScale);
-@@ -407,6 +445,7 @@ export const useGeneratePdf = (
+@@ -407,6 +454,7 @@ export const useGeneratePdf = (
                cropCanvas.width = targetWidth;
                cropCanvas.height = targetHeight;
  
@@ -14183,7 +14548,7 @@ index 101ddfe..9c2ad64 100644
                cropCtx.drawImage(
                  tempImg,
                  sourceX,
-@@ -420,6 +459,15 @@ export const useGeneratePdf = (
+@@ -420,6 +468,23 @@ export const useGeneratePdf = (
                );
  
                try {
@@ -14196,13 +14561,24 @@ index 101ddfe..9c2ad64 100644
 +                      }
 +                    : treatment,
 +                );
++                if (film)
++                  liftArt(
++                    cropCtx,
++                    film,
++                    cardWidth,
++                    cardHeight,
++                    effectiveBleedEdgeWidth + imageContainerBufferMm / 2,
++                  );
                  imageBytes = await encodeCanvas(
                    cropCanvas,
                    mimeType,
-@@ -506,6 +554,11 @@ export const useGeneratePdf = (
+@@ -506,6 +571,14 @@ export const useGeneratePdf = (
          });
  
          processCard({
++          film: foilFronts.get(worker)?.[relativeIndex]
++            ? selectedPaper(true, savedProfiles)?.profile.foilWindow
++            : undefined,
 +          treatment: finishTone(
 +            foilWorkers.has(worker),
 +            savedProfiles,
@@ -14211,7 +14587,7 @@ index 101ddfe..9c2ad64 100644
            image,
            relativeIndex,
            effectiveBleedEdgeWidth,
-@@ -572,7 +625,7 @@ export const useGeneratePdf = (
+@@ -572,7 +645,7 @@ export const useGeneratePdf = (
          progressEvents.emit("progress", {
            progress: null,
            totalProgressAmount,
@@ -14220,7 +14596,7 @@ index 101ddfe..9c2ad64 100644
          });
  
          const manifest = buildPdfManifest({
-@@ -592,7 +645,7 @@ export const useGeneratePdf = (
+@@ -592,7 +665,7 @@ export const useGeneratePdf = (
                progressEvents.emit("progress", {
                  progress: written,
                  totalProgressAmount: total,
@@ -14229,7 +14605,7 @@ index 101ddfe..9c2ad64 100644
                });
              },
            });
-@@ -606,6 +659,29 @@ export const useGeneratePdf = (
+@@ -606,6 +679,29 @@ export const useGeneratePdf = (
            settled = true;
            finish();
            resolve();
@@ -14259,7 +14635,7 @@ index 101ddfe..9c2ad64 100644
          } catch (error) {
            console.error("Error merging PDFs", error);
            fail(error);
-@@ -819,9 +895,11 @@ export const useGeneratePdf = (
+@@ -819,9 +915,17 @@ export const useGeneratePdf = (
  
          // start the worker
          const basePdfPageIndex = basePdfBytes
@@ -14268,11 +14644,17 @@ index 101ddfe..9c2ad64 100644
 +            basePdfPageCount
            : undefined;
  
-+        if (pages[workerIndex - 1]?.isFoil) foilWorkers.add(worker);
++        if (pages[workerIndex - 1]?.isFoil) {
++          foilWorkers.add(worker);
++          foilFronts.set(
++            worker,
++            pages[workerIndex - 1].items.map((i) => i.face === "front"),
++          );
++        }
          const pageType = pages[workerIndex - 1]?.pageType;
          const isBack = pageType === "back";
          const pageTransformData = {
-@@ -862,7 +940,15 @@ export const useGeneratePdf = (
+@@ -862,7 +966,15 @@ export const useGeneratePdf = (
        try {
          // Still in the click: on the web this opens the save picker, which
          // the browser only allows while the click counts as user activation.
@@ -14289,7 +14671,7 @@ index 101ddfe..9c2ad64 100644
          sink = pdfSink;
          void pdfSink.opened?.then((opened) => {
            if (!opened) stop();
-@@ -875,17 +961,17 @@ export const useGeneratePdf = (
+@@ -875,17 +987,17 @@ export const useGeneratePdf = (
        }
      });
  
@@ -16773,6 +17155,126 @@ index 0000000..f794da2
 +    throw Error("Queue status unavailable");
 +  return state;
 +}
+diff --git a/src/utils/finish-files.ts b/src/utils/finish-files.ts
+new file mode 100644
+index 0000000..735cd7a
+--- /dev/null
++++ b/src/utils/finish-files.ts
+@@ -0,0 +1,114 @@
++import { downloadBlob } from "./download-blob";
++import {
++  dimensions,
++  markers,
++  patches,
++  readTarget,
++  validWindow,
++  type WindowBox,
++} from "./finishing";
++import type { Profile } from "./print-profile";
++
++export async function target(page: Profile["page"], box?: WindowBox) {
++  const { PDFDocument, rgb } = await import("pdf-lib");
++  const pdf = await PDFDocument.create(),
++    mm = 72 / 25.4;
++  const { w, h } = dimensions(page);
++  if (!(w >= 170 && h >= 220 && h > w && h < 500))
++    throw Error("Select portrait Letter or A4.");
++  const cw = +page.cardWidth,
++    ch = +page.cardHeight;
++  for (const back of box ? [false] : [false, true]) {
++    const sheet = pdf.addPage([w * mm, h * mm]);
++    function text(label: string, x: number, y: number, size = 10) {
++      sheet.drawText(label, { x: x * mm, y: (h - y) * mm, size });
++    }
++    if (box) {
++      if (
++        !validWindow(box, cw, ch) ||
++        cw < 10 ||
++        ch < 10 ||
++        cw > w - 16 ||
++        ch > h - 28
++      )
++        throw Error("Check window and card dimensions.");
++      text(
++        "FOIL FILM   /   Solid = window   /   Dashed = trim   /   Print at 100%",
++        8,
++        6.8,
++        8,
++      );
++      for (let y = 8.5; y + ch <= h - 4; y += ch + 1)
++        for (let x = 8; x + cw <= w - 8; x += cw + 2) {
++          sheet.drawRectangle({
++            x: x * mm,
++            y: (h - y - ch) * mm,
++            width: cw * mm,
++            height: ch * mm,
++            borderWidth: 0.35,
++            borderDashArray: [2, 3],
++          });
++          sheet.drawRectangle({
++            x: (x + box.left) * mm,
++            y: (h - y - box.top - box.height) * mm,
++            width: box.width * mm,
++            height: box.height * mm,
++            borderWidth: 0.45,
++          });
++        }
++      continue;
++    }
++    for (const { x, y, size } of markers(w, h, back))
++      sheet.drawRectangle({
++        x: (x - size / 2) * mm,
++        y: (h - y - size / 2) * mm,
++        width: size * mm,
++        height: size * mm,
++        color: rgb(0, 0, 0),
++      });
++    text(back ? "BACK    /    TOP" : "FRONT    /    TOP", 42, 22, 17);
++    text("ET-8550    /    Print at 100%, long-edge flip, borders on.", 30, 47);
++    text("Scan upright. Crop to the paper edges without resizing.", 30, 55);
++    if (!back)
++      patches.forEach(([r, g, b], i) =>
++        sheet.drawRectangle({
++          x: (w / 2 + (i - 2.5) * 20 - 7) * mm,
++          y: (h / 2 - 7) * mm,
++          width: 14 * mm,
++          height: 14 * mm,
++          color: rgb(r / 255, g / 255, b / 255),
++        }),
++      );
++    text("100 mm", w / 2 - 7, h - 48);
++    sheet.drawRectangle({
++      x: (w / 2 - 50) * mm,
++      y: 44 * mm,
++      width: 100 * mm,
++      height: 0.5 * mm,
++    });
++  }
++  await downloadBlob(
++    new Blob([new Uint8Array(await pdf.save())], { type: "application/pdf" }),
++    box ? "foil-film-windows.pdf" : "ET-8550-scan-target.pdf",
++  );
++}
++
++export async function scanFile(
++  file: File,
++  page: Profile["page"],
++  back: boolean,
++) {
++  const image = await createImageBitmap(file);
++  try {
++    const c = document.createElement("canvas"),
++      scale = Math.min(1, 3600 / Math.max(image.width, image.height));
++    c.width = Math.round(image.width * scale);
++    c.height = Math.round(image.height * scale);
++    const ctx = c.getContext("2d")!;
++    ctx.drawImage(image, 0, 0, c.width, c.height);
++    const { w, h } = dimensions(page);
++    return readTarget(ctx.getImageData(0, 0, c.width, c.height), w, h, back);
++  } finally {
++    image.close();
++  }
++}
 diff --git a/src/utils/finishes.test.ts b/src/utils/finishes.test.ts
 new file mode 100644
 index 0000000..56647de
@@ -16987,6 +17489,330 @@ index 0000000..1ca04bf
 +export function preserve(a: SlotInputData, b: SlotInputData) {
 +  if (!a.finish || a.finish.mode === "rule") return b;
 +  return { ...b, ...finishFor(b, a.finish.mode, {}) };
++}
+diff --git a/src/utils/finishing.test.ts b/src/utils/finishing.test.ts
+new file mode 100644
+index 0000000..d13c444
+--- /dev/null
++++ b/src/utils/finishing.test.ts
+@@ -0,0 +1,90 @@
++import { expect, it } from "vitest";
++
++import { DEFAULT_SETTINGS, SettingsSchema } from "@/context/SettingsContext";
++
++import {
++  align,
++  markers,
++  paperColor,
++  patches,
++  readTarget,
++  trimmer,
++  validWindow,
++  standardWindow,
++  liftArt,
++} from "./finishing";
++import { computeGridLimits } from "./gridLayout";
++import { factory, neutral, papers } from "./print-profile";
++
++function scan(back = false, dx = 0, dy = 0, angle = 0) {
++  const width = 1050,
++    height = 1485,
++    data = new Uint8ClampedArray(width * height * 4).fill(255);
++  for (const p of markers(210, 297, back)) {
++    const x = Math.round(5 * (p.x + dx - (p.y - 148.5) * angle - p.size / 2)),
++      y = Math.round(5 * (p.y + dy + (p.x - 105) * angle - p.size / 2));
++    for (let j = y; j < y + 5 * p.size; j++)
++      for (let i = x; i < x + 5 * p.size; i++)
++        data.set([0, 0, 0], 4 * (j * width + i));
++  }
++  return { width, height, data };
++}
++it("centers both sides and reverses clockwise turns independently", () => {
++  const result = align(
++    readTarget(scan(false, 1, -2, 0.005), 210, 297, false),
++    readTarget(scan(true, -1, 1), 210, 297, true),
++  );
++  expect(+result.offsetX).toBeCloseTo(-1, 0);
++  expect(+result.offsetY).toBeCloseTo(2, 0);
++  expect(+result.pageRotation).toBeCloseTo(-0.286, 1);
++  expect(+result.backOffsetX).toBeCloseTo(1, 0);
++  expect(+result.backOffsetY).toBeCloseTo(-1, 0);
++});
++it("rejects the wrong face, missing marks and rescaled scans", () => {
++  expect(() => readTarget(scan(true), 210, 297, false)).toThrow();
++  expect(() => readTarget(scan(), 216, 279, false)).toThrow();
++  const bad = scan();
++  bad.data.fill(255, 0, 1050 * 4 * 150);
++  expect(() => readTarget(bad, 210, 297, false)).toThrow();
++});
++it("estimates constrained paper correction from neutral and chromatic patches", () => {
++  expect(paperColor(patches, neutral)).toEqual(neutral);
++  const weak = patches.map((row) => row.map((v) => 0.65 * v));
++  expect(paperColor(weak, neutral)).toMatchObject({
++    saturation: 10,
++    brightness: 9,
++    contrast: 10,
++  });
++  expect(() =>
++    paperColor(
++      patches.map(() => [100, 100, 100]),
++      neutral,
++    ),
++  ).toThrow();
++});
++it.each([papers[0], papers[2], papers[3], papers[4]])(
++  "retains nine printable cards on %s",
++  (paper) => {
++    const page = trimmer(factory(paper).page);
++    expect(computeGridLimits(page).cardsPerPage).toBe(9);
++    expect(
++      SettingsSchema.safeParse({ ...DEFAULT_SETTINGS, ...page }).success,
++    ).toBe(true);
++    expect(+page.bleedEdge).toBeGreaterThan(0);
++    expect(page.extendedGuidesOnly).toBe(true);
++  },
++);
++it("places film inside trim independently of bleed", () => {
++  const regions: number[][] = [];
++  const ctx = {
++    canvas: { width: 650, height: 900 },
++    save() {},
++    restore() {},
++    fillRect(...r: number[]) {
++      regions.push(r);
++    },
++  } as unknown as CanvasRenderingContext2D;
++  liftArt(ctx, standardWindow, 63, 88, 1);
++  expect(regions).toEqual([[60, 110, 530, 390]]);
++  expect(validWindow({ ...standardWindow, left: 15 }, 63, 88)).toBe(false);
++});
+diff --git a/src/utils/finishing.ts b/src/utils/finishing.ts
+new file mode 100644
+index 0000000..ad6320e
+--- /dev/null
++++ b/src/utils/finishing.ts
+@@ -0,0 +1,222 @@
++import type { Profile, Tone } from "./print-profile";
++
++type Page = Profile["page"];
++export function dimensions(page: Page) {
++  const scale = page.unit === "in" ? 25.4 : 1;
++  return { w: +page.pageWidth * scale, h: +page.pageHeight * scale };
++}
++
++// Keep a full 3 x 3 grid and at least 4 mm clear at each outer edge.
++export function trimmer(page: Page) {
++  const { w, h } = dimensions(page);
++  const spare = (size: number, card: number, shift: number) =>
++    ((size - 8 - 2 * Math.abs(shift)) / 3 - card - 0.15) / 2;
++  const dx = Math.max(
++    Math.abs(+page.offsetX) +
++      (h / 2) * Math.abs((+page.pageRotation * Math.PI) / 180),
++    Math.abs(+page.backOffsetX) +
++      (h / 2) * Math.abs((+page.backPageRotation * Math.PI) / 180),
++  );
++  const dy = Math.max(
++    Math.abs(+page.offsetY) +
++      (w / 2) * Math.abs((+page.pageRotation * Math.PI) / 180),
++    Math.abs(+page.backOffsetY) +
++      (w / 2) * Math.abs((+page.backPageRotation * Math.PI) / 180),
++  );
++  const bleed =
++    Math.floor(
++      10 *
++        Math.min(
++          2,
++          spare(w, +page.cardWidth, dx),
++          spare(h, +page.cardHeight, dy),
++        ),
++    ) / 10;
++  if (!Number.isFinite(bleed) || bleed < 0.2)
++    throw Error(
++      "Choose portrait Letter or A4 and standard cards. Check the front offsets.",
++    );
++  return {
++    ...page,
++    numberOfColumns: "3",
++    guidesThickness: "0.15",
++    guidesColor: "#000000",
++    guidesAtBleedEdge: false,
++    extendedGuidesOnly: true,
++    backPagesShowGuides: false,
++    bleedEdge: String(bleed),
++    rowGap: "0",
++    columnGap: "0",
++    useBackBleedEdge: false,
++    useBackCardSpacing: false,
++  };
++}
++export const patches = [
++  [64, 64, 64],
++  [128, 128, 128],
++  [192, 192, 192],
++  [204, 64, 64],
++  [64, 204, 64],
++  [64, 64, 204],
++];
++export function markers(w: number, h: number, back: boolean) {
++  return [
++    [20, 20],
++    [w - 20, 20],
++    [20, h - 20],
++    [w - 20, h - 20],
++  ].map(([x, y], i) => ({ x, y, size: i === (back ? 1 : 0) ? 7 : 4 }));
++}
++export type Scan = { x: number; y: number; angle: number; colors: number[][] };
++export function readTarget(
++  img: Pick<ImageData, "width" | "height" | "data">,
++  w: number,
++  h: number,
++  back: boolean,
++): Scan {
++  const sx = img.width / w,
++    sy = img.height / h;
++  if (Math.abs(sx / sy - 1) > 0.008 || Math.min(sx, sy) < 3)
++    throw Error(
++      "Scan upright at 150–300 dpi. Crop exactly to the paper edges.",
++    );
++  const points = markers(w, h, back).map(({ x, y, size }) => {
++    let n = 0,
++      mx = 0,
++      my = 0;
++    for (let j = Math.floor((y - 11) * sy); j < (y + 11) * sy; j++)
++      for (let i = Math.floor((x - 11) * sx); i < (x + 11) * sx; i++) {
++        const p = 4 * (j * img.width + i);
++        if (
++          img.data[p] + img.data[p + 1] + img.data[p + 2] < 345 &&
++          img.data[p + 3] > 200
++        ) {
++          mx += i + 0.5;
++          my += j + 0.5;
++          n++;
++        }
++      }
++    if (Math.abs(Math.sqrt(n / (sx * sy)) - size) > 0.85)
++      throw Error(
++        "Registration marks missing or on the wrong side. Check orientation, cropping and scale.",
++      );
++    return {
++      x: x - w / 2,
++      y: y - h / 2,
++      u: mx / n / sx - w / 2,
++      v: my / n / sy - h / 2,
++    };
++  });
++  let x = 0,
++    y = 0,
++    cross = 0,
++    dot = 0;
++  for (const p of points) {
++    x += p.u / 4;
++    y += p.v / 4;
++    cross += p.x * p.v - p.y * p.u;
++    dot += p.x * p.u + p.y * p.v;
++  }
++  const a = Math.atan2(cross, dot),
++    cos = Math.cos(a),
++    sin = Math.sin(a);
++  if (
++    Math.abs(a) > 0.018 ||
++    Math.hypot(x, y) > 6 ||
++    points.some(
++      (p) =>
++        Math.hypot(
++          p.u - x - p.x * cos + p.y * sin,
++          p.v - y - p.x * sin - p.y * cos,
++        ) > 0.48,
++    )
++  )
++    throw Error(
++      "Uneven scale or skew. Print at actual size and rescan flat with all four edges visible.",
++    );
++  const colors = back
++    ? []
++    : patches.map((_, k) => {
++        const cx = (w / 2 + x + (k - 2.5) * 20 * cos) * sx,
++          cy = (h / 2 + y + (k - 2.5) * 20 * sin) * sy;
++        const avg = [0, 0, 0];
++        let n = 0;
++        for (let j = Math.floor(cy - 3 * sy); j < cy + 3 * sy; j++)
++          for (let i = Math.floor(cx - 3 * sx); i < cx + 3 * sx; i++) {
++            for (let channel = 0; channel < 3; channel++)
++              avg[channel] += img.data[4 * (j * img.width + i) + channel];
++            n++;
++          }
++        return avg.map((t) => t / n);
++      });
++  return { x, y, angle: (a * 180) / Math.PI, colors };
++}
++export function align(front: Scan, back: Scan) {
++  // Raw target has no profile offsets. Long-edge flip reflects X and rotation.
++  const fmt = (n: number) => String(+n.toFixed(3));
++  return {
++    offsetX: fmt(-front.x),
++    offsetY: fmt(-front.y),
++    pageRotation: fmt(-front.angle),
++    backOffsetX: fmt(-back.x),
++    backOffsetY: fmt(-back.y),
++    backPageRotation: fmt(-back.angle),
++  };
++}
++export function paperColor(colors: number[][], tone: Tone): Tone {
++  const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / 3;
++  const [dark, mid, light] = colors.map(mean);
++  const span = mean(
++    colors.slice(3).map((v, i) => v[i] - (v[(i + 1) % 3] + v[(i + 2) % 3]) / 2),
++  );
++  if (!(dark + 15 < mid && mid + 15 < light && span > 25))
++    throw Error(
++      "Color patches unreadable. Scan the front in color with corrections off.",
++    );
++  const bounded = (n: number) => Math.max(-10, Math.min(10, Math.round(n)));
++  return {
++    ...tone,
++    brightness: bounded((128 - mid) / 5.1),
++    contrast: bounded((128 / (light - dark) - 1) * 50),
++    warmth: bounded((colors[1][2] - colors[1][0]) / 2.8),
++    saturation: bounded((140 / span - 1) * 50),
++  };
++}
++export type WindowBox = {
++  left: number;
++  top: number;
++  width: number;
++  height: number;
++};
++export const standardWindow = { left: 5, top: 10, width: 53, height: 39 };
++export function validWindow(b: WindowBox, w: number, h: number) {
++  return (
++    b.left >= 0 &&
++    b.top >= 0 &&
++    b.width >= 1 &&
++    b.height >= 1 &&
++    b.left + b.width <= w &&
++    b.top + b.height <= h
++  );
++}
++export function liftArt(
++  ctx: CanvasRenderingContext2D,
++  b: WindowBox,
++  w: number,
++  h: number,
++  edge: number,
++) {
++  if (!validWindow(b, w, h))
++    throw Error("The foil window is outside the card. Check Finishing.");
++  const sx = ctx.canvas.width / (w + edge * 2),
++    sy = ctx.canvas.height / (h + edge * 2);
++  ctx.save();
++  ctx.fillStyle = "rgba(255,255,255,0.14)";
++  ctx.fillRect(
++    (b.left + edge) * sx,
++    (b.top + edge) * sy,
++    b.width * sx,
++    b.height * sy,
++  );
++  ctx.restore();
 +}
 diff --git a/src/utils/library.test.ts b/src/utils/library.test.ts
 new file mode 100644
@@ -18610,10 +19436,10 @@ index 0000000..376b436
 +});
 diff --git a/src/utils/print-profile.ts b/src/utils/print-profile.ts
 new file mode 100644
-index 0000000..5349c29
+index 0000000..cedaf9b
 --- /dev/null
 +++ b/src/utils/print-profile.ts
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,306 @@
 +import { create } from "zustand";
 +import { persist } from "zustand/middleware";
 +
@@ -18691,6 +19517,9 @@ index 0000000..5349c29
 +  };
 +}
 +export type Profile = ReturnType<typeof factory> & {
++  registered?: boolean;
++  trim?: boolean;
++  foilWindow?: import("./finishing").WindowBox;
 +  capture?: import("./native-print").Capture;
 +};
 +export type FinishProfile = { paper: Paper; profile: Profile };
@@ -20710,10 +21539,10 @@ index 0000000..f3e1f17
 +});
 diff --git a/src/utils/transfer/portable.ts b/src/utils/transfer/portable.ts
 new file mode 100644
-index 0000000..e9ec845
+index 0000000..1db2c72
 --- /dev/null
 +++ b/src/utils/transfer/portable.ts
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,143 @@
 +import { z } from "zod";
 +
 +import type { ProjectsMap } from "@/context/ImagesContext";
@@ -20773,6 +21602,16 @@ index 0000000..e9ec845
 +});
 +const paperName = z.string().refine(validName);
 +const profile = z.object({
++  registered: z.boolean().optional(),
++  trim: z.boolean().optional(),
++  foilWindow: z
++    .object({
++      left: z.number().min(0),
++      top: z.number().min(0),
++      width: z.number().positive(),
++      height: z.number().positive(),
++    })
++    .optional(),
 +  feed: s,
 +  media: s,
 +  quality: s,
