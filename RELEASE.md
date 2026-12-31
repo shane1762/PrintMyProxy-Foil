@@ -1,8 +1,8 @@
-## Foil Edition 3.6 · Epson paper setup
+## Foil Edition 3.7 · Quick Print
 
-In Print Studio → Calibration → Driver, select the ET-8550. Use Set up four papers… for Canon, Koala, Astrobrights and Crowned Blue Core. Save each step or skip it. Koala can copy Canon’s driver capture. Select the paper you want and Save and apply before building your preview. Recopy separate finish profiles if needed.
+Load your cards and click Print or press Ctrl+P. Pick Canon, Koala, Astrobrights or Crowned and click Print. The app remembers the last paper sent and chooses a single installed ET-8550 automatically. If you have multiple ET-8550 queues, choose one once.
 
-- Auto Configure requests supported job options and tries the Epson controls for High quality, bidirectional printing off, Custom → Advanced → Color Controls, and EPSON Vivid (Standard for Crowned). Wait for the assistant, review the selections and confirm any open Epson dialogs. Results depend on the installed driver and accessible controls.
-- The Thick Paper target is on for Crowned and off for the other three. Only job-level settings are automated. If Epson exposes it only under Maintenance → Extended Settings, check it manually and restore the previous value after printing.
-- Learn settings… compares a manual capture with your previous capture or defaults and checks whether the driver retains it. Private settings stay in a protected local capture. A private change does not identify a specific option.
-- Diagnostics lists current and available Windows options. Expand results to compare requested and reported values. Green means matched, yellow means unverified and red means different. Test a page before printing a full batch. Existing captures remain available.
+- No calibration wizard is required. The app uses compatible saved settings or requests job-only settings from Epson. Canon and Koala can reuse one matte capture. Hidden options such as Vivid, High quality and Thick Paper depend on the driver. Windows defaults stay unchanged.
+- Load the selected stock in the rear feeder. Crowned uses A4, the others use Letter. Check Thick Paper separately if Epson only exposes a global switch.
+- Quick Print uses one stock for every page, keeping foil grouping and page order. Advanced / PDF retains the existing checks, PDF export, preview and separate foil controls.
+- Known paper or feed conflicts and critical preflight issues stop the job. A successful submission means Windows accepted the job. Check the queue before retrying.

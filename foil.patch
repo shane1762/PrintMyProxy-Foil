@@ -92,18 +92,27 @@ index dd35406..c6b7ab2 100644
        {/* Numbered pages need more room than a phone has, so fall back to a
            "3 of 12" readout on narrow screens. */}
 diff --git a/src/components/BottomBar/PreviewActions.tsx b/src/components/BottomBar/PreviewActions.tsx
-index 0c6926f..1f4470b 100644
+index 0c6926f..1292ba9 100644
 --- a/src/components/BottomBar/PreviewActions.tsx
 +++ b/src/components/BottomBar/PreviewActions.tsx
+@@ -7,7 +7,7 @@ import {
+   VisuallyHidden,
+   createListCollection,
+ } from "@chakra-ui/react";
+-import { useContext, useState } from "react";
++import { useContext, useState, useEffect, useRef } from "react";
+ import {
+   LuCheck,
+   LuDownload,
 @@ -36,6 +36,7 @@ import {
  } from "@/components/ui/select";
  import { Tooltip } from "@/components/ui/tooltip";
  
-+import { usePreflight } from "@/components/Preflight";
++import { Check, usePreflight } from "@/components/Preflight";
  import { DownloadDialog } from "@/components/Preview/Card/DownloadDialog";
  import { useCardActions } from "@/components/Preview/Card/useCardActions";
  import { useDownloadPrompt } from "@/components/Preview/Card/useDownloadPrompt";
-@@ -45,6 +46,7 @@ import { ImageSelectionContext } from "@/context/ImageSelectionContext";
+@@ -45,12 +46,15 @@ import { ImageSelectionContext } from "@/context/ImageSelectionContext";
  import { ImagesContext } from "@/context/ImagesContext";
  import { PreviewContext } from "@/context/PreviewContext";
  import { PrintMode } from "@/context/SettingsContext";
@@ -111,7 +120,15 @@ index 0c6926f..1f4470b 100644
  import { useGeneratePdf } from "@/hooks/useGeneratePdf";
  import { usePreviewData } from "@/hooks/usePreviewData";
  import { useCardSizeRedrawStore } from "@/store/cardSizeRedrawStore";
-@@ -107,7 +109,7 @@ const PrintModeToggle = () => {
+ import { useDownloadProgressStore } from "@/store/downloadProgressStore";
+ import { useSettingsStore } from "@/store/settingsStore";
+ import { progressEvents } from "@/utils/progress-events";
++import { initialPaper, sheet } from "@/utils/quick-print";
++import { launch } from "@/utils/workspace";
+ 
+ import { getGeneratePdfBlocker } from "./generate-pdf-blocker";
+ 
+@@ -107,7 +111,7 @@ const PrintModeToggle = () => {
  };
  
  export const PreviewActions = () => {
@@ -120,7 +137,7 @@ index 0c6926f..1f4470b 100644
      useContext(ImagesContext);
    const { contentRef } = useContext(PreviewContext);
    const isLoadingImages = useDownloadProgressStore((s) => s.pending > 0);
-@@ -123,7 +125,9 @@ export const PreviewActions = () => {
+@@ -123,7 +127,9 @@ export const PreviewActions = () => {
    const generatePdf = useGeneratePdf(contentRef);
    const { onSelectAllImages } = useContext(ImageSelectionContext);
  
@@ -131,39 +148,115 @@ index 0c6926f..1f4470b 100644
      setIsRendering(true);
      console.time("save");
      progressEvents.emit("progress", {
-@@ -131,9 +135,10 @@ export const PreviewActions = () => {
+@@ -131,9 +137,63 @@ export const PreviewActions = () => {
        phase: "Initializing",
      });
      // Failures are reported and toasted inside useGeneratePdf.
 -    void generatePdf();
-+    void generatePdf(request);
++    return generatePdf(request);
    };
  
 +  const preflight = usePreflight({ slots: sortedSlots, pages }, handleSave);
++  const [paper, choose] = useState("");
++  const advanced = useRef(preflight.start);
++  const original = useRef<ReturnType<typeof sheet> | null>(null);
++  function select(n: string) {
++    const store = useSettingsStore.getState();
++    const { pageWidth, pageHeight, unit } = store.settings;
++    original.current ??= { pageWidth, pageHeight, unit };
++    const next = sheet(n);
++    if (
++      next.pageWidth !== pageWidth ||
++      next.pageHeight !== pageHeight ||
++      next.unit !== unit
++    )
++      store.setSettings((s) => ({ ...s, ...next }));
++    choose(n);
++  }
++  function openPrint() {
++    if (!FOIL_DESKTOP) return preflight.start();
++    if (!paper && !generateBlocker) {
++      advanced.current = preflight.start;
++      launch("studio");
++      select(initialPaper());
++    }
++  }
++  function closeQuick() {
++    const restore = original.current;
++    if (restore)
++      useSettingsStore.getState().setSettings((s) => ({ ...s, ...restore }));
++    original.current = null;
++    choose("");
++  }
++  useEffect(() => {
++    if (!FOIL_DESKTOP) return;
++    function key(e: KeyboardEvent) {
++      if (
++        e.key.toLowerCase() !== "p" ||
++        !(e.ctrlKey || e.metaKey) ||
++        e.altKey ||
++        e.shiftKey
++      )
++        return;
++      e.preventDefault();
++      if (
++        e.repeat ||
++        paper ||
++        document.querySelector('[role="dialog"][data-state="open"]')
++      )
++        return;
++      openPrint();
++    }
++    window.addEventListener("keydown", key, true);
++    return () => window.removeEventListener("keydown", key, true);
++  });
    const { remove, isDownloading, downloadImages, pairedBackCount } =
      useCardActions({
        images,
-@@ -148,6 +153,7 @@ export const PreviewActions = () => {
+@@ -148,6 +208,26 @@ export const PreviewActions = () => {
  
    return (
      <HStack gap={{ base: "1", md: "2" }} minWidth="0">
 +      {preflight.dialog}
++      {paper && (
++        <Check
++          key={paper}
++          job={{ slots: sortedSlots, pages }}
++          close={closeQuick}
++          proceed={() => {}}
++          quick={{
++            paper,
++            select,
++            generate: handleSave,
++            blocker: generateBlocker,
++            close: closeQuick,
++            advanced: () => {
++              closeQuick();
++              advanced.current();
++            },
++          }}
++        />
++      )}
        <PrintModeToggle />
        <Tooltip
          disabled={generateBlocker === null}
-@@ -160,10 +166,10 @@ export const PreviewActions = () => {
+@@ -160,13 +240,13 @@ export const PreviewActions = () => {
            size={{ base: "xs", md: "md" }}
            flexShrink={0}
            disabled={generateBlocker !== null}
 -          onClick={() => handleSave()}
-+          onClick={preflight.start}
++          onClick={openPrint}
          >
            <Box as="span" hideBelow="sm">
 -            Generate PDF
-+            {FOIL_DESKTOP ? "Print / PDF" : "Generate PDF"}
++            {FOIL_DESKTOP ? "Print" : "Generate PDF"}
            </Box>
            <Box as="span" hideFrom="sm">
-             PDF
+-            PDF
++            {FOIL_DESKTOP ? "Print" : "PDF"}
+           </Box>
+         </Button>
+       </Tooltip>
 diff --git a/src/components/DecklistDialog.tsx b/src/components/DecklistDialog.tsx
 index fd0cf75..d67c26e 100644
 --- a/src/components/DecklistDialog.tsx
@@ -6995,7 +7088,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..3b1bcb2 100644
+index 5484f0b..eef02e8 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -7037,7 +7130,7 @@ index 5484f0b..3b1bcb2 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 3.6 · Updates"}
++            : "Foil 3.7 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -8189,10 +8282,10 @@ index 0000000..80694db
 +}
 diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
 new file mode 100644
-index 0000000..a784125
+index 0000000..0e779c6
 --- /dev/null
 +++ b/src/components/Preflight.tsx
-@@ -0,0 +1,1026 @@
+@@ -0,0 +1,1040 @@
 +import {
 +  Button,
 +  Stack,
@@ -8268,6 +8361,7 @@ index 0000000..a784125
 +import type { QueueJob } from "@/utils/print-queue";
 +
 +import { showPrintProof } from "./PrintProof";
++import { QuickPrint, type QuickProps } from "./QuickPrint";
 +
 +type Job = {
 +  slots: CardSlot[];
@@ -8612,15 +8706,18 @@ index 0000000..a784125
 +  );
 +}
 +
-+function Check({
-+  job,
++export function Check({
++  job: input,
++  quick,
 +  close,
 +  proceed,
 +}: {
 +  job: Job;
++  quick?: QuickProps;
 +  close: () => void;
 +  proceed: (mode?: "test" | "print") => void;
 +}) {
++  const [job] = useState(input);
 +  const { slots, pages, queue, partial } = job;
 +  const ctx = useContext(ImagesContext);
 +  const client = useQueryClient();
@@ -8820,6 +8917,16 @@ index 0000000..a784125
 +      });
 +  }
 +  const critical = issues.filter((r) => r.error).length;
++  if (quick)
++    return (
++      <QuickPrint
++        {...quick}
++        count={pages.length}
++        ready={ready}
++        critical={critical}
++        foil={foil}
++      />
++    );
 +  const names = [
 +    "Regular paper / sheet",
 +    "Foil paper / sheet",
@@ -10415,6 +10522,266 @@ index d24ae9a..e24307a 100644
        setTimeout(() => {
          setIsVisible(false);
          setTotalProgressAmount(100);
+diff --git a/src/components/QuickPrint.tsx b/src/components/QuickPrint.tsx
+new file mode 100644
+index 0000000..392b09e
+--- /dev/null
++++ b/src/components/QuickPrint.tsx
+@@ -0,0 +1,254 @@
++import { Button, Stack, Text, HStack } from "@chakra-ui/react";
++import { useEffect, useState, useRef } from "react";
++
++import {
++  DialogRoot,
++  DialogContent,
++  DialogHeader,
++  DialogTitle,
++  DialogBody,
++  DialogFooter,
++} from "@/components/ui/dialog";
++
++import { driver } from "@/utils/driver";
++import { configure, message, nativePrint } from "@/utils/native-print";
++import { type PrintRequest, type Proof } from "@/utils/pdf-output/print";
++import { useProfiles } from "@/utils/print-profile";
++import { printerFor, quickStock, stocks } from "@/utils/quick-print";
++
++export type QuickProps = {
++  paper: string;
++  select: (paper: string) => void;
++  close: () => void;
++  advanced: () => void;
++  generate: (request: PrintRequest) => Promise<void>;
++  blocker: string | null;
++};
++export function QuickPrint({
++  paper,
++  select,
++  close,
++  advanced,
++  generate,
++  blocker,
++  count,
++  ready,
++  critical,
++  foil,
++}: QuickProps & {
++  count: number;
++  ready: boolean;
++  critical: number;
++  foil: number;
++}) {
++  const [names, set] = useState<string[]>([]);
++  const preferred = useProfiles((s) => s.printer);
++  const [status, say] = useState("");
++  const [busy, wait] = useState(false);
++  const [sent, finish] = useState(false);
++  const [loading, load] = useState(true);
++  const controller = useRef<AbortController | null>(null);
++  const name = printerFor(names, preferred);
++  const { stock, profile, capture } = quickStock(paper, name);
++  useEffect(() => {
++    const c = new AbortController();
++    void driver("", false, c.signal)
++      .then((r) => {
++        if (!c.signal.aborted)
++          set(r.Names.filter((n) => /ET[ -]?8550/i.test(n)));
++      })
++      .catch((e: unknown) => {
++        if (!c.signal.aborted) say(message(e));
++      })
++      .finally(() => {
++        if (!c.signal.aborted) load(false);
++      });
++    return () => c.abort();
++  }, []);
++  async function print() {
++    if (
++      controller.current ||
++      !name ||
++      sent ||
++      busy ||
++      !ready ||
++      critical ||
++      blocker ||
++      !count
++    )
++      return;
++    const abort = new AbortController();
++    controller.current = abort;
++    wait(true);
++    say("Preparing " + paper + "…");
++    try {
++      const driverSettings =
++        capture ??
++        (await configure(
++          { Name: name, Token: "" },
++          true,
++          stock.recipe,
++          "quick",
++        ));
++      if ("Warning" in driverSettings && driverSettings.Warning)
++        throw Error(String(driverSettings.Warning));
++      if (!driverSettings.Token || driverSettings.Name !== name)
++        throw Error("Printer settings unavailable.");
++      abort.signal.throwIfAborted();
++      const output: Proof[] = [];
++      say("Preparing " + count + " pages…");
++      await generate({
++        test: false,
++        quick: { paper, profile },
++        show: (proof) => output.push(proof),
++      });
++      abort.signal.throwIfAborted();
++      const proof = output[0];
++      if (!proof || proof.count !== count)
++        throw Error("Page layout changed or failed. Reopen Print.");
++      await nativePrint(
++        proof,
++        {
++          paper,
++          capture: { Name: name, Token: driverSettings.Token },
++          foil: false,
++          pages: Array.from({ length: count }, (_, i) => i + 1),
++        },
++        false,
++        say,
++        abort.signal,
++      );
++      finish(true);
++      useProfiles.setState({ printer: name });
++      localStorage.setItem("foil-last-stock", paper);
++    } catch (e) {
++      say(
++        (abort.signal.aborted ? "Stopped." : message(e)) +
++          " Check the printer queue before retrying.",
++      );
++    } finally {
++      controller.current = null;
++      wait(false);
++    }
++  }
++  return (
++    <DialogRoot
++      open
++      size="md"
++      onOpenChange={(e) => {
++        if (!busy && !e.open) close();
++      }}
++    >
++      <DialogContent>
++        <DialogHeader>
++          <DialogTitle>Print cards</DialogTitle>
++        </DialogHeader>
++        <DialogBody>
++          <Stack gap="3">
++            {names.length > 1 ? (
++              <select
++                aria-label="Printer"
++                disabled={busy || sent}
++                value={name}
++                onChange={(e) =>
++                  useProfiles.setState({ printer: e.target.value })
++                }
++              >
++                <option disabled value="">
++                  Choose your ET-8550
++                </option>
++                {names.map((n) => (
++                  <option key={n}>{n}</option>
++                ))}
++              </select>
++            ) : (
++              <Text fontSize="sm">
++                {loading
++                  ? "Finding printer…"
++                  : name ||
++                    "ET-8550 unavailable. Use Advanced for other printers."}
++              </Text>
++            )}
++            <label>
++              Paper type
++              <select
++                aria-label="Paper type"
++                disabled={busy || sent}
++                style={{
++                  display: "block",
++                  width: "100%",
++                  marginTop: 6,
++                  padding: 10,
++                  border: "1px solid #8888",
++                  borderRadius: 6,
++                }}
++                value={paper}
++                onChange={(e) => select(e.target.value)}
++              >
++                {stocks.map((n) => (
++                  <option key={n}>{n}</option>
++                ))}
++              </select>
++            </label>
++            <Text fontWeight="bold">
++              {stock.form} · {count} {count === 1 ? "page" : "pages"} · Rear
++              Paper Feeder
++            </Text>
++            <Text fontSize="sm">
++              {stock.options.media} ·{" "}
++              {capture ? "Saved settings" : "Automatic settings"}
++            </Text>
++            {foil > 0 && (
++              <Text fontSize="sm">
++                All pages use this paper. Use Advanced for separate foil stock.
++              </Text>
++            )}
++            {paper === stocks[3] && (
++              <Text fontSize="sm">
++                Load A4. Check Thick Paper if Epson controls it globally.
++              </Text>
++            )}
++            {status ? (
++              <Text role="status">{status}</Text>
++            ) : (
++              <Text fontSize="sm">
++                {blocker ||
++                  (!ready
++                    ? "Checking artwork…"
++                    : critical
++                      ? critical + " issues need attention in Advanced."
++                      : "Prints at actual size. Load the selected paper before printing.")}
++              </Text>
++            )}
++          </Stack>
++        </DialogBody>
++        <DialogFooter>
++          {!busy && !sent && (
++            <Button variant="ghost" onClick={advanced}>
++              Advanced / PDF
++            </Button>
++          )}
++          <HStack>
++            {busy ? (
++              <Button onClick={() => controller.current?.abort()}>Stop</Button>
++            ) : (
++              <Button variant="outline" onClick={close}>
++                {sent ? "Done" : "Cancel"}
++              </Button>
++            )}
++            {!sent && (
++              <Button
++                onClick={() => void print()}
++                disabled={
++                  busy || !!blocker || !ready || !!critical || !name || !count
++                }
++              >
++                {busy ? "Printing…" : "Print"}
++              </Button>
++            )}
++          </HStack>
++        </DialogFooter>
++      </DialogContent>
++    </DialogRoot>
++  );
++}
 diff --git a/src/components/Sidebar/DeckSync.tsx b/src/components/Sidebar/DeckSync.tsx
 new file mode 100644
 index 0000000..c128d21
@@ -10740,7 +11107,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..96689f0
+index 0000000..0f6f686
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -11186,7 +11553,7 @@ index 0000000..96689f0
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 3.6</small>
++            Print My Proxy<small>FOIL EDITION 3.7</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -11300,7 +11667,7 @@ index 0000000..96689f0
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 3.6</b>
++                      <b>Foil Edition 3.7</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -12875,7 +13242,7 @@ index 0000000..dee9963
 +  return { paste, submit, busy, cancel };
 +}
 diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
-index 101ddfe..08585f3 100644
+index 101ddfe..83e8a86 100644
 --- a/src/hooks/useGeneratePdf.ts
 +++ b/src/hooks/useGeneratePdf.ts
 @@ -19,13 +19,17 @@ import {
@@ -12932,16 +13299,22 @@ index 101ddfe..08585f3 100644
        const liveWorkers = new Set<Worker>();
        // Whether any worker in this export has loaded its script, which
        // proves the worker script loads here (see `workerStartError`).
-@@ -160,6 +177,8 @@ export const useGeneratePdf = (
+@@ -160,6 +177,14 @@ export const useGeneratePdf = (
        };
  
        // read settings
-+      const savedProfiles = useProfiles.getState(),
++      const savedProfiles = request?.quick
++          ? {
++              ...useProfiles.getState(),
++              regular: request.quick,
++              foil: request.quick,
++            }
++          : useProfiles.getState(),
 +        foilWorkers = new WeakSet<Worker>();
        const pageHeight = Number(settings.pageHeight);
        const pageWidth = Number(settings.pageWidth);
        const guideBorderWidth = Number(settings.guidesThickness);
-@@ -170,7 +189,7 @@ export const useGeneratePdf = (
+@@ -170,7 +195,7 @@ export const useGeneratePdf = (
        const guidesThickness = guideBorderWidth;
        const guidesAtBleedEdge = settings.guidesAtBleedEdge;
        const guideLength = Number(settings.guideLength);
@@ -12950,7 +13323,7 @@ index 101ddfe..08585f3 100644
        const extendedGuidesOnly = settings.extendedGuidesOnly;
        const backPagesShowGuides = settings.backPagesShowGuides;
        const cardHeight = Number(settings.cardHeight);
-@@ -262,6 +281,10 @@ export const useGeneratePdf = (
+@@ -262,6 +287,10 @@ export const useGeneratePdf = (
  
        const loadImageData = async (image: ImageType) => {
          const queryKey = getQueryKeyForImage(image);
@@ -12961,7 +13334,7 @@ index 101ddfe..08585f3 100644
          return (
            queryClient.getQueryData<ImageQueryData>(queryKey) ??
            // Not loaded yet, or its download failed earlier: try once more.
-@@ -270,10 +293,12 @@ export const useGeneratePdf = (
+@@ -270,10 +299,12 @@ export const useGeneratePdf = (
        };
  
        const processCard = async ({
@@ -12974,7 +13347,7 @@ index 101ddfe..08585f3 100644
          image: PossiblyEmptyImage;
          relativeIndex: number;
          effectiveBleedEdgeWidth: number;
-@@ -420,6 +445,7 @@ export const useGeneratePdf = (
+@@ -420,6 +451,7 @@ export const useGeneratePdf = (
                );
  
                try {
@@ -12982,7 +13355,7 @@ index 101ddfe..08585f3 100644
                  imageBytes = await encodeCanvas(
                    cropCanvas,
                    mimeType,
-@@ -506,6 +532,11 @@ export const useGeneratePdf = (
+@@ -506,6 +538,11 @@ export const useGeneratePdf = (
          });
  
          processCard({
@@ -12994,7 +13367,7 @@ index 101ddfe..08585f3 100644
            image,
            relativeIndex,
            effectiveBleedEdgeWidth,
-@@ -572,7 +603,7 @@ export const useGeneratePdf = (
+@@ -572,7 +609,7 @@ export const useGeneratePdf = (
          progressEvents.emit("progress", {
            progress: null,
            totalProgressAmount,
@@ -13003,7 +13376,7 @@ index 101ddfe..08585f3 100644
          });
  
          const manifest = buildPdfManifest({
-@@ -592,7 +623,7 @@ export const useGeneratePdf = (
+@@ -592,7 +629,7 @@ export const useGeneratePdf = (
                progressEvents.emit("progress", {
                  progress: written,
                  totalProgressAmount: total,
@@ -13012,11 +13385,11 @@ index 101ddfe..08585f3 100644
                });
              },
            });
-@@ -606,6 +637,29 @@ export const useGeneratePdf = (
+@@ -606,6 +643,29 @@ export const useGeneratePdf = (
            settled = true;
            finish();
            resolve();
-+          if (request?.test) return;
++          if (request?.test || request?.quick) return;
 +          if (queueSaved) {
 +            queueSaved();
 +            return;
@@ -13042,7 +13415,7 @@ index 101ddfe..08585f3 100644
          } catch (error) {
            console.error("Error merging PDFs", error);
            fail(error);
-@@ -822,6 +876,7 @@ export const useGeneratePdf = (
+@@ -822,6 +882,7 @@ export const useGeneratePdf = (
            ? (workerIndex - 1) % basePdfPageCount
            : undefined;
  
@@ -13050,7 +13423,7 @@ index 101ddfe..08585f3 100644
          const pageType = pages[workerIndex - 1]?.pageType;
          const isBack = pageType === "back";
          const pageTransformData = {
-@@ -862,7 +917,15 @@ export const useGeneratePdf = (
+@@ -862,7 +923,15 @@ export const useGeneratePdf = (
        try {
          // Still in the click: on the web this opens the save picker, which
          // the browser only allows while the click counts as user activation.
@@ -13067,7 +13440,7 @@ index 101ddfe..08585f3 100644
          sink = pdfSink;
          void pdfSink.opened?.then((opened) => {
            if (!opened) stop();
-@@ -875,17 +938,17 @@ export const useGeneratePdf = (
+@@ -875,17 +944,17 @@ export const useGeneratePdf = (
        }
      });
  
@@ -16032,7 +16405,7 @@ index 0000000..c8e2e1c
 +});
 diff --git a/src/utils/native-print.ts b/src/utils/native-print.ts
 new file mode 100644
-index 0000000..d593f44
+index 0000000..b579151
 --- /dev/null
 +++ b/src/utils/native-print.ts
 @@ -0,0 +1,219 @@
@@ -16102,7 +16475,7 @@ index 0000000..d593f44
 +  capture: Capture,
 +  edit: boolean,
 +  Recipe?: string,
-+  Action?: "auto" | "diagnose" | "learn",
++  Action?: "auto" | "diagnose" | "learn" | "quick",
 +) {
 +  const response = await send(
 +    Action === "diagnose" ? "diagnose" : edit ? "capture" : "compare",
@@ -16470,10 +16843,10 @@ index 773968b..11329b3 100644
    close(): Promise<void>;
 diff --git a/src/utils/pdf-output/print.ts b/src/utils/pdf-output/print.ts
 new file mode 100644
-index 0000000..8fb8c5c
+index 0000000..d61e1e4
 --- /dev/null
 +++ b/src/utils/pdf-output/print.ts
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,77 @@
 +import { batches, type Batch } from "../native-print";
 +import { createStreamingPdfSink } from "./stream-sink";
 +import type { PdfSink } from "./types";
@@ -16487,7 +16860,11 @@ index 0000000..8fb8c5c
 +  finishes?: boolean[];
 +  test: boolean;
 +};
-+export type PrintRequest = { test: boolean; show: (proof: Proof) => void };
++export type PrintRequest = {
++  quick?: import("../print-profile").FinishProfile;
++  test: boolean;
++  show: (proof: Proof) => void;
++};
 +
 +export function printSink(
 +  request: PrintRequest,
@@ -17926,6 +18303,95 @@ index 0000000..1ef89f3
 +    new Blob([new Uint8Array(data)], { type: "application/pdf" }),
 +    "deck-sorting-guide.pdf",
 +  );
++}
+diff --git a/src/utils/quick-print.test.ts b/src/utils/quick-print.test.ts
+new file mode 100644
+index 0000000..bf9a446
+--- /dev/null
++++ b/src/utils/quick-print.test.ts
+@@ -0,0 +1,29 @@
++import { it, expect } from "vitest";
++
++import { factory } from "./print-profile";
++import { stocks, sheet, printerFor, quickStock } from "./quick-print";
++
++it("chooses a single Epson and never defaults to an unrelated printer", () => {
++  expect(printerFor(["PDF", "ET-8550 Series(Network)"], "PDF")).toBe(
++    "ET-8550 Series(Network)",
++  );
++  expect(printerFor(["Office"])).toBe("");
++  expect(printerFor(["ET-8550 A", "ET-8550 B"])).toBe("");
++  expect(printerFor(["ET-8550 A", "ET-8550 B"], "ET-8550 B")).toBe("ET-8550 B");
++});
++it("uses Letter for the first three papers, A4 for Crowned and shares only compatible captures", () => {
++  const [canon, koala, index, blue] = stocks;
++  expect(stocks.map((p) => sheet(p).pageWidth)).toEqual([
++    "8.5",
++    "8.5",
++    "8.5",
++    "210",
++  ]);
++  const p = { ...factory(canon), capture: { Name: "Epson", Token: "matte" } };
++  const state = { profiles: { [canon]: p }, active: null };
++  expect(quickStock(koala, "Epson", state).capture).toEqual(p.capture);
++  expect(quickStock(index, "Epson", state).capture).toBeUndefined();
++  expect(quickStock(blue, "Epson", state).capture).toBeUndefined();
++  expect(quickStock(canon, "Other", state).capture).toBeUndefined();
++  expect(quickStock(canon, "Epson", state).capture).toEqual(p.capture);
++});
+diff --git a/src/utils/quick-print.ts b/src/utils/quick-print.ts
+new file mode 100644
+index 0000000..cc2546a
+--- /dev/null
++++ b/src/utils/quick-print.ts
+@@ -0,0 +1,48 @@
++import {
++  factory,
++  matteSource,
++  papers,
++  suggestedStock,
++  useProfiles,
++} from "./print-profile";
++
++export const stocks = [papers[2], papers[3], papers[4], papers[0]];
++export function initialPaper() {
++  const last = localStorage.getItem("foil-last-stock");
++  return (
++    stocks.find((n) => n === last) ??
++    stocks.find((n) => n === useProfiles.getState().active) ??
++    stocks[0]
++  );
++}
++export function sheet(paper: string) {
++  const { pageWidth, pageHeight, unit } = factory(paper).page;
++  return { pageWidth, pageHeight, unit };
++}
++export function printerFor(names: string[], preferred?: string) {
++  const printers = names.filter((n) => /ET[ -]?8550/i.test(n));
++  return (
++    printers.find((n) => n === preferred) ??
++    (printers.length === 1 ? printers[0] : "")
++  );
++}
++export function quickStock(
++  paper: string,
++  name: string,
++  state = useProfiles.getState(),
++) {
++  const profile = state.profiles[paper] ?? factory(paper);
++  const stock = suggestedStock(paper)!;
++  const own = state.profiles[paper];
++  const valid =
++    own &&
++    own.capture?.Name === name &&
++    own.media === stock.options.media &&
++    own.page.pageWidth === sheet(paper).pageWidth &&
++    own.page.pageHeight === sheet(paper).pageHeight &&
++    own.page.unit === sheet(paper).unit;
++  const capture = valid
++    ? own.capture
++    : matteSource(paper, name, state.profiles)?.capture;
++  return { paper, profile, stock, capture };
 +}
 diff --git a/src/utils/recovery.test.ts b/src/utils/recovery.test.ts
 new file mode 100644

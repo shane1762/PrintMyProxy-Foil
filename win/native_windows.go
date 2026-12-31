@@ -148,9 +148,10 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 		}
 		saved.Recipe = ""
 		saved.Auto = false
+		saved.Quick = false
 		saved.Learned = false
 		saved.Changes = nil
-		saved.Revision = 36
+		saved.Revision = 37
 		if q.Action == "learn" {
 			if paper, _ := stockSpec(q.Recipe); paper == 0 {
 				return fail("Choose a supported paper.")
@@ -164,7 +165,8 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 	var done chan string
 	var cancel context.CancelFunc
 	var assisted string
-	if prompt && q.Action == "auto" {
+	quick := prompt && q.Action == "quick"
+	if prompt && (q.Action == "auto" || quick) {
 		if q.Recipe == "" || !strings.Contains(strings.ToLower(driver), "epson") {
 			return fail("Select an Epson printer with its Epson driver.")
 		}
@@ -183,8 +185,9 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 			}
 		}
 		saved.Recipe = q.Recipe
+		saved.Quick = quick
 		saved.Auto = hint.verify(saved.Mode, q.Recipe, tray, id)
-		if !saved.Auto {
+		if !saved.Auto && !quick {
 			runtime.LockOSThread()
 			defer runtime.UnlockOSThread()
 			thread := windows.GetCurrentThreadId()
@@ -194,7 +197,7 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 			go func() { done <- assist(ctx, thread, printOwner, q.Recipe, hint) }()
 		}
 	}
-	if prompt && !saved.Auto {
+	if prompt && !saved.Auto && !quick {
 		flags |= 4
 		owner = printOwner
 	}
@@ -264,10 +267,15 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 				}
 			}
 		}
+		if saved.Quick {
+			if msg := quickConflict(v); msg != "" {
+				report.Warning = msg
+			}
+		}
 		if saved.Auto && (!verified || report.Normalized) {
 			report.Warning = "The automatic preset could not be verified. Reconfigure or use the manual driver dialog."
 		}
-		if !saved.Auto && !saved.Learned && (v.Color == "different" || v.Thick == "different") {
+		if !saved.Quick && !saved.Auto && !saved.Learned && (v.Color == "different" || v.Thick == "different") {
 			report.Warning = "Epson reports a different color or thick paper setting. Review in Configure Epson driver."
 		}
 		if v.Checks["Borderless"] == "different" {

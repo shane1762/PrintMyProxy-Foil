@@ -162,3 +162,17 @@ func TestLearnedAndTicket(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestQuickRejectsWrongStock(t *testing.T) {
+	v := inspection{Checks: map[string]string{"Thick Paper": "unverified", "Quality": "different", "Paper": "matched", "Tray ID": "matched"}}
+	if quickConflict(v) != "" {
+		t.Fatal("Optional fields should not require calibration")
+	}
+	for _, k := range []string{"Paper", "Tray ID", "Media ID", "Borderless", "Scale"} {
+		v.Checks[k] = "different"
+		if quickConflict(v) == "" {
+			t.Fatal(k)
+		}
+		v.Checks[k] = "matched"
+	}
+}

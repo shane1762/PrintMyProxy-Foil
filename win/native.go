@@ -21,6 +21,7 @@ import (
 )
 
 type binding struct {
+	Quick        bool
 	Name, Driver string
 	Version      uint64
 	Mode         []byte
@@ -264,7 +265,7 @@ func jobRoute(w http.ResponseWriter, r *http.Request) {
 		q.Token = ""
 	} else if op != "capture" {
 		q.Action = ""
-	} else if q.Action != "" && q.Action != "auto" && q.Action != "learn" {
+	} else if q.Action != "" && q.Action != "auto" && q.Action != "quick" && q.Action != "learn" {
 		fail("Invalid setup action.")
 		return
 	}
@@ -488,4 +489,14 @@ func learnChanges(before, after []byte) []string {
 		list = append(list, "No changes detected in the job settings")
 	}
 	return list
+}
+
+// Quick Print never opens preferences. Abort known feed or geometry conflicts.
+func quickConflict(v inspection) string {
+	for _, k := range []string{"Tray ID", "Media ID", "Orientation", "Scale", "Paper", "Color", "Sides", "Copies", "Borderless"} {
+		if v.Checks[k] == "different" {
+			return "Epson did not accept " + k + " (" + v.Targets[k] + "). Check the rear feeder or use Advanced printing."
+		}
+	}
+	return ""
 }
