@@ -128,7 +128,7 @@ func TestVerification(t *testing.T) {
 	binary.LittleEndian.PutUint16(b[68:], 220)
 	binary.LittleEndian.PutUint32(b[72:], 0x2013f1f)
 	x := seedStock(b, "blue", 6, 32)
-	v := inspection{Color: "matched", Thick: "matched", Mode: x}
+	v := inspection{Color: "matched", Thick: "matched", Mode: x, States: map[string]string{"Borderless": "matched", "Bidirectional": "matched"}}
 	if !v.verify(x, "blue", 6, 32) || v.Mode != nil {
 		t.Fatal(v)
 	}
@@ -137,6 +137,28 @@ func TestVerification(t *testing.T) {
 	}
 	v.Thick = ""
 	if v.verify(x, "blue", 6, 32) || v.Checks["Thick Paper"] != "unverified" {
+		t.Fatal(v)
+	}
+}
+
+func TestLearnedAndTicket(t *testing.T) {
+	b := make([]byte, 224)
+	binary.LittleEndian.PutUint16(b[68:], 220)
+	binary.LittleEndian.PutUint16(b[70:], 4)
+	binary.LittleEndian.PutUint32(b[72:], 0x2013f1f)
+	x := seedStock(b, "matte", 6, 32)
+	y := bytes.Clone(x)
+	y[222] = 92
+	if got := learnChanges(x, y); len(got) != 1 || got[0][:7] != "Private" {
+		t.Fatal(got)
+	}
+	v := inspection{Color: "matched", Thick: "matched", States: map[string]string{"Quality": "different", "Borderless": "matched", "Bidirectional": "matched"}, Actual: map[string]string{"Quality": "Standard"}}
+	if v.verify(x, "matte", 6, 32) || v.Checks["Quality"] != "different" || v.Actual["Quality"] != "Standard" {
+		t.Fatal(v)
+	}
+	v.States["Quality"] = "matched"
+	delete(v.States, "Bidirectional")
+	if v.verify(x, "matte", 6, 32) || v.Checks["Bidirectional"] != "unverified" {
 		t.Fatal(v)
 	}
 }

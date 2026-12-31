@@ -26,6 +26,9 @@ type binding struct {
 	Mode         []byte
 	Recipe       string
 	Auto         bool
+	Learned      bool
+	Changes      []string
+	Revision     int
 }
 type setup struct {
 	Name, Token   string
@@ -261,7 +264,7 @@ func jobRoute(w http.ResponseWriter, r *http.Request) {
 		q.Token = ""
 	} else if op != "capture" {
 		q.Action = ""
-	} else if q.Action != "" && q.Action != "auto" {
+	} else if q.Action != "" && q.Action != "auto" && q.Action != "learn" {
 		fail("Invalid setup action.")
 		return
 	}
@@ -378,11 +381,14 @@ func seedStock(src []byte, recipe string, tray, media uint32) []byte {
 }
 
 type inspection struct {
-	Color, Thick, Note string
-	Features           []string
-	Mode               []byte `json:",omitempty"`
-	Checks             map[string]string
-	Recipe             string
+	Color, Thick, Note      string
+	States, Actual, Targets map[string]string
+	Changes                 []string
+	Learned                 bool
+	Features                []string
+	Mode                    []byte `json:",omitempty"`
+	Checks                  map[string]string
+	Recipe                  string
 }
 
 func (v *inspection) verify(b []byte, recipe string, tray, id uint32) bool {
@@ -394,7 +400,15 @@ func (v *inspection) verify(b []byte, recipe string, tray, id uint32) bool {
 		expected["Paper"] = "A4"
 	}
 	v.Checks = map[string]string{}
-	ok := true
+	v.Targets = expected
+	if v.Actual == nil {
+		v.Actual = map[string]string{}
+	}
+	for k, val := range m {
+		if v.Actual[k] == "" {
+			v.Actual[k] = val
+		}
+	}
 	for k, want := range expected {
 		state := "matched"
 		if want == "0" || m[k] == "" || (k == "Quality" && m[k] != "High" && m[k] != "Low" && m[k] != "Draft" && m[k] != "Medium") {
@@ -403,18 +417,75 @@ func (v *inspection) verify(b []byte, recipe string, tray, id uint32) bool {
 			state = "different"
 		}
 		v.Checks[k] = state
-		if state != "matched" {
-			ok = false
-		}
+
 	}
 	for k, state := range map[string]string{"Epson color mode": v.Color, "Thick Paper": v.Thick} {
 		if state == "" {
 			state = "unverified"
 		}
 		v.Checks[k] = state
+
+	}
+	v.Targets["Epson color mode"] = "EPSON Vivid"
+	v.Targets["Thick Paper"] = "Off"
+	if recipe == "blue" {
+		v.Targets["Epson color mode"] = "EPSON Standard"
+		v.Targets["Thick Paper"] = "On"
+	}
+	v.Targets["Bidirectional"] = "Off"
+	v.Targets["Borderless"] = "Off"
+	v.Targets["Tray ID"] = "Rear Paper Feeder"
+	_, v.Targets["Media ID"] = stockSpec(recipe)
+	v.Checks["Bidirectional"] = "unverified"
+	v.Checks["Borderless"] = "unverified"
+	if val := v.Actual["Color"]; v.States["Color"] != "" {
+		v.Actual["Epson color mode"] = val
+	}
+	for k, state := range v.States {
+		label := k
+		if k == "Color" {
+			label = "Epson color mode"
+			v.Actual["Color"] = m["Color"]
+		}
+		if k == "Thick" {
+			label = "Thick Paper"
+		}
+		if _, exists := v.Checks[label]; !exists {
+			continue
+		}
+		if state == "different" || v.Checks[label] == "unverified" {
+			v.Checks[label] = state
+		}
+	}
+	for k, label := range map[string]string{"Epson color mode": "Color", "Thick Paper": "Thick"} {
+		if v.Checks[k] == "matched" {
+			v.Actual[k] = v.Targets[k]
+		} else if label == "Thick" {
+			v.Actual[k] = v.Actual[label]
+		}
+	}
+	ok := true
+	for _, state := range v.Checks {
 		if state != "matched" {
 			ok = false
 		}
 	}
 	return ok && incompatible(m) == ""
+}
+
+func learnChanges(before, after []byte) []string {
+	old, next := modeInfo(before), modeInfo(after)
+	list := []string{}
+	for _, k := range []string{"Orientation", "Paper", "Scale", "Copies", "Tray ID", "Quality", "Color", "Sides", "Media ID", "Form"} {
+		if old[k] != next[k] {
+			list = append(list, k+" "+old[k]+" → "+next[k])
+		}
+	}
+	if !bytes.Equal(extra(before), extra(after)) {
+		list = append(list, "Private Epson settings changed (individual options may be hidden)")
+	}
+	if len(list) == 0 {
+		list = append(list, "No changes detected in the job settings")
+	}
+	return list
 }

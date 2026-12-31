@@ -132,7 +132,7 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 	flags := uintptr(10)
 	owner := uintptr(0)
 	if prompt {
-		if q.Recipe != "" {
+		if q.Recipe != "" && q.Action != "learn" {
 			paper, media := stockSpec(q.Recipe)
 			if paper == 0 {
 				return fail("Unknown paper preset.")
@@ -148,6 +148,16 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 		}
 		saved.Recipe = ""
 		saved.Auto = false
+		saved.Learned = false
+		saved.Changes = nil
+		saved.Revision = 36
+		if q.Action == "learn" {
+			if paper, _ := stockSpec(q.Recipe); paper == 0 {
+				return fail("Choose a supported paper.")
+			}
+			saved.Recipe = q.Recipe
+			saved.Learned = true
+		}
 	}
 	var hint inspection
 	var tray, id uint32
@@ -200,7 +210,18 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 		return fail("Driver rejected the preset. Capture again.")
 	}
 	if prompt {
+		if saved.Learned {
+			saved.Changes = learnChanges(saved.Mode, out)
+		}
 		saved.Mode = out
+		if saved.Recipe != "" {
+			validated := make([]byte, n)
+			c, _, _ := proc.Call(0, h, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&validated[0])), uintptr(unsafe.Pointer(&out[0])), 10)
+			if c != 1 || !modeOK(validated) {
+				return fail("Epson rejected this capture on readback. Previous preset kept.")
+			}
+			out = validated
+		}
 		raw, _ := json.Marshal(saved)
 		defer clear(raw)
 		enc, e := protect(raw, true)
@@ -213,7 +234,7 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 	report.Warning = incompatible(report.Saved)
 	report.PrivateDifferent = !bytes.Equal(extra(current), extra(saved.Mode))
 	report.Normalized = !bytes.Equal(extra(out), extra(saved.Mode))
-	if !prompt {
+	if !prompt || saved.Recipe != "" {
 		validated := modeInfo(out)
 		for k, v := range report.Saved {
 			if validated[k] != v {
@@ -233,11 +254,27 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 		if assisted != "" {
 			v.Note = assisted + ". " + v.Note
 		}
+		v.Changes = saved.Changes
+		v.Learned = saved.Learned
+		if saved.Auto && saved.Revision < 36 {
+			verified = true
+			for k, state := range v.Checks {
+				if k != "Bidirectional" && k != "Borderless" && state != "matched" {
+					verified = false
+				}
+			}
+		}
 		if saved.Auto && (!verified || report.Normalized) {
 			report.Warning = "The automatic preset could not be verified. Reconfigure or use the manual driver dialog."
 		}
-		if !saved.Auto && (v.Color == "different" || v.Thick == "different") {
+		if !saved.Auto && !saved.Learned && (v.Color == "different" || v.Thick == "different") {
 			report.Warning = "Epson reports a different color or thick paper setting. Review in Configure Epson driver."
+		}
+		if v.Checks["Borderless"] == "different" {
+			report.Warning = "Disable borderless expansion and capture again."
+		}
+		if saved.Learned && report.Normalized {
+			report.Warning = "Windows changed private settings on readback. Review the capture before using it."
 		}
 		report.Check = &v
 	}

@@ -7,44 +7,82 @@ function Caption($node) {
   if($v){return $v.InnerText}
   return ''
 }
+function Option-Label($node){
+  $caption=Caption $node
+  $id=$node.GetAttribute('name')
+  $values=@($node.SelectNodes("./*[local-name()='ScoredProperty']/*[local-name()='Value']") | Where-Object {$_.InnerText -match '^[0-9]{1,7}$'} | ForEach-Object {$_.InnerText})
+  $desc=$id
+  if($caption){$desc="$caption [$id]"}
+  if($values.Count){$desc+=" ("+($values -join ' x ')+")"}
+  if(!$desc){$desc='Unnamed'}
+  return ($desc -replace '[\x00-\x1f]',' ').Trim()
+}
 function Inspect-Ticket($caps,$doc,$recipe,$edit) {
   $result=[ordered]@{}
   $modified=$false
   $list=@()
+  $states=@{}
+  $actual=@{}
+  $blue=$recipe -eq 'blue'
+  $media=switch($recipe){'blue'{'^premiumphotopapersemigloss$'} 'index'{'^(plainpaper|plainpaperbrightwhitepaper|plain)$'} default{'^premiumpresentationpapermatte$'}}
   foreach($f in $caps.SelectNodes("/*/*[local-name()='Feature']")){
     $id=$f.GetAttribute('name')
     $key=KeyOf $id
     $title=KeyOf (Caption $f)
-    if($list.Count -lt 100){$list+=($id -replace '[^a-zA-Z0-9_.:-]','')}
+    $feature=@($doc.SelectNodes("/*/*[local-name()='Feature']")|Where-Object {$_.GetAttribute('name') -ceq $id})
+    $existing=@()
+    if($feature.Count -eq 1){$existing=@($feature[0].SelectNodes("./*[local-name()='Option']"))}
+    $items=@($f.SelectNodes("./*[local-name()='Option']"))
+    $now='not reported'
+    if($existing.Count -eq 1){
+      $now=Option-Label $existing[0]
+      $selected=@($items|Where-Object {$_.GetAttribute('name') -ceq $existing[0].GetAttribute('name')})
+      if($selected.Count -eq 1){$now=Option-Label $selected[0]}
+    }
+    $names=@($items|ForEach-Object {Option-Label $_})
+    $list+=("$id | current = $now | options = "+($names -join ', '))
     $kind=''
-    if($key -match '^(page|job|document)?(epson|ep)?(colorcontrols|colormode|colormanagementmode|coloradjustmentmode|colorcorrectionmode)$' -or $title -eq 'colormode'){$kind='Color'}
-    if($key -match '^(page|job|document)?(epson|ep)?thickpaper(andenvelopes?)?(mode)?$' -or $title -in @('thickpaper','thickpaperandenvelopes')){$kind='Thick'}
+    $targets=''
+    switch -Regex ($key){
+      '^pageoutputquality$' {$kind='Quality'; $targets='^high$'}
+      '^pageborderless$' {$kind='Borderless'; $targets='^(none|off|disabled)$'}
+      '^pageinputbin$' {$kind='Tray ID'; $targets='^rearpaperfeeder$'}
+      '^pagemediatype$' {$kind='Media ID'; $targets=$media}
+      '^(page|job|document)?(ep|epson)?(bidirectionalprinting|bidirectional|highspeedprinting)$' {$kind='Bidirectional';$targets='^(off|false|disable|disabled)$'}
+      '^(page|job|document)?(epson|ep)?(colorcontrols|colormode|colormanagementmode|coloradjustmentmode|colorcorrectionmode|colormanagement)$' {$kind='Color'}
+      '^(page|job|document)?(epson|ep)?thickpaper(andenvelopes?)?(mode)?$' {$kind='Thick'}
+    }
+    if($title -eq 'colormode'){$kind='Color'}
+    if($title -in @('thickpaper','thickpaperandenvelopes')){$kind='Thick'}
     if(!$kind){continue}
-    $targets=if($kind -eq 'Color'){
-      if($recipe -eq 'blue'){'^(epsonstandard|epsonstandardsrgb)$'}else{'^epsonvivid$'}
-    }elseif($recipe -eq 'blue'){'^(on|true|enabled|enable|thickpaperon)$'}else{'^(off|false|disabled|disable|thickpaperoff)$'}
-    $options=@($f.SelectNodes("./*[local-name()='Option']")|Where-Object {
+    if($kind -eq 'Color'){
+      $targets=if($blue){'^(epsonstandard|epsonstandardsrgb)$'}else{'^epsonvivid$'}
+    }
+    if($kind -eq 'Thick'){
+      $targets=if($blue){'^(on|true|enabled|enable|thickpaperon)$'}else{'^(off|false|disabled|disable|thickpaperoff)$'}
+    }
+    $options=@($items|Where-Object {
       (KeyOf $_.GetAttribute('name')) -match $targets -or (KeyOf (Caption $_)) -match $targets
     })
-    if($options.Count -ne 1){continue}
-    $feature=@($doc.SelectNodes("/*/*[local-name()='Feature']")|Where-Object {$_.GetAttribute('name') -ceq $id})
-    if($feature.Count -ne 1){continue}
-    $existing=@($feature[0].SelectNodes("./*[local-name()='Option']"))
-    if($existing.Count -ne 1){continue}
+    if($options.Count -ne 1 -or $existing.Count -ne 1){continue}
     $opt=$options[0].GetAttribute('name')
-    if(!$opt){continue}
+    if(!$opt -or !$existing[0].GetAttribute('name')){continue}
     if($opt.Contains(':')){
       $prefix=$opt.Split(':')[0]
       if(!$options[0].GetNamespaceOfPrefix($prefix) -or $options[0].GetNamespaceOfPrefix($prefix) -cne $existing[0].GetNamespaceOfPrefix($prefix)){continue}
     }
-    if($result.Contains($kind)){throw 'Ambiguous driver options'}
+    if($states.ContainsKey($kind)){throw 'Ambiguous driver options'}
     $match=$existing[0].GetAttribute('name') -ceq $opt
-    $result[$kind]=if($match){'matched'}else{'different'}
+    $states[$kind]=if($match){'matched'}else{'different'}
+    $actual[$kind]=$now
+    if($kind -in @('Color','Thick')){$result[$kind]=$states[$kind]}
     if($edit -and !$match -and !$existing[0].HasChildNodes -and $options[0].GetAttribute('constrained') -notmatch 'DeviceSettings|PrintTicket|AdminSettings'){
       $existing[0].SetAttribute('name',$opt)
       $modified=$true
     }
   }
+  $result.States=$states
+  $result.Actual=$actual
   $result.Features=$list
   $result.Modified=$modified
   return $result

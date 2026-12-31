@@ -4569,10 +4569,10 @@ index 0000000..5c816a9
 +}
 diff --git a/src/components/Header/Printer.tsx b/src/components/Header/Printer.tsx
 new file mode 100644
-index 0000000..17c74d8
+index 0000000..9016aa2
 --- /dev/null
 +++ b/src/components/Header/Printer.tsx
-@@ -0,0 +1,732 @@
+@@ -0,0 +1,832 @@
 +import {
 +  Button,
 +  Stack,
@@ -4625,10 +4625,45 @@ index 0000000..17c74d8
 +import { CapturePanel } from "../NativePrint";
 +
 +function Setup({ close }: { close: () => void }) {
-+  const { profiles, active, regular, foil } = useProfiles();
++  const { profiles, active, regular, foil, printer } = useProfiles();
 +  const { sortedSlots, isRendering } = useContext(ImagesContext);
 +  const store = useSettingsStore((s) => s.settings);
 +  const client = useQueryClient();
++  const order = [papers[2], papers[3], papers[4], papers[0]];
++  const [step, go] = useState(-1);
++  const [driverBusy, lock] = useState(false);
++  const wizard = step >= 0;
++  function advance(index: number) {
++    if (index >= order.length) {
++      go(-1);
++      say("Wizard finished. Saved presets are available in the paper list.");
++      return;
++    }
++    go(index);
++    const name = order[index];
++    select(name);
++    set(profiles[name] ?? factory(name));
++    scopeTo(false);
++    saveSheet(undefined);
++    say("");
++  }
++  function next(save: boolean) {
++    if (save) {
++      if (
++        !p.capture ||
++        !SettingsSchema.safeParse({ ...store, ...page }).success
++      ) {
++        say("Configure a valid paper profile first.");
++        return;
++      }
++      useProfiles.setState((state) => ({
++        profiles: { ...state.profiles, [paper]: p },
++      }));
++    }
++    if (!save && step === order.length - 1)
++      set(profiles[paper] ?? factory(paper));
++    advance(step + 1);
++  }
 +  const [paper, select] = useState<Paper>(active ?? papers[0]);
 +  const [p, set] = useState<Profile>(() => profiles[paper] ?? factory(paper));
 +  const [tab, show] = useState("Adjustments");
@@ -4789,7 +4824,7 @@ index 0000000..17c74d8
 +          <HStack wrap="wrap">
 +            <select
 +              aria-label="Paper profile"
-+              disabled={busy}
++              disabled={busy || wizard || driverBusy}
 +              value={paper}
 +              onChange={(e) => {
 +                const name = e.target.value;
@@ -4822,7 +4857,7 @@ index 0000000..17c74d8
 +            <Button
 +              size="sm"
 +              variant="outline"
-+              disabled={!copyName.trim() || busy}
++              disabled={!copyName.trim() || busy || driverBusy || wizard}
 +              onClick={duplicate}
 +            >
 +              Save as new
@@ -4859,6 +4894,7 @@ index 0000000..17c74d8
 +            {["Adjustments", "Calibration", "Layout", "Driver"].map((t) => (
 +              <Button
 +                key={t}
++                disabled={driverBusy || wizard}
 +                size="sm"
 +                variant={tab === t ? "solid" : "outline"}
 +                onClick={() => show(t)}
@@ -5181,11 +5217,30 @@ index 0000000..17c74d8
 +            )}
 +            {tab === "Driver" && (
 +              <>
-+                <Text>
-+                  Configure a per-job capture below. The separate Printing
-+                  preferences button edits Windows defaults. Reminder fields
-+                  alone do not control the driver.
-+                </Text>
++                {wizard ? (
++                  <Text fontWeight="bold">
++                    Paper setup · {step + 1} of 4 · {paper}
++                  </Text>
++                ) : (
++                  <Button
++                    size="xs"
++                    alignSelf="start"
++                    variant="outline"
++                    disabled={driverBusy}
++                    onClick={() => {
++                      if (
++                        p !== profiles[paper] &&
++                        !confirm(
++                          "Start with saved profiles? Unsaved edits in this draft will be discarded.",
++                        )
++                      )
++                        return;
++                      advance(0);
++                    }}
++                  >
++                    Set up four papers…
++                  </Button>
++                )}
 +                <Driver
 +                  size={
 +                    page.pageWidth + " × " + page.pageHeight + " " + page.unit
@@ -5196,46 +5251,57 @@ index 0000000..17c74d8
 +                  paper={paper}
 +                  profile={p}
 +                  changeProfile={change}
++                  onBusy={lock}
 +                />
-+                <label>
-+                  Color mode reminder{" "}
-+                  <select
-+                    value={p.colorMode}
-+                    onChange={(e) => change({ colorMode: e.target.value })}
-+                  >
-+                    {[
-+                      "Check driver",
-+                      "EPSON Standard",
-+                      "EPSON Vivid",
-+                      "No Color Adjustment",
-+                    ].map((m) => (
-+                      <option key={m}>{m}</option>
-+                    ))}
-+                  </select>
-+                </label>
-+                <Text fontSize="xs">
-+                  In Epson preferences choose More Options → Color Correction →
-+                  Custom → Advanced → Color Controls. Check the color mode there
-+                  before accepting the driver dialog.
-+                </Text>
-+                {(["feed", "media", "quality", "notes"] as const).map(
-+                  (k, i) => (
-+                    <label key={k}>
-+                      {
-+                        [
-+                          "Paper source",
-+                          "Media type",
-+                          "Print quality",
-+                          "Scaling, color management and other notes",
-+                        ][i]
-+                      }
-+                      <Input
-+                        value={p[k]}
-+                        onChange={(e) => change({ [k]: e.target.value })}
-+                      />
++                <details>
++                  <summary style={{ cursor: "pointer" }}>
++                    Advanced Settings · reminders
++                  </summary>
++                  <Stack gap="2">
++                    <Text fontSize="xs">
++                      These labels do not change the driver.
++                    </Text>
++                    <label>
++                      Color mode reminder{" "}
++                      <select
++                        value={p.colorMode}
++                        onChange={(e) => change({ colorMode: e.target.value })}
++                      >
++                        {[
++                          "Check driver",
++                          "EPSON Standard",
++                          "EPSON Vivid",
++                          "No Color Adjustment",
++                        ].map((m) => (
++                          <option key={m}>{m}</option>
++                        ))}
++                      </select>
 +                    </label>
-+                  ),
-+                )}
++                    <Text fontSize="xs">
++                      In Epson preferences choose More Options → Color
++                      Correction → Custom → Advanced → Color Controls. Check the
++                      color mode there before accepting the driver dialog.
++                    </Text>
++                    {(["feed", "media", "quality", "notes"] as const).map(
++                      (k, i) => (
++                        <label key={k}>
++                          {
++                            [
++                              "Paper source",
++                              "Media type",
++                              "Print quality",
++                              "Scaling, color management and other notes",
++                            ][i]
++                          }
++                          <Input
++                            value={p[k]}
++                            onChange={(e) => change({ [k]: e.target.value })}
++                          />
++                        </label>
++                      ),
++                    )}
++                  </Stack>
++                </details>
 +              </>
 +            )}
 +          </Stack>
@@ -5248,30 +5314,64 @@ index 0000000..17c74d8
 +              {status}
 +            </Text>
 +          )}
-+          <HStack wrap="wrap" justify="space-between">
-+            <Button
-+              size="sm"
-+              variant="ghost"
-+              disabled={!active || busy || isRendering}
-+              onClick={() => {
-+                useProfiles.setState({ active: null });
-+                close();
-+              }}
-+            >
-+              Turn off adjustments
-+            </Button>
-+            <Button
-+              size="sm"
-+              variant="outline"
-+              disabled={busy}
-+              onClick={() => change(factory(paper))}
-+            >
-+              Reset draft
-+            </Button>
-+            <Button disabled={busy || isRendering} onClick={apply}>
-+              Save and apply
-+            </Button>
-+          </HStack>
++          {wizard ? (
++            <HStack wrap="wrap">
++              <Button
++                variant="ghost"
++                disabled={driverBusy}
++                onClick={() => {
++                  go(-1);
++                  set(profiles[paper] ?? factory(paper));
++                  say("Earlier saved steps are kept.");
++                }}
++              >
++                Exit wizard
++              </Button>
++              <Button
++                variant="outline"
++                disabled={driverBusy}
++                onClick={() => next(false)}
++              >
++                Skip
++              </Button>
++              <Button
++                disabled={
++                  !p.capture || p.capture.Name !== printer || driverBusy
++                }
++                onClick={() => next(true)}
++              >
++                {step === 3 ? "Save and finish" : "Save and next"}
++              </Button>
++            </HStack>
++          ) : (
++            <HStack wrap="wrap" justify="space-between">
++              <Button
++                size="sm"
++                variant="ghost"
++                disabled={!active || busy || isRendering}
++                onClick={() => {
++                  useProfiles.setState({ active: null });
++                  close();
++                }}
++              >
++                Turn off adjustments
++              </Button>
++              <Button
++                size="sm"
++                variant="outline"
++                disabled={busy || driverBusy}
++                onClick={() => change(factory(paper))}
++              >
++                Reset draft
++              </Button>
++              <Button
++                disabled={busy || isRendering || driverBusy}
++                onClick={apply}
++              >
++                Save and apply
++              </Button>
++            </HStack>
++          )}
 +        </Stack>
 +      </DialogFooter>
 +    </>
@@ -6895,7 +6995,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..6c3a1b2 100644
+index 5484f0b..3b1bcb2 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -6937,7 +7037,7 @@ index 5484f0b..6c3a1b2 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 3.5 · Updates"}
++            : "Foil 3.6 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -7302,10 +7402,10 @@ index e34fe24..860548b 100644
  
 diff --git a/src/components/NativePrint.tsx b/src/components/NativePrint.tsx
 new file mode 100644
-index 0000000..65eaa08
+index 0000000..e34906c
 --- /dev/null
 +++ b/src/components/NativePrint.tsx
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,488 @@
 +import { Button, HStack, Stack, Text } from "@chakra-ui/react";
 +import { useEffect, useRef, useState } from "react";
 +
@@ -7339,13 +7439,75 @@ index 0000000..65eaa08
 +          ? "EPSON Standard · Thick Paper on"
 +          : "EPSON Vivid · Thick Paper off"}
 +      </Text>
-+      {unknown.length ? (
-+        <Text color="orange.fg">
-+          {unknown.map(([k, s]) => k + " — " + s).join(" · ")}. Review these in
-+          Epson before printing.
++      {check.Learned && (
++        <Text fontWeight="bold">
++          Learned settings · {check.Changes?.join(" · ")}
 +        </Text>
-+      ) : (
-+        <Text>Driver confirmed the requested fields.</Text>
++      )}
++      {check.Note && <Text>{check.Note}</Text>}
++      <details open={unknown.some(([, state]) => state === "different")}>
++        <summary style={{ cursor: "pointer" }}>
++          {Object.keys(check.Checks).length - unknown.length} matched ·{" "}
++          {unknown.filter(([, state]) => state === "different").length}{" "}
++          different ·{" "}
++          {unknown.filter(([, state]) => state === "unverified").length}{" "}
++          unverified
++        </summary>
++        <table
++          style={{
++            width: "100%",
++            textAlign: "left",
++            tableLayout: "fixed",
++            overflowWrap: "anywhere",
++          }}
++        >
++          <thead>
++            <tr>
++              <th>Setting</th>
++              <th>Requested</th>
++              <th>Reported</th>
++              <th>Result</th>
++            </tr>
++          </thead>
++          <tbody>
++            {Object.entries(check.Checks).map(([key, status]) => (
++              <tr key={key}>
++                <td>
++                  {key === "Tray ID"
++                    ? "Paper source"
++                    : key === "Media ID"
++                      ? "Media type"
++                      : key}
++                </td>
++                <td>{check.Targets?.[key] || "—"}</td>
++                <td>{check.Actual?.[key] || "Unknown"}</td>
++                <td>
++                  <Text
++                    color={
++                      status === "matched"
++                        ? "green.fg"
++                        : status === "different"
++                          ? "red.fg"
++                          : "yellow.fg"
++                    }
++                  >
++                    {status === "matched"
++                      ? "✓"
++                      : status === "different"
++                        ? "✕"
++                        : "?"}{" "}
++                    {status}
++                  </Text>
++                </td>
++              </tr>
++            ))}
++          </tbody>
++        </table>
++      </details>
++      {unknown.length > 0 && (
++        <Text>
++          Review differences and unknowns before printing. Use a one-page test.
++        </Text>
 +      )}
 +      <details>
 +        <summary style={{ cursor: "pointer" }}>Driver diagnostics</summary>
@@ -7451,10 +7613,12 @@ index 0000000..65eaa08
 +  paper,
 +  profile,
 +  changeProfile,
++  onBusy,
 +}: {
 +  paper: string;
 +  profile: Profile;
 +  changeProfile: (p: Partial<Profile>) => void;
++  onBusy: (b: boolean) => void;
 +}) {
 +  const { printer, profiles } = useProfiles();
 +  const { capture } = profile;
@@ -7465,10 +7629,11 @@ index 0000000..65eaa08
 +    [note, say] = useState("");
 +  const [diagnostic, show] = useState<Comparison>();
 +  async function edit(
-+    kind: "manual" | "seed" | "copy" | "auto" | "diagnose" = "manual",
++    kind: "manual" | "seed" | "copy" | "auto" | "diagnose" | "learn" = "manual",
 +  ) {
 +    if (!printer) return;
 +    wait(true);
++    onBusy(true);
 +    say("");
 +    try {
 +      show(undefined);
@@ -7487,8 +7652,10 @@ index 0000000..65eaa08
 +        copy?.capture ??
 +          (capture?.Name === printer ? capture : { Name: printer, Token: "" }),
 +        !copy,
-+        kind === "seed" || kind === "auto" ? stock?.recipe : undefined,
-+        kind === "auto" ? "auto" : undefined,
++        kind === "seed" || kind === "auto" || kind === "learn"
++          ? stock?.recipe
++          : undefined,
++        kind === "learn" ? "learn" : kind === "auto" ? "auto" : undefined,
 +      );
 +      if (useProfiles.getState().printer !== printer)
 +        throw Error("Printer changed. Try again.");
@@ -7518,7 +7685,9 @@ index 0000000..65eaa08
 +          capture: copy?.capture ?? { Name: result.Name, Token: result.Token },
 +        });
 +        say(
-+          (copy ? "Copied. " : "Captured. ") +
++          (copy ? "Copied. " : kind === "learn" ? "Learned. " : "Captured. ") +
++            (result.Check?.Note || "") +
++            " " +
 +            "Verify the reminders against the driver. Select Save and apply to keep this setup.",
 +        );
 +      } else {
@@ -7529,105 +7698,98 @@ index 0000000..65eaa08
 +      say(message(e));
 +    } finally {
 +      wait(false);
++      onBusy(false);
 +    }
 +  }
 +  return (
 +    <Stack gap="2" borderWidth="1px" p="3" borderRadius="md">
-+      <Text fontWeight="bold">Native Windows printing</Text>
-+      <Text fontSize="sm">
-+        Choose your Epson preset in the driver, then OK. Use one copy, 100%,
-+        single-sided and borderless off. This capture belongs to this PC and
-+        Windows account.
-+      </Text>
 +      {stock && (
-+        <Stack gap="1" fontSize="sm">
++        <>
 +          <Text fontWeight="bold">
-+            ET-8550 starting settings · {stock.form} portrait
++            {stock.form} portrait · {stock.options.media}
 +          </Text>
-+          <Text>
-+            {stock.options.feed} · {stock.options.media} · High ·{" "}
-+            {stock.options.colorMode}
++          <Text fontSize="sm">
++            Rear Paper Feeder · High · {stock.options.colorMode} · Bidirectional
++            off · Thick Paper {stock.recipe === "blue" ? "on" : "off"}
 +          </Text>
-+          <Text>{stock.tip}</Text>
-+          <Text>
-+            Setup requests supported fields and updates the sheet size and
-+            reminders. Check feed, media, quality, color mode and borderless in
-+            Epson before clicking OK. Your color edits and offsets stay in
-+            place.
++          <Text fontSize="xs">
++            If Epson opens, wait for the assistant, review the settings and
++            click OK. For a global-only Thick Paper checkbox, use Maintenance →
++            Extended Settings and restore it after printing.
 +          </Text>
-+          <Text>
-+            Auto setup checks Windows for job settings. If Epson opens, let the
-+            assistant finish, review the controls and click OK. Global
-+            preferences stay unchanged. Thick Paper target is{" "}
-+            {stock.recipe === "blue" ? "on" : "off"}.
-+          </Text>
-+          <HStack wrap="wrap">
-+            <Button
-+              size="sm"
-+              disabled={busy || !printer}
-+              onClick={() => void edit("auto")}
-+            >
-+              Auto setup
-+            </Button>
-+            <Button
-+              size="sm"
-+              variant="outline"
-+              disabled={busy || !printer}
-+              onClick={() => void edit("diagnose")}
-+            >
-+              Check driver
-+            </Button>
-+          </HStack>
-+          {busy && <Text role="status">Checking the driver…</Text>}
-+          {diagnostic && diagnostic.Name === printer && (
-+            <Stack borderWidth="1px" p="2">
-+              <Text fontSize="xs">Driver check · {diagnostic.Driver}</Text>
-+              <Verification value={diagnostic} />
-+            </Stack>
-+          )}
-+          <HStack wrap="wrap">
-+            <Button
-+              size="sm"
-+              disabled={!printer || busy}
-+              onClick={() => void edit("seed")}
-+            >
-+              Use recommended settings…
-+            </Button>
-+            {source && (
-+              <Button
-+                size="sm"
-+                variant="outline"
-+                disabled={busy}
-+                onClick={() => void edit("copy")}
-+              >
-+                Copy driver from {source.other}
-+              </Button>
-+            )}
-+          </HStack>
-+        </Stack>
++        </>
 +      )}
 +      <HStack wrap="wrap">
++        {stock && (
++          <Button
++            size="sm"
++            disabled={!printer || busy}
++            onClick={() => void edit("auto")}
++          >
++            Auto Configure
++          </Button>
++        )}
 +        <Button
 +          size="sm"
++          variant="outline"
 +          disabled={!printer || busy}
-+          onClick={() => void edit()}
++          onClick={() => void edit(stock ? "learn" : "manual")}
 +        >
-+          {busy ? "Waiting for Windows…" : "Configure Epson driver…"}
++          {stock ? "Learn settings…" : "Configure driver…"}
 +        </Button>
++        {stock && (
++          <Button
++            size="sm"
++            variant="outline"
++            disabled={!printer || busy}
++            onClick={() => void edit("diagnose")}
++          >
++            Diagnostics
++          </Button>
++        )}
 +        {capture && (
 +          <Button
-+            variant="outline"
-+            size="sm"
++            size="xs"
++            variant="ghost"
 +            disabled={busy}
 +            onClick={() => {
 +              change();
 +              say("");
++              show(undefined);
 +            }}
 +          >
 +            Unlink
 +          </Button>
 +        )}
 +      </HStack>
++      {source && (
++        <Button
++          alignSelf="start"
++          size="xs"
++          variant="outline"
++          disabled={busy}
++          onClick={() => void edit("copy")}
++        >
++          Copy driver from {source.other}
++        </Button>
++      )}
++      {stock && (
++        <Text fontSize="xs">
++          Learn settings opens your current job settings for manual edits.
++          Confirm with OK to compare and capture them for this PC. Saving keeps
++          each paper’s artwork adjustments.
++        </Text>
++      )}
++      {busy && <Text role="status">Checking the Epson driver…</Text>}
++      {diagnostic && diagnostic.Name === printer && (
++        <Stack borderWidth="1px" p="2">
++          <Text fontSize="xs">
++            {diagnostic.Token ? "Capture review" : "Windows defaults"} ·{" "}
++            {diagnostic.Driver}
++          </Text>
++          <Verification value={diagnostic} />
++        </Stack>
++      )}
 +      {capture && <Saved key={capture.Token.slice(-44)} capture={capture} />}
 +      {note && (
 +        <Text fontSize="sm" role="status">
@@ -10578,7 +10740,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..46daf67
+index 0000000..96689f0
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -11024,7 +11186,7 @@ index 0000000..46daf67
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 3.5</small>
++            Print My Proxy<small>FOIL EDITION 3.6</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -11138,7 +11300,7 @@ index 0000000..46daf67
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 3.5</b>
++                      <b>Foil Edition 3.6</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -15745,10 +15907,10 @@ index 0000000..7de1c0b
 +}
 diff --git a/src/utils/native-print.test.ts b/src/utils/native-print.test.ts
 new file mode 100644
-index 0000000..645be30
+index 0000000..c8e2e1c
 --- /dev/null
 +++ b/src/utils/native-print.test.ts
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,119 @@
 +import { it, expect } from "vitest";
 +
 +import { batches, rasterScale, driverSummary } from "./native-print";
@@ -15841,12 +16003,39 @@ index 0000000..645be30
 +  expect(result).toContain("EPSON Standard");
 +  expect(result).not.toMatch(/secret|private name/);
 +});
++it("includes named printer options, readback and learned changes in diagnostics", () => {
++  const details = driverSummary({
++    Name: "pc",
++    Token: "do-not-copy",
++    Driver: "Epson",
++    Warning: "",
++    Normalized: false,
++    PrivateDifferent: true,
++    Current: {},
++    Saved: {},
++    Check: {
++      Recipe: "matte",
++      Note: "",
++      Checks: { Quality: "different" },
++      Actual: { Quality: "Standard" },
++      Targets: { Quality: "High" },
++      Features: [
++        "psk:PageOutputQuality | current = Standard | options = Standard, High",
++      ],
++      Changes: ["Quality Medium → High"],
++    },
++  });
++  expect(details).toContain("requested = High | reported = Standard");
++  expect(details).toContain("options = Standard, High");
++  expect(details).toContain("Quality Medium → High");
++  expect(details).not.toContain("do-not-copy");
++});
 diff --git a/src/utils/native-print.ts b/src/utils/native-print.ts
 new file mode 100644
-index 0000000..a0f33d0
+index 0000000..d593f44
 --- /dev/null
 +++ b/src/utils/native-print.ts
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,219 @@
 +import { accountHeaders } from "./account";
 +import type { Proof } from "./pdf-output/print";
 +import { selectedPaper } from "./print-profile";
@@ -15858,6 +16047,10 @@ index 0000000..a0f33d0
 +    Recipe: string;
 +    Note: string;
 +    Features?: string[];
++    Actual?: Record<string, string>;
++    Targets?: Record<string, string>;
++    Learned?: boolean;
++    Changes?: string[];
 +  } | null;
 +  Driver: string;
 +  Saved: Record<string, string>;
@@ -15909,7 +16102,7 @@ index 0000000..a0f33d0
 +  capture: Capture,
 +  edit: boolean,
 +  Recipe?: string,
-+  Action?: "auto" | "diagnose",
++  Action?: "auto" | "diagnose" | "learn",
 +) {
 +  const response = await send(
 +    Action === "diagnose" ? "diagnose" : edit ? "capture" : "compare",
@@ -16044,7 +16237,17 @@ index 0000000..a0f33d0
 +  return [
 +    v.Driver,
 +    target,
-+    ...Object.entries(c.Checks).map(([k, value]) => k + " — " + value),
++    ...Object.entries(c.Checks).map(
++      ([k, value]) =>
++        k +
++        " — " +
++        value +
++        " | requested = " +
++        (c.Targets?.[k] || "—") +
++        " | reported = " +
++        (c.Actual?.[k] || "unknown"),
++    ),
++    ...(c.Changes ?? []),
 +    c.Note,
 +    "Windows features",
 +    ...(c.Features?.length ? c.Features : ["No named features returned"]),

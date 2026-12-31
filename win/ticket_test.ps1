@@ -26,3 +26,9 @@ if($env:OS -eq 'Windows_NT'){
  $check=Read-XmlStream $stream
  if(!$check.DocumentElement){throw 'XML load failed'}
 }
+$mock=[xml]'<root xmlns:psk="urn:print"><Feature name="psk:PageOutputQuality"><Option name="psk:Normal"/><Option name="psk:High"/></Feature><Feature name="psk:PageBorderless"><Option name="psk:Borderless"/><Option name="psk:None"/></Feature><Feature name="psk:PageColorManagement"><Option name="psk:Driver"/></Feature></root>'
+$active=[xml]'<root xmlns:psk="urn:print"><Feature name="psk:PageOutputQuality"><Option name="psk:Normal"/></Feature><Feature name="psk:PageBorderless"><Option name="psk:Borderless"/></Feature><Feature name="psk:PageColorManagement"><Option name="psk:Driver"/></Feature></root>'
+$r=Inspect-Ticket $mock $active 'matte' $true
+if($r.Color -or !$r.Modified -or $r.States.Quality -ne 'different' -or $r.Features[0] -notmatch 'psk:Normal, psk:High'){throw 'Quality lookup'}
+$r=Inspect-Ticket $mock $active 'matte' $false
+if($r.States.Quality -ne 'matched' -or $r.States.Borderless -ne 'matched'){throw 'Quality readback'}
