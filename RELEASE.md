@@ -1,10 +1,10 @@
-## Foil Edition 3.2 · Paper presets and color calibration
+## Foil Edition 3.3 · Native Windows printing
 
-Open Print Studio → Calibration or Settings → ET-8550 printer profiles.
+Set up each paper once in Print Studio → Calibration → Driver. Select the printer, click Configure Epson driver…, choose the Epson settings and confirm with OK. Save and apply links this configuration to the paper. The separate Printing preferences button edits Windows defaults.
 
-- Start with Astrobrights 110 lb Index, Canon double-sided matte, Koala 250 GSM or Crowned. Edit a preset or enter a unique name and choose Save as new. Save and apply activates the selected preset. Turn off adjustments before deleting an active custom preset.
-- The Driver tab remembers a preferred Windows printer and opens its Printing preferences. Set the actual Epson mode and select or create Epson presets there. The media, feed, quality and color mode in the app are reminders. They do not change Windows defaults. Confirm the printer and settings in the final print dialog.
-- The preview flags scale, two-sided printing, common paper mismatches and borderless form names when Windows reports them. Driver-specific settings may be hidden. Use Actual size (100%) and disable borderless expansion.
-- Compare Original and Adjusted side by side. Adjust brightness, contrast, saturation, vibrance, shadows, black point, gamma, warmth and sharpening. Use Only this artwork for a correction shared by matching copies in this paper preset. The source artwork stays unchanged.
-- Under Calibration, select a card and save the nine-sample PDF. A is the original, B–C change saturation, D–F change vibrance and G–I lift shadows. Print at 100%, check the 50 mm line and compare dry samples. Choose a letter to replace the current adjustments, then Save and apply.
-- Regular and foil profiles remain independent copies. Choose Follow editor under Foils → Print profiles to use the active preset. Printer backups include the new presets and artwork adjustments.
+- For EPSON Vivid, use More Options → Color Correction → Custom → Advanced → Color Controls inside the driver. Choose your paper size and feed, single-sided, one copy, 100% scale and borderless off. Color mode reminder is only a label.
+- Open Print / PDF → Print preview. Load the indicated stock. Direct print buttons immediately submit to the captured printer. Print test sends only the first page of that finish. Regular and foil batches have separate buttons so you can switch paper. A new batch includes its first page even if you printed a test.
+- To use different paper presets, copy a configured preset to each finish in Foils → Print profiles. These are independent copies. Recopy after changing the capture, or select Follow editor.
+- Compare public settings with Windows defaults before printing. Driver-private fields are preserved as a block. The app cannot read back the Vivid label. Check a test print. If Windows rejects a capture or the printer or driver changes, unlink and capture again.
+- Captures are protected by Windows for this user on this PC. They are omitted from portable backups. Native printing rasterizes the generated PDF up to 600 dpi, preserves the page size and clips to printable margins. The standard dialog and Save PDF remain available and use their own settings.
+- A queued job does not confirm a physical print. Stopping cannot recall sheets already printed. Check the Windows queue before retrying.

@@ -4569,10 +4569,10 @@ index 0000000..5c816a9
 +}
 diff --git a/src/components/Header/Printer.tsx b/src/components/Header/Printer.tsx
 new file mode 100644
-index 0000000..7b7ce72
+index 0000000..91d7c55
 --- /dev/null
 +++ b/src/components/Header/Printer.tsx
-@@ -0,0 +1,725 @@
+@@ -0,0 +1,730 @@
 +import {
 +  Button,
 +  Stack,
@@ -4622,6 +4622,7 @@ index 0000000..7b7ce72
 +import { useLaunch } from "@/utils/workspace";
 +
 +import { Driver } from "../Driver";
++import { CapturePanel } from "../NativePrint";
 +
 +function Setup({ close }: { close: () => void }) {
 +  const { profiles, active, regular, foil } = useProfiles();
@@ -5181,14 +5182,18 @@ index 0000000..7b7ce72
 +            {tab === "Driver" && (
 +              <>
 +                <Text>
-+                  Match these reminders in the Epson print dialog. Saving a
-+                  profile does not change Windows driver settings. Verify media
-+                  compatibility with your paper supplier.
++                  Configure a per-job capture below. The separate Printing
++                  preferences button edits Windows defaults. Reminder fields
++                  alone do not control the driver.
 +                </Text>
 +                <Driver
 +                  size={
 +                    page.pageWidth + " × " + page.pageHeight + " " + page.unit
 +                  }
++                />
++                <CapturePanel
++                  capture={p.capture}
++                  change={(capture) => change({ capture })}
 +                />
 +                <label>
 +                  Color mode reminder{" "}
@@ -6888,7 +6893,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..25eb993 100644
+index 5484f0b..be9a5c9 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -6930,7 +6935,7 @@ index 5484f0b..25eb993 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 3.2 · Updates"}
++            : "Foil 3.3 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -7293,6 +7298,268 @@ index e34fe24..860548b 100644
      return null;
    }
  
+diff --git a/src/components/NativePrint.tsx b/src/components/NativePrint.tsx
+new file mode 100644
+index 0000000..b7f6b34
+--- /dev/null
++++ b/src/components/NativePrint.tsx
+@@ -0,0 +1,256 @@
++import { Button, HStack, Stack, Text } from "@chakra-ui/react";
++import { useEffect, useRef, useState } from "react";
++
++import {
++  configure,
++  message,
++  nativePrint,
++  type Batch,
++  type Capture,
++  type Comparison,
++} from "@/utils/native-print";
++import type { Proof } from "@/utils/pdf-output/print";
++import { useProfiles } from "@/utils/print-profile";
++
++function Compare({ value: v }: { value: Comparison }) {
++  const keys = Array.from(
++    new Set([...Object.keys(v.Saved), ...Object.keys(v.Current)]),
++  );
++  return (
++    <Stack fontSize="xs" gap="1">
++      <Text fontWeight="bold">
++        {v.Name} · {v.Driver}
++      </Text>
++      {v.Warning && (
++        <Text role="alert" color="orange.fg">
++          {v.Warning}
++        </Text>
++      )}
++      {v.Normalized && (
++        <Text role="alert" color="orange.fg">
++          The driver changed private options during validation. Reopen and
++          verify your color mode before printing.
++        </Text>
++      )}
++      <details>
++        <summary style={{ cursor: "pointer" }}>
++          Compare saved settings with Windows defaults
++        </summary>
++        <table style={{ width: "100%", textAlign: "left" }}>
++          <thead>
++            <tr>
++              <th>Setting</th>
++              <th>Preset</th>
++              <th>Windows</th>
++            </tr>
++          </thead>
++          <tbody>
++            {keys.map((key) => (
++              <tr
++                key={key}
++                style={{
++                  fontWeight: v.Saved[key] !== v.Current[key] ? 700 : 400,
++                }}
++              >
++                <td>{key}</td>
++                <td>{v.Saved[key] ?? "—"}</td>
++                <td>{v.Current[key] ?? "—"}</td>
++              </tr>
++            ))}
++          </tbody>
++        </table>
++        <Text>
++          Private driver options {v.PrivateDifferent ? "differ from" : "match"}{" "}
++          Windows defaults. Verify EPSON Vivid inside the Epson dialog.
++        </Text>
++      </details>
++    </Stack>
++  );
++}
++
++function Saved({ capture }: { capture: Capture }) {
++  const [data, set] = useState<Comparison>(),
++    [note, say] = useState("Checking driver…");
++  useEffect(() => {
++    let stopped = false;
++    void configure(capture, false)
++      .then((d) => {
++        if (!stopped) set(d);
++      })
++      .catch((e: unknown) => {
++        if (!stopped) say(message(e));
++      });
++    return () => {
++      stopped = true;
++    };
++  }, [capture]);
++  return data ? (
++    <Compare value={data} />
++  ) : (
++    <Text fontSize="xs" role="status">
++      {note}
++    </Text>
++  );
++}
++
++export function CapturePanel({
++  capture,
++  change,
++}: {
++  capture?: Capture;
++  change: (c?: Capture) => void;
++}) {
++  const printer = useProfiles((s) => s.printer);
++  const [busy, wait] = useState(false),
++    [note, say] = useState("");
++  async function edit() {
++    if (!printer) return;
++    wait(true);
++    say("");
++    try {
++      const result = await configure(
++        capture?.Name === printer ? capture : { Name: printer, Token: "" },
++        true,
++      );
++      change({ Name: result.Name, Token: result.Token });
++      say("Captured. Select Save and apply to keep these driver settings.");
++    } catch (e) {
++      say(message(e));
++    } finally {
++      wait(false);
++    }
++  }
++  return (
++    <Stack gap="2" borderWidth="1px" p="3" borderRadius="md">
++      <Text fontWeight="bold">Native Windows printing</Text>
++      <Text fontSize="sm">
++        Choose your Epson preset in the driver, then OK. Use one copy, 100%,
++        single-sided and borderless off. This capture belongs to this PC and
++        Windows account.
++      </Text>
++      <HStack wrap="wrap">
++        <Button
++          size="sm"
++          disabled={!printer || busy}
++          onClick={() => void edit()}
++        >
++          {busy ? "Waiting for Windows…" : "Configure Epson driver…"}
++        </Button>
++        {capture && (
++          <Button
++            variant="outline"
++            size="sm"
++            disabled={busy}
++            onClick={() => {
++              change();
++              say("");
++            }}
++          >
++            Unlink
++          </Button>
++        )}
++      </HStack>
++      {capture && <Saved key={capture.Token.slice(-44)} capture={capture} />}
++      {note && (
++        <Text fontSize="sm" role="status">
++          {note}
++        </Text>
++      )}
++    </Stack>
++  );
++}
++
++export function NativePrint({
++  proof,
++  busy,
++  onBusy,
++}: {
++  proof: Proof;
++  busy: boolean;
++  onBusy: (b: boolean) => void;
++}) {
++  const [status, say] = useState("");
++  const controller = useRef<AbortController | null>(null);
++  async function print(batch: Batch, test: boolean) {
++    if (controller.current) return;
++    const abort = new AbortController();
++    controller.current = abort;
++    onBusy(true);
++    try {
++      await nativePrint(proof, batch, test, say, abort.signal);
++    } catch (e) {
++      say(
++        (abort.signal.aborted ? "Stopped." : message(e)) +
++          " Check the Windows queue before retrying.",
++      );
++    } finally {
++      controller.current = null;
++      onBusy(false);
++    }
++  }
++  if (!proof.batches?.some((b) => b.capture))
++    return (
++      <Text fontSize="sm">
++        For direct printing, link a paper preset in Calibration → Driver and
++        rebuild the preview.
++      </Text>
++    );
++  return (
++    <Stack gap="2">
++      {proof.batches.map((b) => (
++        <Stack
++          key={String(b.foil)}
++          gap="1"
++          p="2"
++          borderWidth="1px"
++          borderRadius="md"
++        >
++          <HStack wrap="wrap">
++            <Text fontSize="sm" fontWeight="bold">
++              {b.foil ? "Foil" : "Regular"} · {b.paper}
++            </Text>
++            {b.capture ? (
++              <>
++                <Button
++                  size="xs"
++                  disabled={busy}
++                  onClick={() => void print(b, true)}
++                >
++                  Print test · page {b.pages[0]}
++                </Button>
++                {b.pages.length > 1 && (
++                  <Button
++                    size="xs"
++                    disabled={busy}
++                    onClick={() => void print(b, false)}
++                  >
++                    Print {b.pages.length} {b.foil ? "foil" : "regular"} pages
++                  </Button>
++                )}
++              </>
++            ) : (
++              <Text fontSize="xs">
++                No driver linked. Use the standard dialog for these pages.
++              </Text>
++            )}
++          </HStack>
++          {b.capture && <Saved capture={b.capture} />}
++        </Stack>
++      ))}
++      <Text fontSize="xs">
++        Direct buttons send immediately to the linked printer. Load the matching
++        stock before each batch. The standard dialog uses its own settings.
++      </Text>
++      {status && (
++        <Text role="status" fontSize="sm">
++          {status}
++        </Text>
++      )}
++      {busy && (
++        <Button size="xs" onClick={() => controller.current?.abort()}>
++          Stop after current operation
++        </Button>
++      )}
++    </Stack>
++  );
++}
 diff --git a/src/components/Organizer.tsx b/src/components/Organizer.tsx
 new file mode 100644
 index 0000000..80694db
@@ -9615,10 +9882,10 @@ index 32e3332..e130ee1 100644
      flexDirection="column"
 diff --git a/src/components/PrintProof.tsx b/src/components/PrintProof.tsx
 new file mode 100644
-index 0000000..ced334e
+index 0000000..c075488
 --- /dev/null
 +++ b/src/components/PrintProof.tsx
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,163 @@
 +import { Button, Text } from "@chakra-ui/react";
 +import { useEffect, useState, useRef } from "react";
 +import { createPortal } from "react-dom";
@@ -9628,6 +9895,7 @@ index 0000000..ced334e
 +import { selectedPaper } from "@/utils/print-profile";
 +
 +import { Driver } from "./Driver";
++import { NativePrint } from "./NativePrint";
 +
 +export function showPrintProof(proof: Proof) {
 +  window.dispatchEvent(
@@ -9649,6 +9917,7 @@ index 0000000..ced334e
 +    : null;
 +}
 +function PrintProof({ proof, close }: { proof: Proof; close: () => void }) {
++  const [busy, onBusy] = useState(false);
 +  const view = useRef<HTMLDialogElement>(null);
 +  useEffect(() => {
 +    const el = view.current;
@@ -9678,7 +9947,10 @@ index 0000000..ced334e
 +    <dialog
 +      ref={view}
 +      aria-label="Print preview"
-+      onCancel={close}
++      onCancel={(e) => {
++        e.preventDefault();
++        if (!busy) close();
++      }}
 +      style={{
 +        background: "var(--chakra-colors-bg)",
 +        color: "var(--chakra-colors-fg)",
@@ -9710,7 +9982,13 @@ index 0000000..ced334e
 +          with borderless and Fit turned off. Check a cut card before printing
 +          the rest.
 +        </Text>
-+        <Driver size={proof.size} />
++        <NativePrint proof={proof} busy={busy} onBusy={onBusy} />
++        <details>
++          <summary style={{ cursor: "pointer" }}>
++            Windows defaults and printer selection
++          </summary>
++          <Driver size={proof.size} />
++        </details>
 +        {proof.finishes?.map((f) => {
 +          const chosen = selectedPaper(f);
 +          if (!chosen) return null;
@@ -9741,8 +10019,9 @@ index 0000000..ced334e
 +          />
 +        ) : (
 +          <Text flex="1">
-+            The built-in PDF viewer is unavailable. Select Save PDF, then open
-+            the file in Acrobat and print at Actual size.
++            The built-in PDF viewer is unavailable. Direct printing still works
++            with a linked preset. Alternatively, select Save PDF and open the
++            file in Acrobat and print at Actual size.
 +          </Text>
 +        )}
 +        <Text fontSize="sm" role="status">
@@ -9751,7 +10030,7 @@ index 0000000..ced334e
 +            : "If the preview is blank, save the PDF and open it in Acrobat. Printing does not change your inventory."}
 +        </Text>
 +        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-+          <Button variant="outline" onClick={close}>
++          <Button disabled={busy} variant="outline" onClick={close}>
 +            Close
 +          </Button>
 +          <Button
@@ -9761,8 +10040,8 @@ index 0000000..ced334e
 +            Save PDF
 +          </Button>
 +          {viewer && (
-+            <Button disabled={!ready} onClick={print}>
-+              Print…
++            <Button disabled={!ready || busy} onClick={print}>
++              Standard print dialog…
 +            </Button>
 +          )}
 +        </div>
@@ -10127,7 +10406,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..6ae0d30
+index 0000000..37eb8e4
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -10573,7 +10852,7 @@ index 0000000..6ae0d30
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 3.2</small>
++            Print My Proxy<small>FOIL EDITION 3.3</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -10687,7 +10966,7 @@ index 0000000..6ae0d30
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 3.2</b>
++                      <b>Foil Edition 3.3</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -12262,7 +12541,7 @@ index 0000000..dee9963
 +  return { paste, submit, busy, cancel };
 +}
 diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
-index 101ddfe..e727483 100644
+index 101ddfe..08585f3 100644
 --- a/src/hooks/useGeneratePdf.ts
 +++ b/src/hooks/useGeneratePdf.ts
 @@ -19,13 +19,17 @@ import {
@@ -12448,7 +12727,7 @@ index 101ddfe..e727483 100644
 +              pdfName,
 +              numberOfPages,
 +              pageWidth + " × " + pageHeight + " " + settings.unit,
-+              Array.from(new Set(pages.map((page) => !!page.isFoil))),
++              pages.map((page) => !!page.isFoil),
 +            )
 +          : createPdfSink(pdfName);
          sink = pdfSink;
@@ -15292,6 +15571,239 @@ index 0000000..7de1c0b
 +        a.name.localeCompare(b.name, undefined, { numeric: true }),
 +    );
 +}
+diff --git a/src/utils/native-print.test.ts b/src/utils/native-print.test.ts
+new file mode 100644
+index 0000000..bb8dc08
+--- /dev/null
++++ b/src/utils/native-print.test.ts
+@@ -0,0 +1,46 @@
++import { it, expect } from "vitest";
++
++import { batches, rasterScale } from "./native-print";
++import { factory, useProfiles } from "./print-profile";
++import { printerSchema } from "./transfer/portable";
++
++it("separates finishes by actual page and snapshots the profile on preview", () => {
++  const old = useProfiles.getState();
++  try {
++    const regular = {
++      ...factory("Test Print"),
++      capture: { Name: "Epson", Token: "a" },
++    };
++    const foil = {
++      ...factory("Crowned Holographic"),
++      capture: { Name: "Epson", Token: "b" },
++    };
++    const state = {
++      profiles: { Matte: regular },
++      active: "Matte",
++      foil: { paper: "Crowned Holographic", profile: foil },
++    };
++    useProfiles.setState(state);
++    const jobs = batches([false, true, true, false]);
++    useProfiles.setState({ active: null, foil: null });
++    expect(jobs.map((j) => [j.pages, j.capture?.Token])).toEqual([
++      [[1, 4], "a"],
++      [[2, 3], "b"],
++    ]);
++    expect(batches([true])[0].capture).toBeUndefined();
++    expect(printerSchema.parse(state).profiles.Matte).not.toHaveProperty(
++      "capture",
++    );
++    expect(printerSchema.parse(state).foil?.profile).not.toHaveProperty(
++      "capture",
++    );
++  } finally {
++    useProfiles.setState(old, true);
++  }
++});
++it("renders letter at 600 dpi and bounds larger sheets", () => {
++  expect(rasterScale(612, 792) * 72).toBeCloseTo(600);
++  const factor = rasterScale(936, 1368);
++  expect(936 * 1368 * factor * factor).toBeLessThan(36000000);
++  expect(() => rasterScale(0, 792)).toThrow();
++});
+diff --git a/src/utils/native-print.ts b/src/utils/native-print.ts
+new file mode 100644
+index 0000000..f3f8bad
+--- /dev/null
++++ b/src/utils/native-print.ts
+@@ -0,0 +1,175 @@
++import { accountHeaders } from "./account";
++import type { Proof } from "./pdf-output/print";
++import { selectedPaper } from "./print-profile";
++
++export type Capture = { Name: string; Token: string };
++export type Comparison = Capture & {
++  Driver: string;
++  Saved: Record<string, string>;
++  Current: Record<string, string>;
++  Warning: string;
++  PrivateDifferent: boolean;
++  Normalized: boolean;
++};
++export type Batch = {
++  foil: boolean;
++  pages: number[];
++  paper: string;
++  capture?: Capture;
++};
++
++export function batches(flags: boolean[]): Batch[] {
++  const pages = new Map<boolean, number[]>();
++  flags.forEach((flag, i) => {
++    const group = pages.get(flag) ?? [];
++    group.push(i + 1);
++    pages.set(flag, group);
++  });
++  return Array.from(pages, ([foil, indices]) => {
++    const selected = selectedPaper(foil);
++    return {
++      foil,
++      pages: indices,
++      paper: selected?.paper ?? "Editor",
++      capture: selected?.profile.capture,
++    };
++  });
++}
++
++async function send(
++  action: string,
++  body: string | Blob,
++  headers: Record<string, string> = {},
++) {
++  const res = await fetch("/native/job/" + action, {
++    method: "POST",
++    headers: { ...accountHeaders(), ...headers },
++    body,
++  });
++  if (!res.ok)
++    throw Error((await res.text()).trim() || "Windows printing unavailable.");
++  return res;
++}
++export async function configure(capture: Capture, edit: boolean) {
++  const response = await send(
++    edit ? "capture" : "compare",
++    JSON.stringify(capture),
++  );
++  return (await response.json()) as Comparison;
++}
++export function rasterScale(w: number, h: number) {
++  if (!(w >= 36 && h >= 36 && w <= 14400 && h <= 14400))
++    throw Error("Invalid page dimensions.");
++  return Math.min(
++    600 / 72,
++    Math.sqrt(35000000 / (w * h)),
++    16000 / Math.max(w, h),
++  );
++}
++export function message(e: unknown) {
++  return e instanceof Error ? e.message : "Windows printing failed.";
++}
++export async function nativePrint(
++  proof: Proof,
++  batch: Batch,
++  test: boolean,
++  progress: (s: string) => void,
++  signal: AbortSignal,
++) {
++  const capture = batch.capture;
++  if (!capture) throw Error("Configure your driver in Calibration first.");
++  const pages = test ? batch.pages.slice(0, 1) : batch.pages;
++  if (!pages.length) throw Error("No pages selected.");
++  progress("Preparing " + batch.paper + "…");
++  const { loadPdfjs } = await import("./pdf-import/extract-pdf-images");
++  const pdfjs = await loadPdfjs();
++  const task = pdfjs.getDocument({
++    data: new Uint8Array(await proof.file.arrayBuffer()),
++  });
++  let job = "";
++  try {
++    const pdf = await task.promise;
++    if (pdf.numPages !== proof.count)
++      throw Error("Page count changed. Rebuild preview.");
++    const first = await pdf.getPage(pages[0]);
++    const { width, height } = first.getViewport({ scale: 1 });
++    const scale = rasterScale(width, height);
++    for (const n of pages) {
++      signal.throwIfAborted();
++      const size = (await pdf.getPage(n)).getViewport({ scale: 1 });
++      if (
++        Math.abs(size.width - width) > 0.1 ||
++        Math.abs(size.height - height) > 0.1
++      )
++        throw Error("Mixed page sizes. Print separately.");
++    }
++    for (const [i, n] of pages.entries()) {
++      signal.throwIfAborted();
++      progress(
++        "Preparing page " +
++          (i + 1) +
++          " of " +
++          pages.length +
++          " · " +
++          Math.round(scale * 72) +
++          " dpi",
++      );
++      const page = await pdf.getPage(n);
++      const viewport = page.getViewport({ scale });
++      const canvas = document.createElement("canvas");
++      canvas.width = Math.round(viewport.width);
++      canvas.height = Math.round(viewport.height);
++      await page.render({
++        canvas,
++        viewport,
++        background: "white",
++        intent: "print",
++      }).promise;
++      const image = await new Promise<Blob>((resolve, reject) =>
++        canvas.toBlob(
++          (blob) =>
++            blob
++              ? resolve(blob)
++              : reject(Error("Not enough memory to print. Use Save PDF.")),
++          "image/png",
++        ),
++      );
++      canvas.width = canvas.height = 0;
++      page.cleanup();
++      signal.throwIfAborted();
++      if (!job) {
++        const r = await send(
++          "start",
++          JSON.stringify({
++            ...capture,
++            Width: width,
++            Height: height,
++            Pages: pages.length,
++          }),
++        );
++        job = (await r.json()) as string;
++      }
++      signal.throwIfAborted();
++      progress(
++        "Sending page " +
++          (i + 1) +
++          " of " +
++          pages.length +
++          " to " +
++          capture.Name,
++      );
++      await send("page", image, { "X-Job": job, "X-Page": String(i + 1) });
++    }
++    job = "";
++    progress(
++      "Sent " +
++        pages.length +
++        " page(s) to " +
++        capture.Name +
++        ". Check the physical sheets before marking printed.",
++    );
++  } finally {
++    if (job) await send("cancel", "", { "X-Job": job }).catch(() => undefined);
++    await task.destroy();
++  }
++}
 diff --git a/src/utils/paper32.test.ts b/src/utils/paper32.test.ts
 new file mode 100644
 index 0000000..ecabbf1
@@ -15507,10 +16019,11 @@ index 773968b..11329b3 100644
    close(): Promise<void>;
 diff --git a/src/utils/pdf-output/print.ts b/src/utils/pdf-output/print.ts
 new file mode 100644
-index 0000000..4d41d8e
+index 0000000..8fb8c5c
 --- /dev/null
 +++ b/src/utils/pdf-output/print.ts
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,73 @@
++import { batches, type Batch } from "../native-print";
 +import { createStreamingPdfSink } from "./stream-sink";
 +import type { PdfSink } from "./types";
 +
@@ -15519,6 +16032,7 @@ index 0000000..4d41d8e
 +  name: string;
 +  count: number;
 +  size: string;
++  batches?: Batch[];
 +  finishes?: boolean[];
 +  test: boolean;
 +};
@@ -15529,8 +16043,9 @@ index 0000000..4d41d8e
 +  name: string,
 +  count: number,
 +  size: string,
-+  finishes?: boolean[],
++  flags?: boolean[],
 +): PdfSink {
++  const grouped = flags ? batches(flags) : undefined;
 +  const chunks: Blob[] = [];
 +  let stopped = false;
 +  function close() {
@@ -15542,7 +16057,8 @@ index 0000000..4d41d8e
 +      file,
 +      name: request.test ? "test-" + name : name,
 +      count,
-+      finishes,
++      finishes: grouped?.map((b) => b.foil),
++      batches: grouped,
 +      size,
 +      test: request.test,
 +    });
@@ -16301,10 +16817,10 @@ index 0000000..376b436
 +});
 diff --git a/src/utils/print-profile.ts b/src/utils/print-profile.ts
 new file mode 100644
-index 0000000..623abcd
+index 0000000..2c307a4
 --- /dev/null
 +++ b/src/utils/print-profile.ts
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,241 @@
 +import { create } from "zustand";
 +import { persist } from "zustand/middleware";
 +
@@ -16381,7 +16897,9 @@ index 0000000..623abcd
 +    notes: "100% / Actual size · Borderless off · Auto duplex off",
 +  };
 +}
-+export type Profile = ReturnType<typeof factory>;
++export type Profile = ReturnType<typeof factory> & {
++  capture?: import("./native-print").Capture;
++};
 +export type FinishProfile = { paper: Paper; profile: Profile };
 +type Store = {
 +  rules?: import("./finishes").Rules;

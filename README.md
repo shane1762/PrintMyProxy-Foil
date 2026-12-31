@@ -1,10 +1,21 @@
-# Print My Proxy · Foil Edition 3.2
+# Print My Proxy · Foil Edition 3.3
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Foil Edition 3.3 · Native Windows printing
+
+Set up each paper once in Print Studio → Calibration → Driver. Select the printer, click Configure Epson driver…, choose the Epson settings and confirm with OK. Save and apply links this configuration to the paper. The separate Printing preferences button edits Windows defaults.
+
+- For EPSON Vivid, use More Options → Color Correction → Custom → Advanced → Color Controls inside the driver. Choose your paper size and feed, single-sided, one copy, 100% scale and borderless off. Color mode reminder is only a label.
+- Open Print / PDF → Print preview. Load the indicated stock. Direct print buttons immediately submit to the captured printer. Print test sends only the first page of that finish. Regular and foil batches have separate buttons so you can switch paper. A new batch includes its first page even if you printed a test.
+- To use different paper presets, copy a configured preset to each finish in Foils → Print profiles. These are independent copies. Recopy after changing the capture, or select Follow editor.
+- Compare public settings with Windows defaults before printing. Driver-private fields are preserved as a block. The app cannot read back the Vivid label. Check a test print. If Windows rejects a capture or the printer or driver changes, unlink and capture again.
+- Captures are protected by Windows for this user on this PC. They are omitted from portable backups. Native printing rasterizes the generated PDF up to 600 dpi, preserves the page size and clips to printable margins. The standard dialog and Save PDF remain available and use their own settings.
+- A queued job does not confirm a physical print. Stopping cannot recall sheets already printed. Check the Windows queue before retrying.
 
 ## Foil Edition 3.2 · Paper presets and color calibration
 
@@ -178,7 +189,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 3.2 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 3.3 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 

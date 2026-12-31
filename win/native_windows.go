@@ -1,0 +1,232 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"golang.org/x/sys/windows"
+	"image"
+	"math"
+	"runtime"
+	"slices"
+	"unsafe"
+)
+
+func init() { loadDriver = configureJob; startDriver = startGDI }
+func protect(data []byte, seal bool) ([]byte, error) {
+	if len(data) == 0 {
+		return nil, errors.New("Missing driver settings.")
+	}
+	in := windows.DataBlob{Size: uint32(len(data)), Data: &data[0]}
+	var out windows.DataBlob
+	var err error
+	if seal {
+		err = windows.CryptProtectData(&in, nil, nil, 0, nil, 1, &out)
+	} else {
+		err = windows.CryptUnprotectData(&in, nil, nil, 0, nil, 1, &out)
+	}
+	if err != nil {
+		return nil, errors.New("Capture settings again on this PC.")
+	}
+	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
+	plain := unsafe.Slice(out.Data, out.Size)
+	defer clear(plain)
+	return bytes.Clone(plain), nil
+}
+func driverID(h uintptr) (string, uint64, error) {
+	// DRIVER_INFO_6W on Windows x64.
+	type info6 struct {
+		Version                                                                        uint32
+		Name, Env, Path, Data, Config, Help, Dependencies, Monitor, Datatype, Previous *uint16
+		Date                                                                           windows.Filetime
+		DriverVersion                                                                  uint64
+		Manufacturer, URL, Hardware, Provider                                          *uint16
+	}
+	proc := spool.NewProc("GetPrinterDriverW")
+	var needed uint32
+	proc.Call(h, 0, 6, 0, 0, uintptr(unsafe.Pointer(&needed)))
+	if needed < uint32(unsafe.Sizeof(info6{})) || needed > 1<<22 {
+		return "", 0, errors.New("Cannot identify the installed printer driver.")
+	}
+	buf := make([]byte, needed)
+	ok, _, err := proc.Call(h, 0, 6, uintptr(unsafe.Pointer(&buf[0])), uintptr(needed), uintptr(unsafe.Pointer(&needed)))
+	if ok == 0 {
+		return "", 0, err
+	}
+	i := (*info6)(unsafe.Pointer(&buf[0]))
+	name := windows.UTF16PtrToString(i.Name)
+	version := i.DriverVersion
+	runtime.KeepAlive(buf)
+	return name, version, nil
+}
+func configureJob(q setup, prompt bool) (statusReport, binding, error) {
+	var report statusReport
+	var saved binding
+	fail := func(s string) (statusReport, binding, error) { return report, binding{}, errors.New(s) }
+	installed, e := listPrinters()
+	if e != nil || !slices.Contains(installed, q.Name) {
+		return fail("Saved printer unavailable. Select an installed printer.")
+	}
+	name, e := windows.UTF16PtrFromString(q.Name)
+	if e != nil {
+		return fail("Invalid printer.")
+	}
+	var h uintptr
+	ok, _, _ := spool.NewProc("OpenPrinterW").Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&h)), 0)
+	if ok == 0 {
+		return fail("Cannot open the selected printer.")
+	}
+	defer spool.NewProc("ClosePrinter").Call(h)
+	driver, ver, e := driverID(h)
+	if e != nil {
+		return fail("Cannot verify driver version. Use the standard print dialog.")
+	}
+	report.Name = q.Name
+	report.Driver = fmt.Sprintf("%s %d.%d.%d.%d", driver, ver>>48, (ver>>32)&65535, (ver>>16)&65535, ver&65535)
+	proc := spool.NewProc("DocumentPropertiesW")
+	n, _, _ := proc.Call(0, h, uintptr(unsafe.Pointer(name)), 0, 0, 0)
+	if n < 166 || n > 1<<22 {
+		return fail("Unsupported driver settings size.")
+	}
+	current := make([]byte, n)
+	code, _, _ := proc.Call(0, h, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&current[0])), 0, 2)
+	if code != 1 || !modeOK(current) {
+		return fail("Unable to read Windows preferences.")
+	}
+	report.Current = modeInfo(current)
+	if q.Token != "" {
+		enc, e := base64.StdEncoding.DecodeString(q.Token)
+		if e != nil {
+			return fail("Invalid capture.")
+		}
+		raw, e := protect(enc, false)
+		if e != nil {
+			return fail(e.Error())
+		}
+		defer clear(raw)
+		if json.Unmarshal(raw, &saved) != nil || saved.Name != q.Name || saved.Driver != driver || saved.Version != ver || len(saved.Mode) != len(current) || !modeOK(saved.Mode) || !bytes.Equal(saved.Mode[:72], current[:72]) {
+			return fail("Printer or driver changed. Unlink and capture again.")
+		}
+	} else if prompt {
+		saved = binding{q.Name, driver, ver, current}
+	} else {
+		return fail("No driver settings saved.")
+	}
+	out := make([]byte, n)
+	flags := uintptr(10)
+	owner := uintptr(0)
+	if prompt {
+		flags |= 4
+		owner = printOwner
+	}
+	code, _, _ = proc.Call(owner, h, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&out[0])), uintptr(unsafe.Pointer(&saved.Mode[0])), flags)
+	if code == 2 {
+		return fail("Cancelled. Previous settings kept.")
+	}
+	if code != 1 || !modeOK(out) {
+		return fail("Driver rejected the preset. Capture again.")
+	}
+	if prompt {
+		saved.Mode = out
+		raw, _ := json.Marshal(saved)
+		defer clear(raw)
+		enc, e := protect(raw, true)
+		if e != nil {
+			return fail(e.Error())
+		}
+		report.Token = base64.StdEncoding.EncodeToString(enc)
+	}
+	report.Saved = modeInfo(saved.Mode)
+	report.Warning = incompatible(report.Saved)
+	report.PrivateDifferent = !bytes.Equal(extra(current), extra(saved.Mode))
+	report.Normalized = !bytes.Equal(extra(out), extra(saved.Mode))
+	if !prompt {
+		validated := modeInfo(out)
+		for k, v := range report.Saved {
+			if validated[k] != v {
+				report.Warning = "Driver changed " + k + ". Reconfigure this preset."
+				break
+			}
+		}
+		if msg := incompatible(validated); msg != "" {
+			report.Warning = msg
+		}
+	}
+	// Send the exact driver-produced capture, including its opaque vendor bytes.
+	return report, saved, nil
+}
+
+var gdi = windows.NewLazySystemDLL("gdi32.dll")
+
+type gdiJob struct {
+	dc         uintptr
+	w, h, x, y int
+}
+
+func startGDI(b binding, q setup) (printerJob, error) {
+	driver, _ := windows.UTF16PtrFromString("WINSPOOL")
+	name, _ := windows.UTF16PtrFromString(b.Name)
+	dc, _, _ := gdi.NewProc("CreateDCW").Call(uintptr(unsafe.Pointer(driver)), uintptr(unsafe.Pointer(name)), 0, uintptr(unsafe.Pointer(&b.Mode[0])))
+	if dc == 0 {
+		return nil, errors.New("Windows rejected the saved printer settings.")
+	}
+	success := false
+	defer func() {
+		if !success {
+			gdi.NewProc("DeleteDC").Call(dc)
+		}
+	}()
+	caps := func(id uintptr) int { v, _, _ := gdi.NewProc("GetDeviceCaps").Call(dc, id); return int(int32(v)) }
+	dx, dy := caps(88), caps(90)
+	if dx <= 0 || dy <= 0 || !matches(q, float64(caps(110))*72/float64(dx), float64(caps(111))*72/float64(dy)) {
+		return nil, errors.New("Paper size or orientation mismatch. Match the preset to the PDF before printing.")
+	}
+	job := &gdiJob{dc, int(math.Round(q.Width * float64(dx) / 72)), int(math.Round(q.Height * float64(dy) / 72)), caps(112), caps(113)}
+	type docInfo struct {
+		Size               int32
+		Name, Output, Type *uint16
+		Flags              uint32
+	}
+	var doc docInfo
+	doc.Size = int32(unsafe.Sizeof(doc))
+	doc.Name, _ = windows.UTF16PtrFromString("Print My Proxy - " + fmt.Sprint(q.Pages) + " page(s)")
+	v, _, _ := gdi.NewProc("StartDocW").Call(dc, uintptr(unsafe.Pointer(&doc)))
+	if int32(v) <= 0 {
+		return nil, errors.New("Windows could not start this job.")
+	}
+	success = true
+	return job, nil
+}
+func (j *gdiJob) Page(p *image.RGBA) error {
+	w, h := p.Bounds().Dx(), p.Bounds().Dy()
+	for i := 0; i < len(p.Pix); i += 4 {
+		p.Pix[i], p.Pix[i+2] = p.Pix[i+2], p.Pix[i]
+	}
+	header := [10]uint32{40, uint32(w), uint32(-h), 32<<16 | 1, 0, uint32(len(p.Pix))}
+	v, _, _ := gdi.NewProc("StartPage").Call(j.dc)
+	if int32(v) <= 0 {
+		return errors.New("Could not start page.")
+	}
+	gdi.NewProc("SetStretchBltMode").Call(j.dc, 4)
+	gdi.NewProc("SetBrushOrgEx").Call(j.dc, 0, 0, 0)
+	v, _, _ = gdi.NewProc("StretchDIBits").Call(j.dc, uintptr(-j.x), uintptr(-j.y), uintptr(j.w), uintptr(j.h), 0, 0, uintptr(w), uintptr(h), uintptr(unsafe.Pointer(&p.Pix[0])), uintptr(unsafe.Pointer(&header[0])), 0, 0x00CC0020)
+	if int32(v) <= 0 {
+		return errors.New("Printer failed to render the page.")
+	}
+	v, _, _ = gdi.NewProc("EndPage").Call(j.dc)
+	if int32(v) <= 0 {
+		return errors.New("Windows could not spool the page.")
+	}
+	return nil
+}
+func (j *gdiJob) Finish() error {
+	v, _, _ := gdi.NewProc("EndDoc").Call(j.dc)
+	if int32(v) <= 0 {
+		return errors.New("Check the printer queue before retrying.")
+	}
+	gdi.NewProc("DeleteDC").Call(j.dc)
+	return nil
+}
+func (j *gdiJob) Abort() { gdi.NewProc("AbortDoc").Call(j.dc); gdi.NewProc("DeleteDC").Call(j.dc) }
