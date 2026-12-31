@@ -78,6 +78,8 @@ func handler() http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		switch {
+		case r.URL.Path == "/native/printers":
+			printerRoute(w, r)
 		case strings.HasPrefix(r.URL.Path, "/native/account/"):
 			accountRoute(w, r)
 		case strings.HasPrefix(r.URL.Path, "/native/archidekt/"):

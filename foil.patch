@@ -250,6 +250,137 @@ index fd0cf75..d67c26e 100644
                      }
                    >
                      Submit
+diff --git a/src/components/Driver.tsx b/src/components/Driver.tsx
+new file mode 100644
+index 0000000..fa188f7
+--- /dev/null
++++ b/src/components/Driver.tsx
+@@ -0,0 +1,125 @@
++import { Button, HStack, Stack, Text } from "@chakra-ui/react";
++import { useEffect, useState } from "react";
++
++import { driver, warnings, type DriverInfo } from "@/utils/driver";
++import { useProfiles } from "@/utils/print-profile";
++
++export function Driver({ size }: { size: string }) {
++  const name = useProfiles((s) => s.printer ?? "");
++  const [info, set] = useState<DriverInfo>(),
++    [status, say] = useState(""),
++    [opening, busy] = useState(false),
++    [version, reload] = useState(0);
++  useEffect(() => {
++    const controller = new AbortController();
++    void driver("", false, controller.signal)
++      .then(async (list) => {
++        if (controller.signal.aborted) return;
++        const chosen =
++          name ||
++          list.Names.find((n) => /ET[ -]?8550/i.test(n)) ||
++          list.Names[0];
++        if (!name && chosen) {
++          useProfiles.setState({ printer: chosen });
++          return;
++        }
++        if (!chosen || !list.Names.includes(chosen)) {
++          set(list);
++          say("Select an installed Windows printer.");
++          return;
++        }
++        const result = await driver(chosen, false, controller.signal);
++        if (!controller.signal.aborted) {
++          set(result);
++          say("");
++        }
++      })
++      .catch(() => {
++        if (!controller.signal.aborted)
++          say(
++            "Windows preferences unavailable. Check the printer in the print dialog.",
++          );
++      });
++    return () => controller.abort();
++  }, [name, version]);
++  async function open() {
++    busy(true);
++    say("Opening Windows printing preferences…");
++    try {
++      set(await driver(name, true));
++      say("Review the final job settings in the print dialog.");
++    } catch {
++      say(
++        "Unable to open preferences. Use Windows Settings → Printers & scanners.",
++      );
++    } finally {
++      busy(false);
++    }
++  }
++  return (
++    <Stack gap="1">
++      <HStack wrap="wrap">
++        <select
++          aria-label="Preferred Windows printer"
++          style={{
++            maxWidth: "100%",
++            padding: 5,
++            border: "1px solid #8888",
++            borderRadius: 6,
++          }}
++          disabled={opening}
++          value={name}
++          onChange={(e) => {
++            set(undefined);
++            useProfiles.setState({ printer: e.target.value });
++          }}
++        >
++          {!info?.Names.includes(name) && (
++            <option value={name}>{name || "Windows printer"}</option>
++          )}
++          {info?.Names.map((n) => (
++            <option key={n}>{n}</option>
++          ))}
++        </select>
++        <Button
++          size="xs"
++          variant="outline"
++          disabled={opening || !info?.Names.includes(name)}
++          onClick={() => void open()}
++        >
++          Printing preferences…
++        </Button>
++        <Button
++          size="xs"
++          variant="ghost"
++          disabled={opening}
++          onClick={() => reload((v) => v + 1)}
++        >
++          Refresh
++        </Button>
++      </HStack>
++      {status && (
++        <Text role="status" fontSize="xs">
++          {status}
++        </Text>
++      )}
++      {info &&
++        warnings(info.Defaults, size).map((m) => (
++          <Text
++            key={m}
++            role="alert"
++            color="orange.fg"
++            fontSize="sm"
++            fontWeight="bold"
++          >
++            {m}
++          </Text>
++        ))}
++      <Text fontSize="xs">
++        Preferences affect Windows defaults. Confirm the same printer, 100%
++        scale and borderless off in the final dialog. Private driver settings
++        may be hidden.
++      </Text>
++    </Stack>
++  );
++}
 diff --git a/src/components/Empty.tsx b/src/components/Empty.tsx
 index f14587c..7122b13 100644
 --- a/src/components/Empty.tsx
@@ -2216,7 +2347,7 @@ index 0000000..81e4fa8
 +}
 diff --git a/src/components/Header/Foils.tsx b/src/components/Header/Foils.tsx
 new file mode 100644
-index 0000000..9a75db4
+index 0000000..e4920f9
 --- /dev/null
 +++ b/src/components/Header/Foils.tsx
 @@ -0,0 +1,708 @@
@@ -2266,12 +2397,12 @@ index 0000000..9a75db4
 +  finishTone,
 +  controls,
 +  papers,
++  paperNames,
 +  layout,
 +  neutral,
 +  factory,
 +  grid,
 +  type Profile,
-+  type Paper,
 +} from "@/utils/print-profile";
 +import { progressEvents } from "@/utils/progress-events";
 +import { useLaunch } from "@/utils/workspace";
@@ -2597,7 +2728,7 @@ index 0000000..9a75db4
 +  const selected = p[kind],
 +    paper = selected?.paper ?? p.active ?? papers[0];
 +  const profile = selected?.profile ??
-+    (p.active && p.profiles[p.active]) ?? {
++    (p.active ? p.profiles[p.active] : undefined) ?? {
 +      ...factory(paper),
 +      page: layout(settings),
 +      tone: neutral,
@@ -2662,12 +2793,12 @@ index 0000000..9a75db4
 +              aria-label="Copy paper profile"
 +              value={selected?.paper ?? ""}
 +              onChange={(e) => {
-+                const name = e.target.value as Paper;
++                const name = e.target.value;
 +                change(name ? (p.profiles[name] ?? factory(name)) : null, name);
 +              }}
 +            >
 +              <option value="">Follow editor</option>
-+              {papers.map((n) => (
++              {paperNames(p.profiles).map((n) => (
 +                <option key={n}>{n}</option>
 +              ))}
 +            </select>
@@ -4438,10 +4569,10 @@ index 0000000..5c816a9
 +}
 diff --git a/src/components/Header/Printer.tsx b/src/components/Header/Printer.tsx
 new file mode 100644
-index 0000000..bbdc054
+index 0000000..7b7ce72
 --- /dev/null
 +++ b/src/components/Header/Printer.tsx
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,725 @@
 +import {
 +  Button,
 +  Stack,
@@ -4479,6 +4610,10 @@ index 0000000..bbdc054
 +  factory,
 +  controls,
 +  papers,
++  paperNames,
++  artworkKey,
++  validName,
++  type Comparison,
 +  neutral,
 +  grid,
 +  type Paper,
@@ -4486,8 +4621,10 @@ index 0000000..bbdc054
 +} from "@/utils/print-profile";
 +import { useLaunch } from "@/utils/workspace";
 +
++import { Driver } from "../Driver";
++
 +function Setup({ close }: { close: () => void }) {
-+  const { profiles, active } = useProfiles();
++  const { profiles, active, regular, foil } = useProfiles();
 +  const { sortedSlots, isRendering } = useContext(ImagesContext);
 +  const store = useSettingsStore((s) => s.settings);
 +  const client = useQueryClient();
@@ -4497,12 +4634,41 @@ index 0000000..bbdc054
 +  const [status, say] = useState("");
 +  const [id, choose] = useState("");
 +  const [source, load] = useState<HTMLCanvasElement>();
-+  const [detail, mode] = useState(false);
++  const [detail, mode] = useState<Comparison>("vivid");
++  const [copyName, rename] = useState("");
++  const [scope, scopeTo] = useState(false);
++  const original = useRef<HTMLCanvasElement>(null);
 +  const [busy, wait] = useState(false);
 +  const [sheet, saveSheet] = useState<ReturnType<typeof grid>>();
 +  const preview = useRef<HTMLCanvasElement>(null);
 +  const card = sortedSlots.find((s) => s.id === id)?.front;
-+  const { page, tone } = p;
++  const { page } = p;
++  const key = card ? artworkKey(card) : "";
++  const single = !!key && scope;
++  const tone = single ? (p.cards[key] ?? p.tone) : p.tone;
++  function setTone(value: typeof neutral) {
++    if (single) change({ cards: { ...p.cards, [key]: value } });
++    else change({ tone: value });
++  }
++  function duplicate() {
++    const name = copyName.trim();
++    if (
++      !validName(name) ||
++      paperNames(profiles).some((n) => n.toLowerCase() === name.toLowerCase())
++    ) {
++      say("Enter a unique name up to 60 characters.");
++      return;
++    }
++    if (!SettingsSchema.safeParse({ ...store, ...page }).success) {
++      say("Check layout before saving.");
++      return;
++    }
++    useProfiles.setState({ profiles: { ...profiles, [name]: p } });
++    select(name);
++    rename("");
++    say("Saved a copy. Choose Save and apply to activate it.");
++  }
++
 +  const change = (next: Partial<Profile>) => {
 +    set({ ...p, ...next });
 +    say("");
@@ -4544,6 +4710,12 @@ index 0000000..bbdc054
 +    const timeout = setTimeout(() => {
 +      const c = preview.current;
 +      if (!c) return;
++      const before = original.current;
++      if (before) {
++        before.width = source.width;
++        before.height = source.height;
++        before.getContext("2d")!.drawImage(source, 0, 0);
++      }
 +      const result = renderTone(source, tone);
 +      c.width = result.width;
 +      c.height = result.height;
@@ -4573,7 +4745,7 @@ index 0000000..bbdc054
 +    wait(true);
 +    say("");
 +    try {
-+      await calibrationPdf(source, p, paper, detail);
++      await calibrationPdf(source, { ...p, tone }, paper, detail);
 +      saveSheet(grid(tone, detail));
 +    } catch (e) {
 +      say(e instanceof Error ? e.message : "Could not save calibration PDF.");
@@ -4619,14 +4791,15 @@ index 0000000..bbdc054
 +              disabled={busy}
 +              value={paper}
 +              onChange={(e) => {
-+                const name = e.target.value as Paper;
++                const name = e.target.value;
 +                select(name);
 +                set(profiles[name] ?? factory(name));
++                scopeTo(false);
 +                say("");
 +                saveSheet(undefined);
 +              }}
 +            >
-+              {papers.map((n) => (
++              {paperNames(profiles).map((n) => (
 +                <option key={n}>{n}</option>
 +              ))}
 +            </select>
@@ -4636,6 +4809,51 @@ index 0000000..bbdc054
 +              {profiles[paper] ? "Saved" : "Starting settings"}
 +            </Text>
 +          </HStack>
++          <HStack wrap="wrap">
++            <Input
++              width="195px"
++              placeholder="New preset name"
++              aria-label="New preset name"
++              value={copyName}
++              maxLength={60}
++              onChange={(e) => rename(e.target.value)}
++            />
++            <Button
++              size="sm"
++              variant="outline"
++              disabled={!copyName.trim() || busy}
++              onClick={duplicate}
++            >
++              Save as new
++            </Button>
++            {!papers.some((n) => n === paper) && (
++              <Button
++                size="sm"
++                variant="ghost"
++                disabled={busy || active === paper}
++                onClick={() => {
++                  if (!confirm("Delete " + paper + "?")) return;
++                  const left = { ...profiles };
++                  delete left[paper];
++                  useProfiles.setState({ profiles: left });
++                  const name = active ?? papers[0];
++                  select(name);
++                  set(left[name] ?? factory(name));
++                  saveSheet(undefined);
++                  say("");
++                }}
++              >
++                Delete
++              </Button>
++            )}
++          </HStack>
++          {(regular || foil) && (
++            <Text color="orange.fg" fontSize="xs">
++              Separate {regular && "regular "}
++              {foil && "foil "}settings override this preset. Choose Follow
++              editor in Foils to use this preset for those sheets.
++            </Text>
++          )}
 +          <HStack wrap="wrap">
 +            {["Adjustments", "Calibration", "Layout", "Driver"].map((t) => (
 +              <Button
@@ -4656,12 +4874,13 @@ index 0000000..bbdc054
 +            {(tab === "Adjustments" || tab === "Calibration") && (
 +              <>
 +                <label>
-+                  Preview image　
++                  Preview image{" "}
 +                  <select
 +                    style={{ maxWidth: "65%" }}
 +                    value={id}
 +                    onChange={(e) => {
 +                      choose(e.target.value);
++                      scopeTo(false);
 +                      say("");
 +                      saveSheet(undefined);
 +                    }}
@@ -4677,25 +4896,97 @@ index 0000000..bbdc054
 +                    )}
 +                  </select>
 +                </label>
++                {key && (
++                  <HStack wrap="wrap">
++                    <Button
++                      size="xs"
++                      variant={single ? "outline" : "solid"}
++                      onClick={() => {
++                        scopeTo(false);
++                        saveSheet(undefined);
++                      }}
++                    >
++                      Whole paper preset
++                    </Button>
++                    <Button
++                      size="xs"
++                      variant={single ? "solid" : "outline"}
++                      onClick={() => {
++                        scopeTo(true);
++                        saveSheet(undefined);
++                      }}
++                    >
++                      Only this artwork
++                    </Button>
++                    {p.cards[key] && (
++                      <Button
++                        size="xs"
++                        variant="ghost"
++                        onClick={() => {
++                          const cards = { ...p.cards };
++                          delete cards[key];
++                          change({ cards });
++                          scopeTo(false);
++                        }}
++                      >
++                        Remove artwork override
++                      </Button>
++                    )}
++                    <Text fontSize="xs">
++                      {single
++                        ? "Applies to all matching copies of this art in this preset."
++                        : p.cards[key]
++                          ? "An artwork override takes priority on export. Select Only this artwork to see it."
++                          : "Editing the paper defaults."}
++                    </Text>
++                  </HStack>
++                )}
 +                <SimpleGrid columns={{ base: 1, md: 2 }} gap="6">
 +                  <Stack align="center" bg="bg.muted" p="3" rounded="lg">
-+                    <canvas
-+                      ref={preview}
-+                      style={{
-+                        height: 310,
-+                        maxWidth: "100%",
-+                        objectFit: "contain",
-+                        visibility: source ? "visible" : "hidden",
-+                      }}
-+                    />
++                    <HStack width="full" gap="2">
++                      <Stack flex="1" minW="0" align="center">
++                        <Text fontSize="xs">Original</Text>
++                        <canvas
++                          ref={original}
++                          style={{
++                            maxWidth: "100%",
++                            height: 240,
++                            objectFit: "contain",
++                            visibility: source ? "visible" : "hidden",
++                          }}
++                        />
++                      </Stack>
++                      <Stack flex="1" minW="0" align="center">
++                        <Text fontSize="xs">Adjusted</Text>
++                        <canvas
++                          ref={preview}
++                          style={{
++                            height: 240,
++                            maxWidth: "100%",
++                            objectFit: "contain",
++                            visibility: source ? "visible" : "hidden",
++                          }}
++                        />
++                      </Stack>
++                    </HStack>
 +                    <Text fontSize="xs">{label(tone)}</Text>
++                    <Text fontSize="xs">
++                      {Object.keys(p.cards).length} artwork overrides · Preview
++                      excludes driver color corrections.
++                    </Text>
 +                  </Stack>
 +                  {tab === "Adjustments" ? (
 +                    <Stack gap="3">
 +                      {controls.map((k) => (
 +                        <Stack gap="1" key={k}>
 +                          <HStack justify="space-between">
-+                            <Text textTransform="capitalize">{k}</Text>
++                            <Text textTransform="capitalize">
++                              {k === "shadows"
++                                ? "Shadow recovery"
++                                : k === "blackPoint"
++                                  ? "Black point"
++                                  : k}
++                            </Text>
 +                            <Text>{tone[k]}</Text>
 +                          </HStack>
 +                          <input
@@ -4705,9 +4996,7 @@ index 0000000..bbdc054
 +                            max={k === "sharpening" ? 100 : 50}
 +                            value={tone[k]}
 +                            onChange={(e) =>
-+                              change({
-+                                tone: { ...tone, [k]: Number(e.target.value) },
-+                              })
++                              setTone({ ...tone, [k]: Number(e.target.value) })
 +                            }
 +                          />
 +                        </Stack>
@@ -4715,7 +5004,7 @@ index 0000000..bbdc054
 +                      <Button
 +                        size="sm"
 +                        variant="outline"
-+                        onClick={() => change({ tone: neutral })}
++                        onClick={() => setTone(neutral)}
 +                      >
 +                        Reset adjustments
 +                      </Button>
@@ -4729,19 +5018,39 @@ index 0000000..bbdc054
 +                      <Text fontWeight="bold">1. Choose a comparison</Text>
 +                      <select
 +                        aria-label="Comparison"
-+                        value={detail ? "detail" : "color"}
++                        value={
++                          detail === "vivid"
++                            ? "vivid"
++                            : detail
++                              ? "detail"
++                              : "color"
++                        }
 +                        onChange={(e) => {
-+                          mode(e.target.value === "detail");
++                          mode(
++                            e.target.value === "vivid"
++                              ? "vivid"
++                              : e.target.value === "detail",
++                          );
 +                          saveSheet(undefined);
 +                        }}
 +                      >
++                        <option value="vivid">
++                          Original + saturation, vibrance and shadows
++                        </option>
 +                        <option value="color">Brightness and saturation</option>
 +                        <option value="detail">Contrast and sharpening</option>
 +                      </select>
++                      {detail === "vivid" && (
++                        <Text fontSize="xs">
++                          A is the unadjusted original. B–C increase saturation,
++                          D–F vibrance and G–I shadows. Choosing a sample
++                          replaces the current adjustments.
++                        </Text>
++                      )}
 +                      <Button
 +                        disabled={!source || busy}
 +                        loading={busy}
-+                        onClick={print}
++                        onClick={() => void print()}
 +                      >
 +                        Save calibration PDF
 +                      </Button>
@@ -4761,7 +5070,7 @@ index 0000000..bbdc054
 +                            title={label(v.tone)}
 +                            variant="outline"
 +                            onClick={() => {
-+                              change({ tone: v.tone });
++                              setTone(v.tone);
 +                              say(
 +                                "Sample " +
 +                                  v.id +
@@ -4798,7 +5107,7 @@ index 0000000..bbdc054
 +                </Button>
 +                <HStack wrap="wrap">
 +                  <label>
-+                    Paper size　
++                    Paper size{" "}
 +                    <select
 +                      aria-label="Paper size"
 +                      value={format}
@@ -4875,6 +5184,32 @@ index 0000000..bbdc054
 +                  Match these reminders in the Epson print dialog. Saving a
 +                  profile does not change Windows driver settings. Verify media
 +                  compatibility with your paper supplier.
++                </Text>
++                <Driver
++                  size={
++                    page.pageWidth + " × " + page.pageHeight + " " + page.unit
++                  }
++                />
++                <label>
++                  Color mode reminder{" "}
++                  <select
++                    value={p.colorMode}
++                    onChange={(e) => change({ colorMode: e.target.value })}
++                  >
++                    {[
++                      "Check driver",
++                      "EPSON Standard",
++                      "EPSON Vivid",
++                      "No Color Adjustment",
++                    ].map((m) => (
++                      <option key={m}>{m}</option>
++                    ))}
++                  </select>
++                </label>
++                <Text fontSize="xs">
++                  In Epson preferences choose More Options → Color Correction →
++                  Custom → Advanced → Color Controls. Save a matching Epson
++                  preset under Main → Add/Remove Presets.
 +                </Text>
 +                {(["feed", "media", "quality", "notes"] as const).map(
 +                  (k, i) => (
@@ -6553,7 +6888,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..607e395 100644
+index 5484f0b..25eb993 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -6595,7 +6930,7 @@ index 5484f0b..607e395 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 3.1 · Updates"}
++            : "Foil 3.2 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -7253,10 +7588,10 @@ index 0000000..80694db
 +}
 diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
 new file mode 100644
-index 0000000..c540758
+index 0000000..a784125
 --- /dev/null
 +++ b/src/components/Preflight.tsx
-@@ -0,0 +1,994 @@
+@@ -0,0 +1,1026 @@
 +import {
 +  Button,
 +  Stack,
@@ -7323,7 +7658,12 @@ index 0000000..c540758
 +  type Rates,
 +} from "@/utils/preflight";
 +import { PRINT_MARGIN_MM, coveringWidthMm } from "@/utils/print-margin";
-+import { processCanvas, finishTone, useProfiles } from "@/utils/print-profile";
++import {
++  processCanvas,
++  finishTone,
++  useProfiles,
++  selectedPaper,
++} from "@/utils/print-profile";
 +import type { QueueJob } from "@/utils/print-queue";
 +
 +import { showPrintProof } from "./PrintProof";
@@ -7462,7 +7802,14 @@ index 0000000..c540758
 +            b.close();
 +            return;
 +          }
-+          ctx.drawImage(b, -iw / 2, -ih / 2, iw, ih);
++          const tile = document.createElement("canvas");
++          tile.width = Math.max(1, Math.round(iw * scale));
++          tile.height = Math.max(1, Math.round(ih * scale));
++          const paint = tile.getContext("2d")!;
++          paint.drawImage(b, 0, 0, tile.width, tile.height);
++          processCanvas(paint, finishTone(!!p.isFoil, undefined, item.image));
++          ctx.drawImage(tile, -iw / 2, -ih / 2, iw, ih);
++          tile.width = 0;
 +          b.close();
 +        } catch {
 +          if (stop) return;
@@ -7472,7 +7819,7 @@ index 0000000..c540758
 +        ctx.restore();
 +      }
 +      if (stop) return;
-+      processCanvas(ctx, finishTone(!!p.isFoil));
++
 +      if (p.isFoil && simulate) {
 +        ctx.save();
 +        ctx.globalCompositeOperation = "soft-light";
@@ -7933,6 +8280,26 @@ index 0000000..c540758
 +        <DialogHeader>
 +          <Stack gap="3" width="full" pr="6">
 +            <DialogTitle>Print preflight</DialogTitle>
++            {[false, true].map((f) => {
++              if (!(f ? stats.foil : stats.normal)) return null;
++              const profile = selectedPaper(f, profiles);
++              if (!profile) return null;
++              const { page, media, quality, feed, colorMode } = profile.profile;
++              return (
++                <Text key={String(f)} fontSize="xs">
++                  {profile.paper} · {feed} · {media} · {quality} · {colorMode}
++                  {(page.pageWidth !== s.pageWidth ||
++                    page.pageHeight !== s.pageHeight ||
++                    page.unit !== s.unit) && (
++                    <strong>
++                      {" "}
++                      — Paper size differs from preset. Check the sheet size
++                      before printing.
++                    </strong>
++                  )}
++                </Text>
++              );
++            })}
 +            {profiles.regular || profiles.foil || profiles.compensation ? (
 +              <Text fontSize="xs">
 +                {stats.normal > 0 &&
@@ -9248,16 +9615,19 @@ index 32e3332..e130ee1 100644
      flexDirection="column"
 diff --git a/src/components/PrintProof.tsx b/src/components/PrintProof.tsx
 new file mode 100644
-index 0000000..b20eece
+index 0000000..ced334e
 --- /dev/null
 +++ b/src/components/PrintProof.tsx
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,151 @@
 +import { Button, Text } from "@chakra-ui/react";
 +import { useEffect, useState, useRef } from "react";
 +import { createPortal } from "react-dom";
 +
 +import { downloadBlob } from "@/utils/download-blob";
 +import type { Proof } from "@/utils/pdf-output/print";
++import { selectedPaper } from "@/utils/print-profile";
++
++import { Driver } from "./Driver";
 +
 +export function showPrintProof(proof: Proof) {
 +  window.dispatchEvent(
@@ -9328,6 +9698,7 @@ index 0000000..b20eece
 +          gap: 12,
 +          padding: 20,
 +          height: viewer ? "90vh" : "auto",
++          overflow: "auto",
 +        }}
 +      >
 +        <Text fontSize="lg" fontWeight="bold">
@@ -9339,10 +9710,32 @@ index 0000000..b20eece
 +          with borderless and Fit turned off. Check a cut card before printing
 +          the rest.
 +        </Text>
++        <Driver size={proof.size} />
++        {proof.finishes?.map((f) => {
++          const chosen = selectedPaper(f);
++          if (!chosen) return null;
++          const { profile: p, paper } = chosen;
++          return (
++            <Text key={String(f)} fontSize="sm">
++              <b>
++                {f ? "Foil" : "Regular"} · {paper}
++              </b>{" "}
++              ·{" "}
++              {[p.feed, p.media, p.quality, p.colorMode, p.notes]
++                .filter(Boolean)
++                .join(" · ")}
++            </Text>
++          );
++        })}
 +        {viewer ? (
 +          <iframe
 +            title="Printable PDF"
-+            style={{ width: "100%", flex: 1, minHeight: 0, background: "#333" }}
++            style={{
++              width: "100%",
++              flex: 1,
++              minHeight: 190,
++              background: "#333",
++            }}
 +            ref={frame}
 +            onLoad={() => setReady(true)}
 +          />
@@ -9734,7 +10127,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..210b278
+index 0000000..6ae0d30
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -10180,7 +10573,7 @@ index 0000000..210b278
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 3.1</small>
++            Print My Proxy<small>FOIL EDITION 3.2</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -10294,7 +10687,7 @@ index 0000000..210b278
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 3.1</b>
++                      <b>Foil Edition 3.2</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -11869,7 +12262,7 @@ index 0000000..dee9963
 +  return { paste, submit, busy, cancel };
 +}
 diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
-index 101ddfe..d2a54be 100644
+index 101ddfe..e727483 100644
 --- a/src/hooks/useGeneratePdf.ts
 +++ b/src/hooks/useGeneratePdf.ts
 @@ -19,13 +19,17 @@ import {
@@ -11886,7 +12279,7 @@ index 101ddfe..d2a54be 100644
  import { workerStartError } from "@/utils/pdf-worker-start-error";
 +import { printOrder, record } from "@/utils/print-history";
  import { coveringWidthMm } from "@/utils/print-margin";
-+import { finishTone, processCanvas } from "@/utils/print-profile";
++import { finishTone, processCanvas, useProfiles } from "@/utils/print-profile";
  import { progressEvents } from "@/utils/progress-events";
  import PdfWorker from "@/workers/pdf-worker?worker";
  
@@ -11926,17 +12319,16 @@ index 101ddfe..d2a54be 100644
        const liveWorkers = new Set<Worker>();
        // Whether any worker in this export has loaded its script, which
        // proves the worker script loads here (see `workerStartError`).
-@@ -160,6 +177,9 @@ export const useGeneratePdf = (
+@@ -160,6 +177,8 @@ export const useGeneratePdf = (
        };
  
        // read settings
-+      const regularTone = finishTone(false),
-+        foilTone = finishTone(true),
++      const savedProfiles = useProfiles.getState(),
 +        foilWorkers = new WeakSet<Worker>();
        const pageHeight = Number(settings.pageHeight);
        const pageWidth = Number(settings.pageWidth);
        const guideBorderWidth = Number(settings.guidesThickness);
-@@ -170,7 +190,7 @@ export const useGeneratePdf = (
+@@ -170,7 +189,7 @@ export const useGeneratePdf = (
        const guidesThickness = guideBorderWidth;
        const guidesAtBleedEdge = settings.guidesAtBleedEdge;
        const guideLength = Number(settings.guideLength);
@@ -11945,7 +12337,7 @@ index 101ddfe..d2a54be 100644
        const extendedGuidesOnly = settings.extendedGuidesOnly;
        const backPagesShowGuides = settings.backPagesShowGuides;
        const cardHeight = Number(settings.cardHeight);
-@@ -262,6 +282,10 @@ export const useGeneratePdf = (
+@@ -262,6 +281,10 @@ export const useGeneratePdf = (
  
        const loadImageData = async (image: ImageType) => {
          const queryKey = getQueryKeyForImage(image);
@@ -11956,7 +12348,7 @@ index 101ddfe..d2a54be 100644
          return (
            queryClient.getQueryData<ImageQueryData>(queryKey) ??
            // Not loaded yet, or its download failed earlier: try once more.
-@@ -270,10 +294,12 @@ export const useGeneratePdf = (
+@@ -270,10 +293,12 @@ export const useGeneratePdf = (
        };
  
        const processCard = async ({
@@ -11965,11 +12357,11 @@ index 101ddfe..d2a54be 100644
          relativeIndex,
          effectiveBleedEdgeWidth,
        }: {
-+        treatment: typeof regularTone;
++        treatment: ReturnType<typeof finishTone>;
          image: PossiblyEmptyImage;
          relativeIndex: number;
          effectiveBleedEdgeWidth: number;
-@@ -420,6 +446,7 @@ export const useGeneratePdf = (
+@@ -420,6 +445,7 @@ export const useGeneratePdf = (
                );
  
                try {
@@ -11977,15 +12369,19 @@ index 101ddfe..d2a54be 100644
                  imageBytes = await encodeCanvas(
                    cropCanvas,
                    mimeType,
-@@ -506,6 +533,7 @@ export const useGeneratePdf = (
+@@ -506,6 +532,11 @@ export const useGeneratePdf = (
          });
  
          processCard({
-+          treatment: foilWorkers.has(worker) ? foilTone : regularTone,
++          treatment: finishTone(
++            foilWorkers.has(worker),
++            savedProfiles,
++            getIsEmptyImage(image) ? undefined : image,
++          ),
            image,
            relativeIndex,
            effectiveBleedEdgeWidth,
-@@ -572,7 +600,7 @@ export const useGeneratePdf = (
+@@ -572,7 +603,7 @@ export const useGeneratePdf = (
          progressEvents.emit("progress", {
            progress: null,
            totalProgressAmount,
@@ -11994,7 +12390,7 @@ index 101ddfe..d2a54be 100644
          });
  
          const manifest = buildPdfManifest({
-@@ -592,7 +620,7 @@ export const useGeneratePdf = (
+@@ -592,7 +623,7 @@ export const useGeneratePdf = (
                progressEvents.emit("progress", {
                  progress: written,
                  totalProgressAmount: total,
@@ -12003,7 +12399,7 @@ index 101ddfe..d2a54be 100644
                });
              },
            });
-@@ -606,6 +634,29 @@ export const useGeneratePdf = (
+@@ -606,6 +637,29 @@ export const useGeneratePdf = (
            settled = true;
            finish();
            resolve();
@@ -12033,7 +12429,7 @@ index 101ddfe..d2a54be 100644
          } catch (error) {
            console.error("Error merging PDFs", error);
            fail(error);
-@@ -822,6 +873,7 @@ export const useGeneratePdf = (
+@@ -822,6 +876,7 @@ export const useGeneratePdf = (
            ? (workerIndex - 1) % basePdfPageCount
            : undefined;
  
@@ -12041,7 +12437,7 @@ index 101ddfe..d2a54be 100644
          const pageType = pages[workerIndex - 1]?.pageType;
          const isBack = pageType === "back";
          const pageTransformData = {
-@@ -862,7 +914,14 @@ export const useGeneratePdf = (
+@@ -862,7 +917,15 @@ export const useGeneratePdf = (
        try {
          // Still in the click: on the web this opens the save picker, which
          // the browser only allows while the click counts as user activation.
@@ -12052,12 +12448,13 @@ index 101ddfe..d2a54be 100644
 +              pdfName,
 +              numberOfPages,
 +              pageWidth + " × " + pageHeight + " " + settings.unit,
++              Array.from(new Set(pages.map((page) => !!page.isFoil))),
 +            )
 +          : createPdfSink(pdfName);
          sink = pdfSink;
          void pdfSink.opened?.then((opened) => {
            if (!opened) stop();
-@@ -875,17 +934,17 @@ export const useGeneratePdf = (
+@@ -875,17 +938,17 @@ export const useGeneratePdf = (
        }
      });
  
@@ -13958,13 +14355,19 @@ index 0000000..ce149e9
 +}
 diff --git a/src/utils/calibration.ts b/src/utils/calibration.ts
 new file mode 100644
-index 0000000..eb81f43
+index 0000000..a454ea2
 --- /dev/null
 +++ b/src/utils/calibration.ts
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,197 @@
 +import { downloadBlob } from "./download-blob";
 +import { coveringWidthMm } from "./print-margin";
-+import { grid, processCanvas, type Profile, type Tone } from "./print-profile";
++import {
++  grid,
++  processCanvas,
++  type Profile,
++  type Tone,
++  type Comparison,
++} from "./print-profile";
 +
 +export function sample(image: ImageBitmap | null, p: Profile) {
 +  const canvas = document.createElement("canvas");
@@ -14047,14 +14450,22 @@ index 0000000..eb81f43
 +    "   W " +
 +    t.warmth +
 +    "   Sharp " +
-+    t.sharpening
++    t.sharpening +
++    "  V " +
++    t.vibrance +
++    "  Sh " +
++    t.shadows +
++    "  K " +
++    t.blackPoint +
++    "  G " +
++    t.gamma
 +  );
 +}
 +export async function calibrationPdf(
 +  source: HTMLCanvasElement,
 +  profile: Profile,
 +  paper: string,
-+  detail: boolean,
++  detail: Comparison,
 +) {
 +  const { PDFDocument } = await import("pdf-lib");
 +  const pdf = await PDFDocument.create(),
@@ -14078,13 +14489,17 @@ index 0000000..eb81f43
 +    height = source.height * ratio;
 +  page.drawText(
 +    "ET-8550   /   " +
-+      paper +
++      paper.replace(/[^ -~]/g, "?").slice(0, 36) +
 +      "   /   " +
-+      (detail ? "Contrast + sharpening" : "Brightness + saturation"),
++      (detail === "vivid"
++        ? "Original + color variants"
++        : detail
++          ? "Contrast + sharpening"
++          : "Brightness + saturation"),
 +    { x: 10 * mm, y: h - 12 * mm, size: 11 },
 +  );
 +  page.drawText(
-+    "B brightness    C contrast    S saturation    W warmth    Sharp sharpening     /     Print at 100%",
++    "B brightness   C contrast   S saturation   W warmth   Sharp sharpening   V vibrance   Sh shadows   K black point   G gamma   /   100%",
 +    { x: 10 * mm, y: h - 17 * mm, size: 7 },
 +  );
 +  for (const [i, entry] of grid(profile.tone, detail).entries()) {
@@ -14099,11 +14514,28 @@ index 0000000..eb81f43
 +      width,
 +      height,
 +    });
-+    page.drawText(entry.id + "   " + label(entry.tone), {
-+      x: x + 2 * mm,
-+      y: y + 3 * mm,
-+      size: Math.min(7, cw / 26),
-+    });
++    page.drawText(
++      entry.id +
++        "   " +
++        (detail === "vivid"
++          ? [
++              "Original",
++              "Saturation +5",
++              "Saturation +10",
++              "Vibrance +10",
++              "Vibrance +20",
++              "Vibrance +30",
++              "Shadows +5",
++              "Shadows +10",
++              "Shadows +15",
++            ][i]
++          : label(entry.tone)),
++      {
++        x: x + 2 * mm,
++        y: y + 3 * mm,
++        size: detail === "vivid" ? 9 : Math.min(6, cw / 35),
++      },
++    );
 +  }
 +  page.drawLine({
 +    start: { x: 10 * mm, y: 9 * mm },
@@ -14118,9 +14550,9 @@ index 0000000..eb81f43
 +  await downloadBlob(
 +    new Blob([new Uint8Array(await pdf.save())], { type: "application/pdf" }),
 +    "ET-8550-" +
-+      paper.replaceAll(" ", "-") +
++      paper.replace(/[^a-z0-9_-]/gi, "-") +
 +      "-" +
-+      (detail ? "detail" : "color") +
++      (detail === "vivid" ? "vivid" : detail ? "detail" : "color") +
 +      ".pdf",
 +  );
 +}
@@ -14347,6 +14779,51 @@ index 0000000..c92a8c7
 +    if (i + 1 < unique.length)
 +      await new Promise((resolve) => setTimeout(resolve, delay));
 +  }
++}
+diff --git a/src/utils/driver.ts b/src/utils/driver.ts
+new file mode 100644
+index 0000000..f9d073d
+--- /dev/null
++++ b/src/utils/driver.ts
+@@ -0,0 +1,39 @@
++import { accountHeaders } from "./account";
++
++export type DriverInfo = {
++  Names: string[];
++  Defaults: { Scale: number; Form: string; Duplex: number };
++};
++export async function driver(
++  Name: string,
++  Open = false,
++  signal?: AbortSignal,
++): Promise<DriverInfo> {
++  const res = await fetch("/native/printers", {
++    method: "POST",
++    headers: { "Content-Type": "application/json", ...accountHeaders() },
++    body: JSON.stringify({ Name, Open }),
++    signal,
++  });
++  if (!res.ok) throw Error((await res.text()).trim());
++  return (await res.json()) as DriverInfo;
++}
++export function warnings(d: DriverInfo["Defaults"], size: string) {
++  const messages: string[] = [];
++  if (d.Scale > 0 && d.Scale !== 100)
++    messages.push(
++      "Windows scale is " + d.Scale + "%. Select 100% before printing.",
++    );
++  if (/borderless|no margins|edge.to.edge/i.test(d.Form))
++    messages.push("Borderless paper detected. Disable borderless expansion.");
++  if (d.Duplex > 1)
++    messages.push(
++      "Windows two-sided printing is on. Verify the feed and back order.",
++    );
++  if (
++    (/letter/i.test(d.Form) && /210 × 297|297 × 210/.test(size)) ||
++    (/\bA4\b/i.test(d.Form) && /8.5 × 11|11 × 8.5/.test(size))
++  )
++    messages.push("Paper size mismatch. Windows reports " + d.Form + ".");
++  return messages;
 +}
 diff --git a/src/utils/finishes.test.ts b/src/utils/finishes.test.ts
 new file mode 100644
@@ -14815,6 +15292,112 @@ index 0000000..7de1c0b
 +        a.name.localeCompare(b.name, undefined, { numeric: true }),
 +    );
 +}
+diff --git a/src/utils/paper32.test.ts b/src/utils/paper32.test.ts
+new file mode 100644
+index 0000000..ecabbf1
+--- /dev/null
++++ b/src/utils/paper32.test.ts
+@@ -0,0 +1,100 @@
++import { expect, it } from "vitest";
++
++import { warnings } from "./driver";
++import {
++  adjust,
++  artworkKey,
++  factory,
++  finishTone,
++  grid,
++  neutral,
++  validName,
++  type Tone,
++} from "./print-profile";
++import { printerSchema } from "./transfer/portable";
++
++it("retains custom profiles, printer preferences and corrections per image across backup", () => {
++  const art = { id: "id1", name: "Ponder" },
++    name = "Canon matte vivid",
++    p = factory("Canon Double-Sided Matte");
++  p.cards[artworkKey(art)] = { ...neutral, shadows: 15 };
++  const store = {
++    active: name,
++    profiles: { [name]: p },
++    printer: "ET-8550",
++    compensation: 3,
++  };
++  const saved = printerSchema.parse(store);
++  expect(saved).toEqual(store);
++  expect(finishTone(false, saved, art).shadows).toBe(15);
++  expect(finishTone(false, saved, { ...art, id: "id2" }).shadows).toBe(0);
++  expect(finishTone(true, saved, art)).toMatchObject({
++    brightness: 3,
++    shadows: 15,
++  });
++  expect(
++    finishTone(
++      false,
++      {
++        ...saved,
++        regular: { paper: "Test Print", profile: factory("Test Print") },
++      },
++      art,
++    ),
++  ).toEqual(neutral);
++});
++it("imports 3.1 backups with neutral new controls", () => {
++  const old = {
++    ...factory("Test Print"),
++    cards: undefined,
++    colorMode: undefined,
++    tone: {
++      brightness: 12,
++      contrast: 0,
++      warmth: 0,
++      sharpening: 0,
++      saturation: 7,
++    },
++  };
++  expect(
++    printerSchema.parse({
++      active: "Test Print",
++      profiles: { "Test Print": old },
++    }).profiles["Test Print"],
++  ).toMatchObject({
++    cards: {},
++    tone: { vibrance: 0, brightness: 12, gamma: 0 },
++  });
++  expect(validName("__proto__")).toBe(false);
++  expect(validName(" ")).toBe(false);
++});
++it("keeps nine absolute calibration choices independent of edits", () => {
++  const choices = grid({ ...neutral, gamma: 42 }, "vivid");
++  expect(choices.map((v) => v.id).join("")).toBe("ABCDEFGHI");
++  expect(choices[0].tone).toEqual(neutral);
++  expect(
++    choices.map(({ tone: t }) => t.saturation + t.vibrance + t.shadows),
++  ).toEqual([0, 5, 10, 10, 20, 30, 5, 10, 15]);
++});
++it("applies selective vibrance, shadow lift, black point and gamma without editing alpha", () => {
++  const pixel = (patch: Partial<Tone>, rgb: number[]) => {
++    const data = new Uint8ClampedArray([...rgb, 42]);
++    adjust(data, 1, { ...neutral, ...patch });
++    expect(data[3]).toBe(42);
++    return data[0];
++  };
++  expect(pixel({ vibrance: 30 }, [255, 0, 0])).toBe(255);
++  expect(pixel({ vibrance: 30 }, [120, 100, 100])).toBeGreaterThan(120);
++  expect(pixel({ shadows: 20 }, [45, 45, 45])).toBeGreaterThan(45);
++  expect(pixel({ shadows: 20 }, [0, 0, 0])).toBe(0);
++  expect(pixel({ blackPoint: 12 }, [45, 45, 45])).toBeLessThan(45);
++  expect(pixel({ gamma: 10 }, [120, 120, 120])).toBeGreaterThan(120);
++});
++it("warns for driver mismatches and tolerates unknown values", () => {
++  expect(
++    warnings({ Scale: 95, Form: "A4 Borderless", Duplex: 2 }, "8.5 × 11 in"),
++  ).toHaveLength(4);
++  expect(warnings({ Scale: 0, Form: "", Duplex: 0 }, "8.5 × 11 in")).toEqual(
++    [],
++  );
++});
 diff --git a/src/utils/parse-decklist.test.ts b/src/utils/parse-decklist.test.ts
 index 2adcc2e..09b94d6 100644
 --- a/src/utils/parse-decklist.test.ts
@@ -14924,10 +15507,10 @@ index 773968b..11329b3 100644
    close(): Promise<void>;
 diff --git a/src/utils/pdf-output/print.ts b/src/utils/pdf-output/print.ts
 new file mode 100644
-index 0000000..f44ebea
+index 0000000..4d41d8e
 --- /dev/null
 +++ b/src/utils/pdf-output/print.ts
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,69 @@
 +import { createStreamingPdfSink } from "./stream-sink";
 +import type { PdfSink } from "./types";
 +
@@ -14936,6 +15519,7 @@ index 0000000..f44ebea
 +  name: string;
 +  count: number;
 +  size: string;
++  finishes?: boolean[];
 +  test: boolean;
 +};
 +export type PrintRequest = { test: boolean; show: (proof: Proof) => void };
@@ -14945,6 +15529,7 @@ index 0000000..f44ebea
 +  name: string,
 +  count: number,
 +  size: string,
++  finishes?: boolean[],
 +): PdfSink {
 +  const chunks: Blob[] = [];
 +  let stopped = false;
@@ -14957,6 +15542,7 @@ index 0000000..f44ebea
 +      file,
 +      name: request.test ? "test-" + name : name,
 +      count,
++      finishes,
 +      size,
 +      test: request.test,
 +    });
@@ -15715,13 +16301,14 @@ index 0000000..376b436
 +});
 diff --git a/src/utils/print-profile.ts b/src/utils/print-profile.ts
 new file mode 100644
-index 0000000..1e193f6
+index 0000000..623abcd
 --- /dev/null
 +++ b/src/utils/print-profile.ts
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,239 @@
 +import { create } from "zustand";
 +import { persist } from "zustand/middleware";
 +
++import type { ImageData } from "@/context/ImagesContext";
 +import { DEFAULT_SETTINGS, type Settings } from "@/context/SettingsContext";
 +
 +export const neutral = {
@@ -15730,6 +16317,10 @@ index 0000000..1e193f6
 +  saturation: 0,
 +  warmth: 0,
 +  sharpening: 0,
++  vibrance: 0,
++  shadows: 0,
++  blackPoint: 0,
++  gamma: 0,
 +};
 +export type Tone = typeof neutral;
 +export const controls = Object.keys(neutral) as (keyof Tone)[];
@@ -15738,11 +16329,35 @@ index 0000000..1e193f6
 +  "Crowned Holographic",
 +  "Canon Double-Sided Matte",
 +  "Koala 250 GSM",
++  "Astrobrights 110 lb Index",
 +  "Test Print",
 +] as const;
-+export type Paper = (typeof papers)[number];
++export type Paper = string;
++export function paperNames(profiles: Store["profiles"]) {
++  return Array.from(new Set([...papers, ...Object.keys(profiles)]));
++}
++export function validName(name: string) {
++  return (
++    name === name.trim() &&
++    name.length > 0 &&
++    name.length <= 60 &&
++    !Object.hasOwn(Object.prototype, name) &&
++    Array.from(name).every((c) => c.charCodeAt(0) >= 32)
++  );
++}
++export function artworkKey(image: ImageData) {
++  return "hash" in image
++    ? "local:" + image.hash
++    : "uri" in image
++      ? "url:" + image.uri
++      : "mpc:" + image.id;
++}
++
 +export function layout(s: Settings) {
 +  const { filename, upscaleMethod, defaultImportLanguage, ...rest } = s;
++  void filename;
++  void upscaleMethod;
++  void defaultImportLanguage;
 +  return rest;
 +}
 +export function factory(name: Paper) {
@@ -15753,14 +16368,16 @@ index 0000000..1e193f6
 +  return {
 +    page,
 +    tone: neutral,
-+    feed: "Rear feed",
++    feed: "Rear Paper Feeder",
 +    media:
-+      name === "Test Print"
++      name === "Test Print" || name.startsWith("Astrobrights")
 +        ? "Plain Paper"
 +        : crowned
 +          ? "Premium Photo Paper Semi-Gloss"
-+          : "Matte Paper",
++          : "Premium Presentation Paper Matte",
 +    quality: "High",
++    colorMode: "EPSON Standard",
++    cards: {} as Record<string, Tone>,
 +    notes: "100% / Actual size · Borderless off · Auto duplex off",
 +  };
 +}
@@ -15772,22 +16389,47 @@ index 0000000..1e193f6
 +  foil?: FinishProfile | null;
 +  compensation?: number;
 +
++  printer?: string;
 +  active: Paper | null;
 +  profiles: Partial<Record<Paper, Profile>>;
 +};
 +export const useProfiles = create<Store>()(
 +  persist(() => ({ active: null, profiles: {} }) as Store, {
 +    name: "foil-printer-v1",
++    merge: (saved, initial) => {
++      const state = { ...initial, ...(saved as Store) };
++      const upgrade = (p: Profile) => ({
++        ...p,
++        colorMode: p.colorMode ?? "Check driver",
++        cards: p.cards ?? {},
++        tone: { ...neutral, ...p.tone },
++      });
++      for (const [name, p] of Object.entries(state.profiles))
++        if (p) state.profiles[name] = upgrade(p);
++      for (const f of [state.regular, state.foil])
++        if (f) f.profile = upgrade(f.profile);
++      return state;
++    },
 +  }),
 +);
 +export function activeTone() {
 +  const { active, profiles } = useProfiles.getState();
 +  return (active && profiles[active]?.tone) || neutral;
 +}
-+export function finishTone(foil: boolean, state = useProfiles.getState()) {
-+  const tone =
-+    (foil ? state.foil : state.regular)?.profile.tone ??
-+    ((state.active && state.profiles[state.active]?.tone) || neutral);
++export function selectedPaper(foil: boolean, state = useProfiles.getState()) {
++  const selected = foil ? state.foil : state.regular;
++  if (selected) return selected;
++  const paper = state.active,
++    profile = paper ? state.profiles[paper] : undefined;
++  return paper && profile ? { paper, profile } : undefined;
++}
++export function finishTone(
++  foil: boolean,
++  state = useProfiles.getState(),
++  image?: ImageData,
++) {
++  const p = selectedPaper(foil, state)?.profile;
++  const tone = (image && p?.cards?.[artworkKey(image)]) ?? p?.tone ?? neutral;
 +  return foil
 +    ? {
 +        ...tone,
@@ -15795,7 +16437,25 @@ index 0000000..1e193f6
 +      }
 +    : tone;
 +}
-+export function grid(t: Tone, detail: boolean) {
++export type Comparison = boolean | "vivid";
++export function grid(t: Tone, detail: Comparison) {
++  if (detail === "vivid") {
++    const variants: Partial<Tone>[] = [
++      {},
++      { saturation: 5 },
++      { saturation: 10 },
++      { vibrance: 10 },
++      { vibrance: 20 },
++      { vibrance: 30 },
++      { shadows: 5 },
++      { shadows: 10 },
++      { shadows: 15 },
++    ];
++    return variants.map((patch, i) => ({
++      id: "ABCDEFGHI"[i],
++      tone: { ...neutral, ...patch },
++    }));
++  }
 +  return Array.from({ length: 9 }, (_, i) => {
 +    const col = (i % 3) - 1,
 +      row = Math.floor(i / 3) - 1;
@@ -15832,16 +16492,35 @@ index 0000000..1e193f6
 +    light = t.brightness * 2.55 + 128 * (1 - contrast),
 +    warm = t.warmth * 0.7;
 +  const stride = width * 4;
++  const curve =
++    t.gamma || t.blackPoint
++      ? Float64Array.from({ length: 256 }, (_, v) => {
++          const black = t.blackPoint * 1.25;
++          const mapped =
++            black >= 0
++              ? Math.max(0, (v - black) / (255 - black))
++              : (v - (1 - v / 255) * black) / 255;
++          return 255 * Math.pow(mapped, 2 ** (-t.gamma / 50));
++        })
++      : null;
 +  const left = [0, 0, 0];
 +  // Retain one unmodified scanline above the current row for the sharpening kernel.
 +  const above = t.sharpening ? new Uint8ClampedArray(stride) : null;
 +  for (let i = 0; i < data.length; i += 4) {
 +    const x = i % stride;
 +    const gray = data[i] * 0.2126 + data[i + 1] * 0.7152 + data[i + 2] * 0.0722;
++    const spread = t.vibrance
++      ? (Math.max(data[i], data[i + 1], data[i + 2]) -
++          Math.min(data[i], data[i + 1], data[i + 2])) /
++        255
++      : 0;
++    const chroma = sat + ((t.vibrance || 0) / 100) * (1 - spread);
++    const lift =
++      (t.shadows || 0) * 1.9 * (1 - gray / 255) ** 3 * Math.min(1, gray / 24);
 +    for (let c = 0; c < 3; c++) {
 +      const j = i + c,
 +        v = data[j];
-+      let value = gray + (v - gray) * sat;
++      let value = gray + (v - gray) * chroma;
 +      if (above) {
 +        if (x >= 4 && x < stride - 4 && i >= stride && i < data.length - stride)
 +          value +=
@@ -15851,7 +16530,10 @@ index 0000000..1e193f6
 +        above[x + c] = v;
 +        left[c] = v;
 +      }
-+      data[j] = value * contrast + light + (1 - c) * warm;
++      const output = value * contrast + light + (1 - c) * warm + lift;
++      data[j] = curve
++        ? curve[Math.max(0, Math.min(255, Math.round(output)))]
++        : output;
 +    }
 +  }
 +}
@@ -17320,15 +18002,15 @@ index 0000000..f3e1f17
 +});
 diff --git a/src/utils/transfer/portable.ts b/src/utils/transfer/portable.ts
 new file mode 100644
-index 0000000..a0f4ef0
+index 0000000..e9ec845
 --- /dev/null
 +++ b/src/utils/transfer/portable.ts
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,133 @@
 +import { z } from "zod";
 +
 +import type { ProjectsMap } from "@/context/ImagesContext";
 +import { DEFAULT_SETTINGS, SettingsSchema } from "@/context/SettingsContext";
-+import { papers, layout } from "@/utils/print-profile";
++import { validName, layout } from "@/utils/print-profile";
 +import { queueDecks } from "@/utils/print-queue";
 +
 +import { categories as finishCategories } from "../finishes";
@@ -17370,18 +18052,28 @@ index 0000000..a0f4ef0
 +  official: z.boolean(),
 +});
 +const signed = z.number().min(-50).max(50);
++const toneSchema = z.object({
++  brightness: signed,
++  contrast: signed,
++  saturation: signed,
++  warmth: signed,
++  sharpening: z.number().min(0).max(100),
++  vibrance: signed.default(0),
++  shadows: signed.default(0),
++  blackPoint: signed.default(0),
++  gamma: signed.default(0),
++});
++const paperName = z.string().refine(validName);
 +const profile = z.object({
 +  feed: s,
 +  media: s,
 +  quality: s,
 +  notes: s,
-+  tone: z.object({
-+    brightness: signed,
-+    contrast: signed,
-+    saturation: signed,
-+    warmth: signed,
-+    sharpening: z.number().min(0).max(100),
-+  }),
++  tone: toneSchema,
++  colorMode: s.default("Check driver"),
++  cards: z
++    .record(z.string().regex(/^(url|mpc|local):/), toneSchema)
++    .default({}),
 +  page: z
 +    .record(s, z.union([s, z.boolean()]))
 +    .refine(
@@ -17394,11 +18086,12 @@ index 0000000..a0f4ef0
 +});
 +
 +const finishProfile = z
-+  .object({ paper: z.enum(papers), profile })
++  .object({ paper: paperName, profile })
 +  .nullable()
 +  .optional();
 +export const printerSchema = z
 +  .object({
++    printer: s.max(1024).optional(),
 +    regular: finishProfile,
 +    foil: finishProfile,
 +    compensation: z.number().min(0).max(50).optional(),
@@ -17408,8 +18101,8 @@ index 0000000..a0f4ef0
 +        z.enum(["foil", "regular", "source"]),
 +      )
 +      .optional(),
-+    active: z.enum(papers).nullable(),
-+    profiles: z.partialRecord(z.enum(papers), profile),
++    active: paperName.nullable(),
++    profiles: z.partialRecord(paperName, profile),
 +  })
 +  .refine((p) => !p.active || !!p.profiles[p.active]);
 +export const queueSchema = z.array(
