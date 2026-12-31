@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"math"
 	"runtime"
 	"slices"
+	"strings"
 	"unsafe"
 )
 
@@ -96,6 +98,18 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 		return fail("Unable to read Windows preferences.")
 	}
 	report.Current = modeInfo(current)
+	if q.Action == "diagnose" {
+		if paper, _ := stockSpec(q.Recipe); paper == 0 {
+			return fail("Select a supported stock.")
+		}
+		_, target := stockSpec(q.Recipe)
+		tray, id := stockIDs(h, name, current, target)
+		v := probe(context.Background(), probeRequest{Name: q.Name, Recipe: q.Recipe, Mode: current})
+		v.verify(current, q.Recipe, tray, id)
+		report.Check = &v
+		report.Saved = report.Current
+		return report, saved, nil
+	}
 	if q.Token != "" {
 		enc, e := base64.StdEncoding.DecodeString(q.Token)
 		if e != nil {
@@ -110,7 +124,7 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 			return fail("Printer or driver changed. Unlink and capture again.")
 		}
 	} else if prompt {
-		saved = binding{q.Name, driver, ver, current}
+		saved = binding{Name: q.Name, Driver: driver, Version: ver, Mode: current}
 	} else {
 		return fail("No driver settings saved.")
 	}
@@ -132,10 +146,53 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 			saved.Mode = out
 			out = make([]byte, n)
 		}
+		saved.Recipe = ""
+		saved.Auto = false
+	}
+	var hint inspection
+	var tray, id uint32
+	var done chan string
+	var cancel context.CancelFunc
+	var assisted string
+	if prompt && q.Action == "auto" {
+		if q.Recipe == "" || !strings.Contains(strings.ToLower(driver), "epson") {
+			return fail("Select an Epson printer with its Epson driver.")
+		}
+		_, target := stockSpec(q.Recipe)
+		tray, id = stockIDs(h, name, saved.Mode, target)
+		req := probeRequest{Name: q.Name, Recipe: q.Recipe, Mode: saved.Mode, Edit: true}
+		hint = probe(context.Background(), req)
+		if modeOK(hint.Mode) && len(hint.Mode) == len(current) && bytes.Equal(hint.Mode[:72], current[:72]) {
+			candidate := make([]byte, n)
+			c, _, _ := proc.Call(0, h, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&candidate[0])), uintptr(unsafe.Pointer(&hint.Mode[0])), 10)
+			if c == 1 && modeOK(candidate) && incompatible(modeInfo(candidate)) == "" {
+				saved.Mode = candidate
+				req.Edit = false
+				req.Mode = candidate
+				hint = probe(context.Background(), req)
+			}
+		}
+		saved.Recipe = q.Recipe
+		saved.Auto = hint.verify(saved.Mode, q.Recipe, tray, id)
+		if !saved.Auto {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			thread := windows.GetCurrentThreadId()
+			var ctx context.Context
+			ctx, cancel = context.WithCancel(context.Background())
+			done = make(chan string, 1)
+			go func() { done <- assist(ctx, thread, printOwner, q.Recipe, hint) }()
+		}
+	}
+	if prompt && !saved.Auto {
 		flags |= 4
 		owner = printOwner
 	}
 	code, _, _ = proc.Call(owner, h, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&out[0])), uintptr(unsafe.Pointer(&saved.Mode[0])), flags)
+	if cancel != nil {
+		cancel()
+		assisted = <-done
+	}
 	if code == 2 {
 		return fail("Cancelled. Previous settings kept.")
 	}
@@ -167,6 +224,22 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 		if msg := incompatible(validated); msg != "" {
 			report.Warning = msg
 		}
+	}
+	if saved.Recipe != "" {
+		_, target := stockSpec(saved.Recipe)
+		tray, id = stockIDs(h, name, out, target)
+		v := probe(context.Background(), probeRequest{Name: q.Name, Recipe: saved.Recipe, Mode: out})
+		verified := v.verify(out, saved.Recipe, tray, id)
+		if assisted != "" {
+			v.Note = assisted + ". " + v.Note
+		}
+		if saved.Auto && (!verified || report.Normalized) {
+			report.Warning = "The automatic preset could not be verified. Reconfigure or use the manual driver dialog."
+		}
+		if !saved.Auto && (v.Color == "different" || v.Thick == "different") {
+			report.Warning = "Epson reports a different color or thick paper setting. Review in Configure Epson driver."
+		}
+		report.Check = &v
 	}
 	// Send the exact driver-produced capture, including its opaque vendor bytes.
 	return report, saved, nil

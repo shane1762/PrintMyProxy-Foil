@@ -6895,7 +6895,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..34bf478 100644
+index 5484f0b..6c3a1b2 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -6937,7 +6937,7 @@ index 5484f0b..34bf478 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 3.4 · Updates"}
++            : "Foil 3.5 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -7302,15 +7302,16 @@ index e34fe24..860548b 100644
  
 diff --git a/src/components/NativePrint.tsx b/src/components/NativePrint.tsx
 new file mode 100644
-index 0000000..b59fd13
+index 0000000..65eaa08
 --- /dev/null
 +++ b/src/components/NativePrint.tsx
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,426 @@
 +import { Button, HStack, Stack, Text } from "@chakra-ui/react";
 +import { useEffect, useRef, useState } from "react";
 +
 +import {
 +  configure,
++  driverSummary,
 +  message,
 +  nativePrint,
 +  type Batch,
@@ -7325,6 +7326,45 @@ index 0000000..b59fd13
 +  matteSource,
 +} from "@/utils/print-profile";
 +
++function Verification({ value: v }: { value: Comparison }) {
++  const check = v.Check;
++  if (!check) return null;
++  const unknown = Object.entries(check.Checks).filter(
++    ([, s]) => s !== "matched",
++  );
++  return (
++    <Stack gap="1" fontSize="xs">
++      <Text fontWeight="bold">
++        {check.Recipe === "blue"
++          ? "EPSON Standard · Thick Paper on"
++          : "EPSON Vivid · Thick Paper off"}
++      </Text>
++      {unknown.length ? (
++        <Text color="orange.fg">
++          {unknown.map(([k, s]) => k + " — " + s).join(" · ")}. Review these in
++          Epson before printing.
++        </Text>
++      ) : (
++        <Text>Driver confirmed the requested fields.</Text>
++      )}
++      <details>
++        <summary style={{ cursor: "pointer" }}>Driver diagnostics</summary>
++        <textarea
++          readOnly
++          aria-label="Driver report"
++          style={{ width: "100%", padding: "6px" }}
++          rows={9}
++          onFocus={(e) => e.target.select()}
++          value={driverSummary(v)}
++        />
++        <Text>
++          Select the report and press Ctrl+C to copy. No driver token or printer
++          address is included.
++        </Text>
++      </details>
++    </Stack>
++  );
++}
 +function Compare({ value: v }: { value: Comparison }) {
 +  const keys = Array.from(
 +    new Set([...Object.keys(v.Saved), ...Object.keys(v.Current)]),
@@ -7334,6 +7374,7 @@ index 0000000..b59fd13
 +      <Text fontWeight="bold">
 +        {v.Name} · {v.Driver}
 +      </Text>
++      <Verification value={v} />
 +      {v.Warning && (
 +        <Text role="alert" color="orange.fg">
 +          {v.Warning}
@@ -7422,22 +7463,40 @@ index 0000000..b59fd13
 +  const source = matteSource(paper, printer, profiles);
 +  const [busy, wait] = useState(false),
 +    [note, say] = useState("");
-+  async function edit(kind: "manual" | "seed" | "copy" = "manual") {
++  const [diagnostic, show] = useState<Comparison>();
++  async function edit(
++    kind: "manual" | "seed" | "copy" | "auto" | "diagnose" = "manual",
++  ) {
 +    if (!printer) return;
 +    wait(true);
 +    say("");
 +    try {
++      show(undefined);
++      if (kind === "diagnose") {
++        const d = await configure(
++          { Name: printer, Token: "" },
++          false,
++          stock?.recipe,
++          "diagnose",
++        );
++        show(d);
++        return;
++      }
 +      const copy = kind === "copy" ? source : undefined;
 +      const result = await configure(
 +        copy?.capture ??
 +          (capture?.Name === printer ? capture : { Name: printer, Token: "" }),
 +        !copy,
-+        kind === "seed" ? stock?.recipe : undefined,
++        kind === "seed" || kind === "auto" ? stock?.recipe : undefined,
++        kind === "auto" ? "auto" : undefined,
 +      );
 +      if (useProfiles.getState().printer !== printer)
 +        throw Error("Printer changed. Try again.");
 +      if (kind !== "manual" && stock) {
-+        if (result.Warning) throw Error(result.Warning);
++        if (result.Warning) {
++          show(result);
++          throw Error(result.Warning);
++        }
 +        if (result.Saved.Paper && result.Saved.Paper !== stock.form)
 +          throw Error(
 +            "Choose " +
@@ -7496,6 +7555,36 @@ index 0000000..b59fd13
 +            Epson before clicking OK. Your color edits and offsets stay in
 +            place.
 +          </Text>
++          <Text>
++            Auto setup checks Windows for job settings. If Epson opens, let the
++            assistant finish, review the controls and click OK. Global
++            preferences stay unchanged. Thick Paper target is{" "}
++            {stock.recipe === "blue" ? "on" : "off"}.
++          </Text>
++          <HStack wrap="wrap">
++            <Button
++              size="sm"
++              disabled={busy || !printer}
++              onClick={() => void edit("auto")}
++            >
++              Auto setup
++            </Button>
++            <Button
++              size="sm"
++              variant="outline"
++              disabled={busy || !printer}
++              onClick={() => void edit("diagnose")}
++            >
++              Check driver
++            </Button>
++          </HStack>
++          {busy && <Text role="status">Checking the driver…</Text>}
++          {diagnostic && diagnostic.Name === printer && (
++            <Stack borderWidth="1px" p="2">
++              <Text fontSize="xs">Driver check · {diagnostic.Driver}</Text>
++              <Verification value={diagnostic} />
++            </Stack>
++          )}
 +          <HStack wrap="wrap">
 +            <Button
 +              size="sm"
@@ -10489,7 +10578,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..7e9dc2a
+index 0000000..46daf67
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -10935,7 +11024,7 @@ index 0000000..7e9dc2a
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 3.4</small>
++            Print My Proxy<small>FOIL EDITION 3.5</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -11049,7 +11138,7 @@ index 0000000..7e9dc2a
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 3.4</b>
++                      <b>Foil Edition 3.5</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -15656,13 +15745,13 @@ index 0000000..7de1c0b
 +}
 diff --git a/src/utils/native-print.test.ts b/src/utils/native-print.test.ts
 new file mode 100644
-index 0000000..c2c14ce
+index 0000000..645be30
 --- /dev/null
 +++ b/src/utils/native-print.test.ts
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,92 @@
 +import { it, expect } from "vitest";
 +
-+import { batches, rasterScale } from "./native-print";
++import { batches, rasterScale, driverSummary } from "./native-print";
 +import {
 +  factory,
 +  useProfiles,
@@ -15732,18 +15821,44 @@ index 0000000..c2c14ce
 +  p.page.pageWidth = "9";
 +  expect(matteSource(koala, "Epson", data)).toBeUndefined();
 +});
++it("reports unverified options without copying device names or protected driver data", () => {
++  const result = driverSummary({
++    Name: "private name",
++    Token: "secret",
++    Driver: "Epson 3",
++    Warning: "",
++    Normalized: false,
++    PrivateDifferent: true,
++    Current: {},
++    Saved: {},
++    Check: {
++      Recipe: "blue",
++      Note: "",
++      Checks: { "Thick Paper": "unverified" },
++    },
++  });
++  expect(result).toContain("Thick Paper — unverified");
++  expect(result).toContain("EPSON Standard");
++  expect(result).not.toMatch(/secret|private name/);
++});
 diff --git a/src/utils/native-print.ts b/src/utils/native-print.ts
 new file mode 100644
-index 0000000..24943fd
+index 0000000..a0f33d0
 --- /dev/null
 +++ b/src/utils/native-print.ts
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,205 @@
 +import { accountHeaders } from "./account";
 +import type { Proof } from "./pdf-output/print";
 +import { selectedPaper } from "./print-profile";
 +
 +export type Capture = { Name: string; Token: string };
 +export type Comparison = Capture & {
++  Check?: {
++    Checks: Record<string, string>;
++    Recipe: string;
++    Note: string;
++    Features?: string[];
++  } | null;
 +  Driver: string;
 +  Saved: Record<string, string>;
 +  Current: Record<string, string>;
@@ -15794,10 +15909,11 @@ index 0000000..24943fd
 +  capture: Capture,
 +  edit: boolean,
 +  Recipe?: string,
++  Action?: "auto" | "diagnose",
 +) {
 +  const response = await send(
-+    edit ? "capture" : "compare",
-+    JSON.stringify({ ...capture, Recipe }),
++    Action === "diagnose" ? "diagnose" : edit ? "capture" : "compare",
++    JSON.stringify({ ...capture, Recipe, Action }),
 +  );
 +  return (await response.json()) as Comparison;
 +}
@@ -15916,6 +16032,25 @@ index 0000000..24943fd
 +    if (job) await send("cancel", "", { "X-Job": job }).catch(() => undefined);
 +    await task.destroy();
 +  }
++}
++
++export function driverSummary(v: Comparison) {
++  const c = v.Check;
++  if (!c) return "";
++  const target =
++    c.Recipe === "blue"
++      ? "EPSON Standard · Thick Paper on"
++      : "EPSON Vivid · Thick Paper off";
++  return [
++    v.Driver,
++    target,
++    ...Object.entries(c.Checks).map(([k, value]) => k + " — " + value),
++    c.Note,
++    "Windows features",
++    ...(c.Features?.length ? c.Features : ["No named features returned"]),
++  ]
++    .filter(Boolean)
++    .join("\n");
 +}
 diff --git a/src/utils/paper32.test.ts b/src/utils/paper32.test.ts
 new file mode 100644

@@ -123,3 +123,20 @@ func TestRecipe(t *testing.T) {
 		t.Fatal("unsafe tray or media match")
 	}
 }
+func TestVerification(t *testing.T) {
+	b := make([]byte, 220)
+	binary.LittleEndian.PutUint16(b[68:], 220)
+	binary.LittleEndian.PutUint32(b[72:], 0x2013f1f)
+	x := seedStock(b, "blue", 6, 32)
+	v := inspection{Color: "matched", Thick: "matched", Mode: x}
+	if !v.verify(x, "blue", 6, 32) || v.Mode != nil {
+		t.Fatal(v)
+	}
+	if v.verify(x, "index", 6, 32) || v.verify(x, "blue", 0, 32) {
+		t.Fatal("missing or mismatched fields")
+	}
+	v.Thick = ""
+	if v.verify(x, "blue", 6, 32) || v.Checks["Thick Paper"] != "unverified" {
+		t.Fatal(v)
+	}
+}

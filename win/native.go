@@ -24,10 +24,13 @@ type binding struct {
 	Name, Driver string
 	Version      uint64
 	Mode         []byte
+	Recipe       string
+	Auto         bool
 }
 type setup struct {
 	Name, Token   string
 	Recipe        string
+	Action        string
 	Width, Height float64
 	Pages         int
 }
@@ -36,6 +39,7 @@ type statusReport struct {
 	Saved, Current               map[string]string
 	PrivateDifferent, Normalized bool
 	Warning                      string
+	Check                        *inspection
 }
 type printerJob interface {
 	Page(*image.RGBA) error
@@ -252,13 +256,22 @@ func jobRoute(w http.ResponseWriter, r *http.Request) {
 		fail("Choose a printer.")
 		return
 	}
-	if op != "capture" && q.Token == "" {
+	if op == "diagnose" {
+		q.Action = "diagnose"
+		q.Token = ""
+	} else if op != "capture" {
+		q.Action = ""
+	} else if q.Action != "" && q.Action != "auto" {
+		fail("Invalid setup action.")
+		return
+	}
+	if op != "diagnose" && op != "capture" && q.Token == "" {
 		fail("Capture the driver settings first.")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	switch op {
-	case "capture", "compare":
+	case "diagnose", "capture", "compare":
 		if !driverBusy.TryLock() {
 			fail("Finish the current settings dialog first.")
 			return
@@ -362,4 +375,46 @@ func seedStock(src []byte, recipe string, tray, media uint32) []byte {
 	}
 	binary.LittleEndian.PutUint32(b[72:], flags)
 	return b
+}
+
+type inspection struct {
+	Color, Thick, Note string
+	Features           []string
+	Mode               []byte `json:",omitempty"`
+	Checks             map[string]string
+	Recipe             string
+}
+
+func (v *inspection) verify(b []byte, recipe string, tray, id uint32) bool {
+	v.Mode = nil
+	v.Recipe = recipe
+	m := modeInfo(b)
+	expected := map[string]string{"Color": "Color", "Orientation": "Portrait", "Paper": "Letter", "Sides": "Single", "Scale": "100%", "Copies": "1", "Quality": "High", "Tray ID": fmt.Sprint(tray), "Media ID": fmt.Sprint(id)}
+	if recipe == "blue" {
+		expected["Paper"] = "A4"
+	}
+	v.Checks = map[string]string{}
+	ok := true
+	for k, want := range expected {
+		state := "matched"
+		if want == "0" || m[k] == "" || (k == "Quality" && m[k] != "High" && m[k] != "Low" && m[k] != "Draft" && m[k] != "Medium") {
+			state = "unverified"
+		} else if m[k] != want {
+			state = "different"
+		}
+		v.Checks[k] = state
+		if state != "matched" {
+			ok = false
+		}
+	}
+	for k, state := range map[string]string{"Epson color mode": v.Color, "Thick Paper": v.Thick} {
+		if state == "" {
+			state = "unverified"
+		}
+		v.Checks[k] = state
+		if state != "matched" {
+			ok = false
+		}
+	}
+	return ok && incompatible(m) == ""
 }
