@@ -97,3 +97,29 @@ func TestNativeDenied(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestRecipe(t *testing.T) {
+	b := make([]byte, 224)
+	put := binary.LittleEndian
+	put.PutUint16(b[68:], 220)
+	put.PutUint16(b[70:], 4)
+	put.PutUint32(b[72:], 0x2013f1f)
+	copy(b[220:], "test")
+	for k, paper := range map[string]string{"matte": "Letter", "index": "Letter", "blue": "A4"} {
+		x := seedStock(b, k, 18, 300)
+		m := modeInfo(x)
+		if m["Paper"] != paper || m["Scale"] != "100%" || m["Copies"] != "1" || m["Orientation"] != "Portrait" || m["Sides"] != "Single" || m["Media ID"] != "300" || m["Tray ID"] != "18" || m["Quality"] != "High" || m["Color"] != "Color" || string(extra(x)) != "test" || word(b, 78) != 0 {
+			t.Fatal(m)
+		}
+	}
+	if seedStock(b, "invalid", 1, 1) != nil {
+		t.Fatal("unknown recipe")
+	}
+	put.PutUint32(b[72:], 0)
+	if len(modeInfo(seedStock(b, "index", 3, 9))) != 0 {
+		t.Fatal("unsupported fields enabled")
+	}
+	if stockID([]string{"Rear Paper Feed Slot", "Rear Paper Feeder"}, []uint32{1, 7}, "Rear Paper Feeder") != 7 || stockID([]string{"Plain Paper", "Plain Paper"}, []uint32{1, 2}, "Plain Paper") != 0 {
+		t.Fatal("unsafe tray or media match")
+	}
+}

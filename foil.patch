@@ -4569,10 +4569,10 @@ index 0000000..5c816a9
 +}
 diff --git a/src/components/Header/Printer.tsx b/src/components/Header/Printer.tsx
 new file mode 100644
-index 0000000..91d7c55
+index 0000000..17c74d8
 --- /dev/null
 +++ b/src/components/Header/Printer.tsx
-@@ -0,0 +1,730 @@
+@@ -0,0 +1,732 @@
 +import {
 +  Button,
 +  Stack,
@@ -5192,8 +5192,10 @@ index 0000000..91d7c55
 +                  }
 +                />
 +                <CapturePanel
-+                  capture={p.capture}
-+                  change={(capture) => change({ capture })}
++                  key={paper}
++                  paper={paper}
++                  profile={p}
++                  changeProfile={change}
 +                />
 +                <label>
 +                  Color mode reminder{" "}
@@ -5213,8 +5215,8 @@ index 0000000..91d7c55
 +                </label>
 +                <Text fontSize="xs">
 +                  In Epson preferences choose More Options → Color Correction →
-+                  Custom → Advanced → Color Controls. Save a matching Epson
-+                  preset under Main → Add/Remove Presets.
++                  Custom → Advanced → Color Controls. Check the color mode there
++                  before accepting the driver dialog.
 +                </Text>
 +                {(["feed", "media", "quality", "notes"] as const).map(
 +                  (k, i) => (
@@ -6893,7 +6895,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..be9a5c9 100644
+index 5484f0b..34bf478 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -6935,7 +6937,7 @@ index 5484f0b..be9a5c9 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 3.3 · Updates"}
++            : "Foil 3.4 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -7300,10 +7302,10 @@ index e34fe24..860548b 100644
  
 diff --git a/src/components/NativePrint.tsx b/src/components/NativePrint.tsx
 new file mode 100644
-index 0000000..b7f6b34
+index 0000000..b59fd13
 --- /dev/null
 +++ b/src/components/NativePrint.tsx
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,337 @@
 +import { Button, HStack, Stack, Text } from "@chakra-ui/react";
 +import { useEffect, useRef, useState } from "react";
 +
@@ -7316,7 +7318,12 @@ index 0000000..b7f6b34
 +  type Comparison,
 +} from "@/utils/native-print";
 +import type { Proof } from "@/utils/pdf-output/print";
-+import { useProfiles } from "@/utils/print-profile";
++import {
++  useProfiles,
++  type Profile,
++  suggestedStock,
++  matteSource,
++} from "@/utils/print-profile";
 +
 +function Compare({ value: v }: { value: Comparison }) {
 +  const keys = Array.from(
@@ -7400,26 +7407,65 @@ index 0000000..b7f6b34
 +}
 +
 +export function CapturePanel({
-+  capture,
-+  change,
++  paper,
++  profile,
++  changeProfile,
 +}: {
-+  capture?: Capture;
-+  change: (c?: Capture) => void;
++  paper: string;
++  profile: Profile;
++  changeProfile: (p: Partial<Profile>) => void;
 +}) {
-+  const printer = useProfiles((s) => s.printer);
++  const { printer, profiles } = useProfiles();
++  const { capture } = profile;
++  const change = (capture?: Capture) => changeProfile({ capture });
++  const stock = suggestedStock(paper);
++  const source = matteSource(paper, printer, profiles);
 +  const [busy, wait] = useState(false),
 +    [note, say] = useState("");
-+  async function edit() {
++  async function edit(kind: "manual" | "seed" | "copy" = "manual") {
 +    if (!printer) return;
 +    wait(true);
 +    say("");
 +    try {
++      const copy = kind === "copy" ? source : undefined;
 +      const result = await configure(
-+        capture?.Name === printer ? capture : { Name: printer, Token: "" },
-+        true,
++        copy?.capture ??
++          (capture?.Name === printer ? capture : { Name: printer, Token: "" }),
++        !copy,
++        kind === "seed" ? stock?.recipe : undefined,
 +      );
-+      change({ Name: result.Name, Token: result.Token });
-+      say("Captured. Select Save and apply to keep these driver settings.");
++      if (useProfiles.getState().printer !== printer)
++        throw Error("Printer changed. Try again.");
++      if (kind !== "manual" && stock) {
++        if (result.Warning) throw Error(result.Warning);
++        if (result.Saved.Paper && result.Saved.Paper !== stock.form)
++          throw Error(
++            "Choose " +
++              stock.form +
++              " in the driver and retry. Previous settings kept.",
++          );
++        if (copy && result.Normalized)
++          throw Error(
++            "Windows changed the saved options. Use recommended setup instead.",
++          );
++        const { media, feed, quality, colorMode } =
++          copy?.profile ?? stock.options;
++        changeProfile({
++          ...stock.patch(profile),
++          media,
++          feed,
++          quality,
++          colorMode,
++          capture: copy?.capture ?? { Name: result.Name, Token: result.Token },
++        });
++        say(
++          (copy ? "Copied. " : "Captured. ") +
++            "Verify the reminders against the driver. Select Save and apply to keep this setup.",
++        );
++      } else {
++        change({ Name: result.Name, Token: result.Token });
++        say("Captured. Select Save and apply to keep these driver settings.");
++      }
 +    } catch (e) {
 +      say(message(e));
 +    } finally {
@@ -7434,6 +7480,43 @@ index 0000000..b7f6b34
 +        single-sided and borderless off. This capture belongs to this PC and
 +        Windows account.
 +      </Text>
++      {stock && (
++        <Stack gap="1" fontSize="sm">
++          <Text fontWeight="bold">
++            ET-8550 starting settings · {stock.form} portrait
++          </Text>
++          <Text>
++            {stock.options.feed} · {stock.options.media} · High ·{" "}
++            {stock.options.colorMode}
++          </Text>
++          <Text>{stock.tip}</Text>
++          <Text>
++            Setup requests supported fields and updates the sheet size and
++            reminders. Check feed, media, quality, color mode and borderless in
++            Epson before clicking OK. Your color edits and offsets stay in
++            place.
++          </Text>
++          <HStack wrap="wrap">
++            <Button
++              size="sm"
++              disabled={!printer || busy}
++              onClick={() => void edit("seed")}
++            >
++              Use recommended settings…
++            </Button>
++            {source && (
++              <Button
++                size="sm"
++                variant="outline"
++                disabled={busy}
++                onClick={() => void edit("copy")}
++              >
++                Copy driver from {source.other}
++              </Button>
++            )}
++          </HStack>
++        </Stack>
++      )}
 +      <HStack wrap="wrap">
 +        <Button
 +          size="sm"
@@ -10406,7 +10489,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..37eb8e4
+index 0000000..7e9dc2a
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -10852,7 +10935,7 @@ index 0000000..37eb8e4
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 3.3</small>
++            Print My Proxy<small>FOIL EDITION 3.4</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -10966,7 +11049,7 @@ index 0000000..37eb8e4
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 3.3</b>
++                      <b>Foil Edition 3.4</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -15573,14 +15656,20 @@ index 0000000..7de1c0b
 +}
 diff --git a/src/utils/native-print.test.ts b/src/utils/native-print.test.ts
 new file mode 100644
-index 0000000..bb8dc08
+index 0000000..c2c14ce
 --- /dev/null
 +++ b/src/utils/native-print.test.ts
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,72 @@
 +import { it, expect } from "vitest";
 +
 +import { batches, rasterScale } from "./native-print";
-+import { factory, useProfiles } from "./print-profile";
++import {
++  factory,
++  useProfiles,
++  matteSource,
++  suggestedStock,
++  papers,
++} from "./print-profile";
 +import { printerSchema } from "./transfer/portable";
 +
 +it("separates finishes by actual page and snapshots the profile on preview", () => {
@@ -15623,12 +15712,32 @@ index 0000000..bb8dc08
 +  expect(936 * 1368 * factor * factor).toBeLessThan(36000000);
 +  expect(() => rasterScale(0, 792)).toThrow();
 +});
++it("keeps existing corrections and restricts driver reuse to Letter matte stock on the selected printer", () => {
++  const [blue, holo, canon, koala, index] = papers;
++  const p = { ...factory(canon), capture: { Name: "Epson", Token: "saved" } };
++  p.page.offsetX = "1.2";
++  expect(suggestedStock(blue)?.patch(p).page).toMatchObject({
++    pageWidth: "210",
++    pageHeight: "297",
++    unit: "mm",
++    offsetX: "1.2",
++  });
++  expect(suggestedStock(holo)).toBeUndefined();
++  expect(suggestedStock(index)?.options.media).toBe("Plain Paper");
++  expect(suggestedStock(koala)?.options.colorMode).toBe("EPSON Vivid");
++  const data = { [canon]: p };
++  expect(matteSource(koala, "Epson", data)?.capture).toEqual(p.capture);
++  expect(matteSource(koala, "Office", data)).toBeUndefined();
++  expect(matteSource(index, "Epson", data)).toBeUndefined();
++  p.page.pageWidth = "9";
++  expect(matteSource(koala, "Epson", data)).toBeUndefined();
++});
 diff --git a/src/utils/native-print.ts b/src/utils/native-print.ts
 new file mode 100644
-index 0000000..f3f8bad
+index 0000000..24943fd
 --- /dev/null
 +++ b/src/utils/native-print.ts
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,179 @@
 +import { accountHeaders } from "./account";
 +import type { Proof } from "./pdf-output/print";
 +import { selectedPaper } from "./print-profile";
@@ -15681,10 +15790,14 @@ index 0000000..f3f8bad
 +    throw Error((await res.text()).trim() || "Windows printing unavailable.");
 +  return res;
 +}
-+export async function configure(capture: Capture, edit: boolean) {
++export async function configure(
++  capture: Capture,
++  edit: boolean,
++  Recipe?: string,
++) {
 +  const response = await send(
 +    edit ? "capture" : "compare",
-+    JSON.stringify(capture),
++    JSON.stringify({ ...capture, Recipe }),
 +  );
 +  return (await response.json()) as Comparison;
 +}
@@ -16817,10 +16930,10 @@ index 0000000..376b436
 +});
 diff --git a/src/utils/print-profile.ts b/src/utils/print-profile.ts
 new file mode 100644
-index 0000000..2c307a4
+index 0000000..5349c29
 --- /dev/null
 +++ b/src/utils/print-profile.ts
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,303 @@
 +import { create } from "zustand";
 +import { persist } from "zustand/middleware";
 +
@@ -17061,6 +17174,68 @@ index 0000000..2c307a4
 +  const pixels = ctx.getImageData(0, 0, width, height);
 +  adjust(pixels.data, width, t);
 +  ctx.putImageData(pixels, 0, 0);
++}
++
++export function suggestedStock(paper: string) {
++  const [blue, , canon, koala, index] = papers;
++  const recipe =
++    paper === blue
++      ? "blue"
++      : paper === index
++        ? "index"
++        : paper === canon || paper === koala
++          ? "matte"
++          : undefined;
++  if (!recipe) return;
++  const other = paper === canon ? koala : paper === koala ? canon : undefined;
++  const base = factory(paper);
++  const form = recipe === "blue" ? "A4" : "Letter";
++  const colorMode = recipe === "blue" ? "EPSON Standard" : "EPSON Vivid";
++  const tip =
++    recipe === "blue"
++      ? "Load one A4 sheet. Check Thick Paper and Envelopes in Epson Extended Settings. It may apply globally."
++      : recipe === "index"
++        ? "Start with plain paper to limit ink on uncoated index stock. Test one sheet."
++        : "Use the matte coating. Compare the same image on both papers before adjusting colors.";
++  return {
++    recipe,
++    other,
++    form,
++    tip,
++    options: {
++      feed: base.feed,
++      quality: base.quality,
++      media: base.media,
++      colorMode,
++    },
++    patch: (p: Profile) => ({
++      page: {
++        ...p.page,
++        pageWidth: base.page.pageWidth,
++        pageHeight: base.page.pageHeight,
++        unit: base.page.unit,
++      },
++    }),
++  };
++}
++export function matteSource(
++  paper: string,
++  printer: string | undefined,
++  profiles: Store["profiles"],
++) {
++  const other = suggestedStock(paper)?.other;
++  if (!printer || !other) return;
++  const p = profiles[other];
++  if (
++    !p?.capture ||
++    p.capture.Name !== printer ||
++    p.page.unit !== "in" ||
++    Number(p.page.pageWidth) !== 8.5 ||
++    Number(p.page.pageHeight) !== 11 ||
++    p.media !== factory(other).media
++  )
++    return;
++  return { other, profile: p, capture: p.capture };
 +}
 diff --git a/src/utils/print-queue.test.ts b/src/utils/print-queue.test.ts
 new file mode 100644

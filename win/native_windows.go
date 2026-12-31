@@ -118,6 +118,20 @@ func configureJob(q setup, prompt bool) (statusReport, binding, error) {
 	flags := uintptr(10)
 	owner := uintptr(0)
 	if prompt {
+		if q.Recipe != "" {
+			paper, media := stockSpec(q.Recipe)
+			if paper == 0 {
+				return fail("Unknown paper preset.")
+			}
+			tray, id := stockIDs(h, name, saved.Mode, media)
+			seed := seedStock(saved.Mode, q.Recipe, tray, id)
+			result, _, _ := proc.Call(0, h, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&out[0])), uintptr(unsafe.Pointer(&seed[0])), 10)
+			if result != 1 || !modeOK(out) {
+				return fail("Driver rejected automatic setup. Use Configure Epson driver.")
+			}
+			saved.Mode = out
+			out = make([]byte, n)
+		}
 		flags |= 4
 		owner = printOwner
 	}
@@ -230,3 +244,51 @@ func (j *gdiJob) Finish() error {
 	return nil
 }
 func (j *gdiJob) Abort() { gdi.NewProc("AbortDoc").Call(j.dc); gdi.NewProc("DeleteDC").Call(j.dc) }
+
+// Winspool's DC_BINNAMES and DC_MEDIATYPENAMES use fixed-size UTF-16 slots.
+func stockIDs(h uintptr, name *uint16, mode []byte, media string) (uint32, uint32) {
+	type info5 struct {
+		Name, Port           *uint16
+		Attr, Timeout, Retry uint32
+	}
+	var needed uint32
+	get := spool.NewProc("GetPrinterW")
+	get.Call(h, 5, 0, 0, uintptr(unsafe.Pointer(&needed)))
+	if needed < uint32(unsafe.Sizeof(info5{})) || needed > 1<<20 {
+		return 0, 0
+	}
+	buf := make([]byte, needed)
+	defer runtime.KeepAlive(buf)
+	ok, _, _ := get.Call(h, 5, uintptr(unsafe.Pointer(&buf[0])), uintptr(needed), uintptr(unsafe.Pointer(&needed)))
+	port := (*info5)(unsafe.Pointer(&buf[0])).Port
+	if ok == 0 || port == nil {
+		return 0, 0
+	}
+	proc := spool.NewProc("DeviceCapabilitiesW")
+	query := func(cap uintptr, dest unsafe.Pointer) int {
+		n, _, _ := proc.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(port)), cap, uintptr(dest), uintptr(unsafe.Pointer(&mode[0])))
+		return int(int32(n))
+	}
+	find := func(target string, names, ids uintptr, width int) uint32 {
+		n := query(names, nil)
+		if n <= 0 || n > 1024 || query(ids, nil) != n {
+			return 0
+		}
+		labels := make([]uint16, 1024*width)
+		values := make([]uint32, 1024)
+		if query(names, unsafe.Pointer(&labels[0])) != n || query(ids, unsafe.Pointer(&values[0])) != n {
+			return 0
+		}
+		list := make([]string, n)
+		out := make([]uint32, n)
+		for i := range list {
+			list[i] = windows.UTF16ToString(labels[i*width : (i+1)*width])
+			out[i] = values[i]
+			if ids == 6 {
+				out[i] = uint32(unsafe.Slice((*uint16)(unsafe.Pointer(&values[0])), 2*len(values))[i])
+			}
+		}
+		return stockID(list, out, target)
+	}
+	return find("Rear Paper Feeder", 12, 6, 24), find(media, 34, 35, 64)
+}

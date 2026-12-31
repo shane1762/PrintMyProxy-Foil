@@ -117,7 +117,7 @@ func archidekt(w http.ResponseWriter, r *http.Request) {
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://archidekt.com/api/decks/"+id+"/", nil)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "PrintMyProxy-Foil/3.3 (+https://github.com/shane1762/PrintMyProxy-Foil)")
+	req.Header.Set("User-Agent", "PrintMyProxy-Foil/3.4 (+https://github.com/shane1762/PrintMyProxy-Foil)")
 	var s session
 	if authorizedApp(r) {
 		s = currentSession()

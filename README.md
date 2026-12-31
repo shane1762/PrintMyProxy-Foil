@@ -1,10 +1,20 @@
-# Print My Proxy · Foil Edition 3.3
+# Print My Proxy · Foil Edition 3.4
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Foil Edition 3.4 · Guided ET-8550 setup
+
+Open Print Studio → Calibration, choose your paper and open Driver. Select the ET-8550 and Use recommended settings… to prefill the Epson dialog. Review the options, choose your color mode, then OK and Save and apply. Windows defaults stay unchanged by the capture. Existing presets stay intact until you save.
+
+- Canon Double-Sided Matte and Koala 250 GSM use Letter, Premium Presentation Paper Matte, High and EPSON Vivid as starting points. Once one is saved you can copy its driver settings to the other on the same printer. This is an independent copy. Each keeps its own color adjustments and offsets.
+- Astrobrights 110 lb Index uses Letter, Plain Paper, High and EPSON Vivid. Test one sheet for ink spread.
+- Crowned Blue Core 313 GSM uses A4, Premium Photo Paper Semi-Gloss, High and EPSON Standard as a starting point. Check Thick Paper and Envelopes separately in Epson Extended Settings. It may affect other jobs.
+- Setup requests portrait, one copy, color, single-sided, 100% scale and high quality where supported. Rear Paper Feeder and media are requested when Windows exposes matching names and fields. Check the actual settings in the dialog, including borderless off. The app cannot select or read private color modes by name. Use More Options → Color Correction → Custom → Advanced → Color Controls.
+- Use Print preview → Print test before a batch. Recopy saved presets to any independent regular or foil profiles you want to update.
 
 ## Foil Edition 3.3 · Native Windows printing
 
@@ -189,7 +199,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 3.3 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 3.4 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 

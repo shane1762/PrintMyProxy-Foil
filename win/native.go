@@ -27,6 +27,7 @@ type binding struct {
 }
 type setup struct {
 	Name, Token   string
+	Recipe        string
 	Width, Height float64
 	Pages         int
 }
@@ -293,4 +294,72 @@ func jobRoute(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail("Unknown request.")
 	}
+}
+
+// Only offer reviewed stock combinations. Driver IDs are resolved locally.
+func stockSpec(recipe string) (int, string) {
+	switch recipe {
+	case "matte":
+		return 1, "Premium Presentation Paper Matte"
+	case "index":
+		return 1, "Plain Paper"
+	case "blue":
+		return 9, "Premium Photo Paper Semi-Gloss"
+	}
+	return 0, ""
+}
+func stockID(labels []string, ids []uint32, target string) uint32 {
+	if len(labels) != len(ids) {
+		return 0
+	}
+	clean := func(s string) string {
+		return strings.NewReplacer(" ", "", "-", "", "/", "").Replace(strings.ToLower(strings.TrimSpace(s)))
+	}
+	var match uint32
+	for i, s := range labels {
+		if clean(s) == clean(target) || (target == "Plain Paper" && clean(s) == "plainpaperbrightwhitepaper") {
+			if match != 0 {
+				return 0
+			}
+			match = ids[i]
+		}
+	}
+	return match
+}
+func seedStock(src []byte, recipe string, tray, media uint32) []byte {
+	paper, _ := stockSpec(recipe)
+	if paper == 0 || !modeOK(src) {
+		return nil
+	}
+	b := bytes.Clone(src)
+	flags := binary.LittleEndian.Uint32(b[72:])
+	put := func(mask uint32, off int, v int) {
+		if flags&mask != 0 {
+			binary.LittleEndian.PutUint16(b[off:], uint16(v))
+		}
+	}
+	put(1, 76, 1)
+	if flags&2 != 0 {
+		put(2, 78, paper)
+		// Discard conflicting custom dimensions and the old form name.
+		flags &^= 4 | 8 | 65536
+		clear(b[80:84])
+		clear(b[102:166])
+	}
+	put(16, 84, 100)
+	put(256, 86, 1)
+	if tray > 0 && tray <= 65535 {
+		put(512, 88, int(tray))
+	}
+	if flags&1024 != 0 {
+		put(1024, 90, -4)
+		flags &^= 8192
+	}
+	put(2048, 92, 2)
+	put(4096, 94, 1)
+	if media > 0 && size(b) >= 200 && flags&0x2000000 != 0 {
+		binary.LittleEndian.PutUint32(b[196:], media)
+	}
+	binary.LittleEndian.PutUint32(b[72:], flags)
+	return b
 }
