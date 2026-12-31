@@ -1,8 +1,11 @@
-## Foil Edition 3.8 · Quick Print
+## Foil Edition 3.9 · Smarter deck management
 
-Press Ctrl+P, choose paper and print. Mixed jobs start with regular sheets and pause for you to load foil stock. Each finish remembers its own paper, including the switch between Letter and A4.
+Open Decks → Library → Print queue to review saved projects.
 
-- Preview the generated sheets without sending a job. Reprint a sheet, the last batch in the dialog or just the cards you select.
-- Quick Print checks the ET-8550 queue and driver before sending. Known paper and layout conflicts stop the job. Other reported differences prompt for review. Some Epson settings remain unverified.
-- Queue alerts depend on Windows. Ink warnings appear only when reported by the driver.
-- Open **Quality & paper inventory** for optional sharpening of low-resolution images and a sheet count for each paper. Confirm the number used after printing, including any wasted sheets. Leave the count blank to skip tracking.
+- See matching physical copies in other decks and duplicates in the queue. Matching checks both faces and finish. Sharing is optional and keeps the largest quantity needed by one deck. Only printed copies count toward ownership.
+- Only last sync additions selects pending copies added by each linked deck’s latest applied change in 3.9. Save the project after an individual sync. First imports and older syncs have no addition markers.
+- Enable MPCFill reuse to carry an unambiguous custom front across decks for the same printing. Explicit art rules take priority. Conflicting choices, hidden art and official-only preferences are respected.
+- Combined jobs pack decks together by finish. Fill open spaces adds eligible pending cards to partly full fronts-only sheets. Review the queue and sorting guide before printing.
+- New Archidekt imports and syncs carry Scryfall token suggestions into the queue. Open Accessories to review artwork and quantities.
+
+Ctrl+P accepts sheet ranges and can send a test sheet before the remaining selection. For saved fronts-only projects, mark sent cards as printed after inspecting them. Paper inventory confirmation is separate.
