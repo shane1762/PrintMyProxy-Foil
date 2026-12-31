@@ -31,3 +31,11 @@ func TestPrinterAccess(t *testing.T) {
 		t.Fatal(opens)
 	}
 }
+func TestQueueStatus(t *testing.T) {
+	if !healthOf(0, 0x400, 1).Blocked || !healthOf(8|0x400, 0, 2).Blocked || !healthOf(0x40000, 0, 1).Blocked {
+		t.Fatal("Missed queue error")
+	}
+	if h := healthOf(0x20000|0x400, 0, 4); h.Blocked || h.Pending != 4 || h.Ink != "Low supply reported" {
+		t.Fatal(h)
+	}
+}

@@ -103,3 +103,37 @@ func readDefaults(name string) defaults {
 	}
 	return d
 }
+
+func init() { printerHealth = readHealth }
+
+// PRINTER_INFO_2 on Windows. Query only the installed queue, leaving its preferences intact.
+func readHealth(name string) health {
+	unavailable := health{Message: "Status unavailable", Ink: "Level unavailable"}
+	ptr, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return unavailable
+	}
+	var h uintptr
+	ok, _, _ := spool.NewProc("OpenPrinterW").Call(uintptr(unsafe.Pointer(ptr)), uintptr(unsafe.Pointer(&h)), 0)
+	if ok == 0 {
+		return unavailable
+	}
+	defer spool.NewProc("ClosePrinter").Call(h)
+	type info struct {
+		Pointers                                                                      [13]uintptr
+		Attributes, Priority, DefaultPriority, Start, Until, Status, Jobs, AveragePPM uint32
+	}
+	proc := spool.NewProc("GetPrinterW")
+	var n uint32
+	proc.Call(h, 2, 0, 0, uintptr(unsafe.Pointer(&n)))
+	if n < uint32(unsafe.Sizeof(info{})) || n > 16<<20 {
+		return unavailable
+	}
+	buf := make([]byte, n)
+	ok, _, _ = proc.Call(h, 2, uintptr(unsafe.Pointer(&buf[0])), uintptr(n), uintptr(unsafe.Pointer(&n)))
+	if ok == 0 {
+		return unavailable
+	}
+	p := (*info)(unsafe.Pointer(&buf[0]))
+	return healthOf(p.Status, p.Attributes, p.Jobs)
+}
