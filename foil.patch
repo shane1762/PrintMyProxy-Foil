@@ -92,7 +92,7 @@ index dd35406..c6b7ab2 100644
        {/* Numbered pages need more room than a phone has, so fall back to a
            "3 of 12" readout on narrow screens. */}
 diff --git a/src/components/BottomBar/PreviewActions.tsx b/src/components/BottomBar/PreviewActions.tsx
-index 0c6926f..1292ba9 100644
+index 0c6926f..8ca2f75 100644
 --- a/src/components/BottomBar/PreviewActions.tsx
 +++ b/src/components/BottomBar/PreviewActions.tsx
 @@ -7,7 +7,7 @@ import {
@@ -148,7 +148,7 @@ index 0c6926f..1292ba9 100644
      setIsRendering(true);
      console.time("save");
      progressEvents.emit("progress", {
-@@ -131,9 +137,63 @@ export const PreviewActions = () => {
+@@ -131,9 +137,65 @@ export const PreviewActions = () => {
        phase: "Initializing",
      });
      // Failures are reported and toasted inside useGeneratePdf.
@@ -156,7 +156,9 @@ index 0c6926f..1292ba9 100644
 +    return generatePdf(request);
    };
  
-+  const preflight = usePreflight({ slots: sortedSlots, pages }, handleSave);
++  const preflight = usePreflight({ slots: sortedSlots, pages }, (request) => {
++    void handleSave(request);
++  });
 +  const [paper, choose] = useState("");
 +  const advanced = useRef(preflight.start);
 +  const original = useRef<ReturnType<typeof sheet> | null>(null);
@@ -213,7 +215,7 @@ index 0c6926f..1292ba9 100644
    const { remove, isDownloading, downloadImages, pairedBackCount } =
      useCardActions({
        images,
-@@ -148,6 +208,26 @@ export const PreviewActions = () => {
+@@ -148,6 +210,26 @@ export const PreviewActions = () => {
  
    return (
      <HStack gap={{ base: "1", md: "2" }} minWidth="0">
@@ -240,7 +242,7 @@ index 0c6926f..1292ba9 100644
        <PrintModeToggle />
        <Tooltip
          disabled={generateBlocker === null}
-@@ -160,13 +240,13 @@ export const PreviewActions = () => {
+@@ -160,13 +242,13 @@ export const PreviewActions = () => {
            size={{ base: "xs", md: "md" }}
            flexShrink={0}
            disabled={generateBlocker !== null}
@@ -10524,10 +10526,10 @@ index d24ae9a..e24307a 100644
          setTotalProgressAmount(100);
 diff --git a/src/components/QuickPrint.tsx b/src/components/QuickPrint.tsx
 new file mode 100644
-index 0000000..392b09e
+index 0000000..869ec12
 --- /dev/null
 +++ b/src/components/QuickPrint.tsx
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,258 @@
 +import { Button, Stack, Text, HStack } from "@chakra-ui/react";
 +import { useEffect, useState, useRef } from "react";
 +
@@ -10620,8 +10622,12 @@ index 0000000..392b09e
 +          stock.recipe,
 +          "quick",
 +        ));
-+      if ("Warning" in driverSettings && driverSettings.Warning)
-+        throw Error(String(driverSettings.Warning));
++      if (
++        "Warning" in driverSettings &&
++        typeof driverSettings.Warning === "string" &&
++        driverSettings.Warning
++      )
++        throw Error(driverSettings.Warning);
 +      if (!driverSettings.Token || driverSettings.Name !== name)
 +        throw Error("Printer settings unavailable.");
 +      abort.signal.throwIfAborted();
