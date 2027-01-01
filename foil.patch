@@ -2494,10 +2494,10 @@ index 0000000..81e4fa8
 +}
 diff --git a/src/components/Header/Finishing.tsx b/src/components/Header/Finishing.tsx
 new file mode 100644
-index 0000000..ade814a
+index 0000000..ed8d875
 --- /dev/null
 +++ b/src/components/Header/Finishing.tsx
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,329 @@
 +import { Button, Stack, Text, HStack } from "@chakra-ui/react";
 +import { useState } from "react";
 +
@@ -2684,7 +2684,39 @@ index 0000000..ade814a
 +          </Button>
 +        </>
 +      )}
-+      <Text fontWeight="bold">Hello Hobby 13-inch trimmer</Text>
++      <Text fontWeight="bold">Cutting guides</Text>
++      <select
++        aria-label="Trimmer"
++        value={p.trimmer ?? "swingline"}
++        onChange={(e) =>
++          change({
++            trimmer: e.target.value === "hobby" ? "hobby" : "swingline",
++          })
++        }
++      >
++        <option value="swingline">
++          Swingline ClassicCut Lite 12-inch · 9312A
++        </option>
++        <option value="hobby">Hello Hobby 13-inch</option>
++      </select>
++      {p.trimmer !== "hobby" && (
++        <Text fontSize="sm">
++          Square the sheet against the guide. Cut one strip at a time. Finished
++          size {page.cardWidth} × {page.cardHeight} mm (
++          {(+page.cardWidth / 25.4).toFixed(3)} ×{" "}
++          {(+page.cardHeight / 25.4).toFixed(3)} in).{" "}
++          {p.trim && (
++            <>
++              Between trims remove{" "}
++              {(
++                2 * Number(page.bleedEdge) +
++                Number(page.guidesThickness)
++              ).toFixed(2)}{" "}
++              mm plus any added row or column gap.
++            </>
++          )}
++        </Text>
++      )}
 +      <Text fontSize="sm">
 +        Use a 3 × 3 layout with black trim lines in the margins. Cut strips
 +        first, then use the trimmer ruler for the remaining cuts. Trim off the
@@ -2694,6 +2726,15 @@ index 0000000..ade814a
 +        variant="outline"
 +        onClick={() =>
 +          void action(() => {
++            if (
++              p.trimmer !== "hobby" &&
++              Math.max(+page.pageHeight, +page.pageWidth) *
++                (page.unit === "in" ? 25.4 : 1) >
++                304.8
++            )
++              throw Error(
++                "Choose paper up to 12 inches long for the Swingline.",
++              );
 +            const next = trimmer(page);
 +            change({ page: next, trim: true });
 +            say(
@@ -5100,10 +5141,10 @@ index 0000000..b095256
 +}
 diff --git a/src/components/Header/Printer.tsx b/src/components/Header/Printer.tsx
 new file mode 100644
-index 0000000..d3f0349
+index 0000000..224f88f
 --- /dev/null
 +++ b/src/components/Header/Printer.tsx
-@@ -0,0 +1,847 @@
+@@ -0,0 +1,852 @@
 +import {
 +  Button,
 +  Stack,
@@ -5126,6 +5167,7 @@ index 0000000..d3f0349
 +} from "@/components/ui/dialog";
 +
 +import { Finishing } from "@/components/Header/Finishing";
++import { Quality } from "@/components/Header/Quality";
 +
 +import { ImagesContext } from "@/context/ImagesContext";
 +import {
@@ -5425,6 +5467,7 @@ index 0000000..d3f0349
 +          )}
 +          <HStack wrap="wrap">
 +            {[
++              "Quality",
 +              "Adjustments",
 +              "Calibration",
 +              "Finishing",
@@ -5667,6 +5710,9 @@ index 0000000..d3f0349
 +                  )}
 +                </SimpleGrid>
 +              </>
++            )}
++            {tab === "Quality" && (
++              <Quality key={paper} p={p} paper={paper} change={change} />
 +            )}
 +            {tab === "Finishing" && (
 +              <Finishing
@@ -5949,6 +5995,319 @@ index 0000000..d3f0349
 +        </DialogContent>
 +      </DialogRoot>
 +    </>
++  );
++}
+diff --git a/src/components/Header/Quality.tsx b/src/components/Header/Quality.tsx
+new file mode 100644
+index 0000000..096d0a3
+--- /dev/null
++++ b/src/components/Header/Quality.tsx
+@@ -0,0 +1,307 @@
++import { Button, HStack, Stack, Text } from "@chakra-ui/react";
++import { useQueryClient } from "@tanstack/react-query";
++import { useEffect, useState, useRef, useContext } from "react";
++
++import { ImagesContext, type CardSlot } from "@/context/ImagesContext";
++import { useSettingsStore } from "@/store/settingsStore";
++import { betterArt, loadFace } from "@/utils/art-upgrade";
++import { calibrationPdf, renderTone, sample } from "@/utils/calibration";
++import { getImageName } from "@/utils/change-print-queue";
++import { artworkKey, type Profile } from "@/utils/print-profile";
++import {
++  automatic,
++  off,
++  labels,
++  inspect,
++  smartCanvas,
++} from "@/utils/smart-quality";
++
++type Report = { score: number; ppi: number; upgrade: boolean; reason: string };
++function View({ canvas, title }: { canvas: HTMLCanvasElement; title: string }) {
++  const ref = useRef<HTMLCanvasElement>(null);
++  useEffect(() => {
++    const el = ref.current!;
++    el.width = canvas.width;
++    el.height = canvas.height;
++    el.getContext("2d")!.drawImage(canvas, 0, 0);
++  }, [canvas]);
++  return (
++    <div style={{ flex: 1, minWidth: 0 }}>
++      <Text fontSize="sm">{title}</Text>
++      <canvas ref={ref} style={{ width: "100%" }} />
++    </div>
++  );
++}
++export function Quality({
++  p,
++  paper,
++  change,
++}: {
++  p: Profile;
++  paper: string;
++  change: (v: Partial<Profile>) => void;
++}) {
++  const { sortedSlots } = useContext(ImagesContext);
++  const client = useQueryClient();
++  const options = p.smart ?? off;
++  const [choice, choose] = useState("");
++  const [reports, set] = useState<Record<string, Report | null>>({});
++  const [source, load] = useState<HTMLCanvasElement>();
++  const [note, say] = useState("");
++  const [busy, wait] = useState(false);
++  const [retry, again] = useState(0);
++  const cards = sortedSlots.filter((c) => c.front);
++  const card = cards.find((c) => c.id === choice) ?? cards[0];
++  const tone = card?.front
++    ? (p.cards[artworkKey(card.front)] ?? p.tone)
++    : p.tone;
++  const page = p.page;
++  const [views, display] = useState<HTMLCanvasElement[]>([]);
++  useEffect(() => {
++    let stop = false;
++    const settings = { ...useSettingsStore.getState().settings, ...page };
++    async function resolve(slot: CardSlot) {
++      const image = slot.front!;
++      const base = await loadFace(client, image, settings);
++      const result = options.upgrade
++        ? await betterArt(client, image, slot, settings, base)
++        : base;
++      const raw = "original" in result ? result.original : result.data;
++      const bm = await createImageBitmap(raw);
++      try {
++        const margin = "hasBleed" in result && result.hasBleed ? 0 : 6.096;
++        const ppi = Math.round(
++          Math.min(
++            +page.maxDpi,
++            (bm.width * 25.4) / (+page.cardWidth + margin),
++            (bm.height * 25.4) / (+page.cardHeight + margin),
++          ),
++        );
++        const tile = document.createElement("canvas");
++        tile.width = 315;
++        tile.height = 440;
++        const ctx = tile.getContext("2d")!;
++        ctx.drawImage(bm, 0, 0, 315, 440);
++        const stats = inspect(ctx.getImageData(0, 0, 315, 440).data, 315, ppi);
++        return {
++          score: stats.score,
++          ppi,
++          upgrade: result !== base,
++          reason: [
++            ppi < 300 ? "Low resolution" : "",
++            stats.mean < 88 ? "Dark" : "",
++            stats.clipped > 0.24 ? "Clipped tones" : "",
++            stats.detail < 0.012 ? "Low detail" : "",
++          ]
++            .filter(Boolean)
++            .join(" · "),
++        };
++      } finally {
++        bm.close();
++      }
++    }
++    async function scan() {
++      set({});
++      for (const slot of sortedSlots) {
++        if (stop) return;
++        if (!slot.front) continue;
++        const report = await resolve(slot).catch(() => null);
++        if (!stop) set((old) => ({ ...old, [slot.id]: report }));
++      }
++    }
++    void scan();
++    return () => {
++      stop = true;
++    };
++  }, [sortedSlots, client, options.upgrade, page, retry]);
++  useEffect(() => {
++    let stop = false;
++    async function preview() {
++      load(undefined);
++      if (!card?.front) {
++        load(sample(null, { page }));
++        return;
++      }
++      const s = { ...useSettingsStore.getState().settings, ...page };
++      const base = await loadFace(client, card.front, s);
++      const data = options.upgrade
++        ? await betterArt(client, card.front, card, s, base)
++        : base;
++      const b = await createImageBitmap(data.data);
++      try {
++        if (!stop) load(sample(b, { page }));
++      } finally {
++        b.close();
++      }
++    }
++    void preview().catch(() => {
++      if (!stop) say("Image unavailable. Retry after it loads.");
++    });
++    return () => {
++      stop = true;
++    };
++  }, [card, client, options.upgrade, page, retry]);
++  useEffect(() => {
++    if (!source) return;
++    const frame = requestAnimationFrame(() => {
++      const optimized = renderTone(source, tone);
++      smartCanvas(optimized.getContext("2d")!, options, paper);
++      const sim = document.createElement("canvas");
++      sim.width = source.width;
++      sim.height = source.height;
++      const ctx = sim.getContext("2d")!;
++      ctx.drawImage(optimized, 0, 0);
++      smartCanvas(ctx, undefined, paper, true);
++      display([source, optimized, sim]);
++    });
++    return () => cancelAnimationFrame(frame);
++  }, [source, tone, options, paper]);
++  const active = card && reports[card.id];
++  return (
++    <Stack gap="3">
++      <HStack>
++        <Button
++          size="sm"
++          onClick={() =>
++            change({ smart: { ...automatic, upgrade: options.upgrade } })
++          }
++        >
++          Auto optimize
++        </Button>
++        <Button
++          size="sm"
++          variant="outline"
++          onClick={() => change({ smart: off })}
++        >
++          Disable smart adjustments
++        </Button>
++      </HStack>
++      {(["color", "edges", "black", "upgrade"] as const).map((k, i) => (
++        <label key={k}>
++          <input
++            type="checkbox"
++            checked={options[k]}
++            onChange={(e) =>
++              change({ smart: { ...options, [k]: e.target.checked } })
++            }
++          />{" "}
++          {
++            [
++              "Balance shadows and muted colors",
++              "Sharpen edges and fine text",
++              "Deepen neutral blacks",
++              "Look for higher resolution matching artwork",
++            ][i]
++          }
++        </label>
++      ))}
++      <Text fontSize="xs">
++        Upgrades use the same Scryfall printing or visually matched MPCFill
++        images for low-resolution fronts. Locked and local artwork stay
++        unchanged. Check the final proof.
++      </Text>
++      <Text fontWeight="bold">
++        Source quality · {Object.keys(reports).length} / {cards.length} fronts
++        checked
++      </Text>
++      {card && (
++        <select
++          aria-label="Quality report"
++          value={card.id}
++          onChange={(e) => choose(e.target.value)}
++        >
++          {cards.map((c, i) => {
++            const r = reports[c.id];
++            return (
++              <option key={c.id} value={c.id}>
++                {i + 1}. {c.source?.name ?? getImageName(c.front!)} ·{" "}
++                {r
++                  ? r.score +
++                    "/100 · " +
++                    r.ppi +
++                    " ppi" +
++                    (r.upgrade ? " · Upgrade" : "") +
++                    (r.reason ? " · " + r.reason : "")
++                  : r === null
++                    ? "Unavailable"
++                    : "Checking…"}
++              </option>
++            );
++          })}
++        </select>
++      )}
++      <HStack>
++        {active && (
++          <Text>
++            {active.score}/100 · {active.ppi} ppi {active.reason}
++          </Text>
++        )}
++        <Button variant="outline" size="xs" onClick={() => again((n) => n + 1)}>
++          Check again
++        </Button>
++      </HStack>
++      <Text fontSize="xs">
++        Estimated from native resolution, edge detail and clipped tones. The
++        paper simulation estimates contrast and ink absorption. Confirm colors
++        on a physical proof.
++      </Text>
++      <HStack align="start">
++        {source &&
++          views[0] === source &&
++          views.map((c, i) => (
++            <View
++              key={i}
++              canvas={c}
++              title={["Original", "Optimized", "Paper simulation"][i]}
++            />
++          ))}
++      </HStack>
++      <Button
++        disabled={!source || busy}
++        onClick={() => {
++          if (!source) return;
++          wait(true);
++          say("");
++          void calibrationPdf(
++            source,
++            { ...p, tone, smart: { ...options, color: true } },
++            paper,
++            "smart",
++          )
++            .catch(() => say("Unable to prepare the PDF."))
++            .finally(() => wait(false));
++        }}
++      >
++        Save nine-sample test PDF
++      </Button>
++      <Text fontSize="sm">
++        Print at actual size with the same Epson settings. Pick the best sample
++        to enable adaptive color for {paper}, then Save and apply. The center
++        sample is balanced.
++      </Text>
++      <div
++        style={{
++          display: "grid",
++          gridTemplateColumns: "repeat(3,1fr)",
++          gap: 6,
++        }}
++      >
++        {labels.map((name, i) => (
++          <Button
++            key={name}
++            size="xs"
++            variant={
++              options.color && options.variant === i ? "solid" : "outline"
++            }
++            onClick={() =>
++              change({ smart: { ...options, color: true, variant: i } })
++            }
++          >
++            {String.fromCharCode(65 + i)} · {name}
++          </Button>
++        ))}
++      </div>
++      <Text role="status">{note}</Text>
++    </Stack>
 +  );
 +}
 diff --git a/src/components/Header/Recovery.tsx b/src/components/Header/Recovery.tsx
@@ -7541,7 +7900,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..2ff2dfd 100644
+index 5484f0b..2966066 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -7583,7 +7942,7 @@ index 5484f0b..2ff2dfd 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 4.0 · Updates"}
++            : "Foil 4.1 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -8735,10 +9094,10 @@ index 0000000..80694db
 +}
 diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
 new file mode 100644
-index 0000000..e47d8ef
+index 0000000..f4eb94f
 --- /dev/null
 +++ b/src/components/Preflight.tsx
-@@ -0,0 +1,1053 @@
+@@ -0,0 +1,1057 @@
 +import {
 +  Button,
 +  Stack,
@@ -8812,6 +9171,7 @@ index 0000000..e47d8ef
 +  selectedPaper,
 +} from "@/utils/print-profile";
 +import type { QueueJob } from "@/utils/print-queue";
++import { smartCanvas } from "@/utils/smart-quality";
 +
 +import { showPrintProof } from "./PrintProof";
 +import { QuickPrint, type QuickProps } from "./QuickPrint";
@@ -8956,6 +9316,9 @@ index 0000000..e47d8ef
 +          const paint = tile.getContext("2d")!;
 +          paint.drawImage(b, 0, 0, tile.width, tile.height);
 +          processCanvas(paint, finishTone(!!p.isFoil, undefined, item.image));
++          const stock = selectedPaper(!!p.isFoil);
++          if (stock && item.face === "front")
++            smartCanvas(paint, stock.profile.smart, stock.paper);
 +          ctx.drawImage(tile, -iw / 2, -ih / 2, iw, ih);
 +          const film =
 +            p.isFoil && item.face === "front"
@@ -10990,10 +11353,10 @@ index d24ae9a..e24307a 100644
          setTotalProgressAmount(100);
 diff --git a/src/components/QuickPrint.tsx b/src/components/QuickPrint.tsx
 new file mode 100644
-index 0000000..b66c735
+index 0000000..79078ec
 --- /dev/null
 +++ b/src/components/QuickPrint.tsx
-@@ -0,0 +1,845 @@
+@@ -0,0 +1,879 @@
 +import { Button, Stack, Text, HStack, Box } from "@chakra-ui/react";
 +import { useContext, useEffect, useState, useRef } from "react";
 +
@@ -11035,6 +11398,7 @@ index 0000000..b66c735
 +  batchPages,
 +  supply,
 +} from "@/utils/quick-print";
++import { automatic, off } from "@/utils/smart-quality";
 +
 +import { SheetProof } from "./SheetProof";
 +
@@ -11122,6 +11486,7 @@ index 0000000..b66c735
 +  const name = printerFor(names, preferred);
 +  const monitor = useQueue(name);
 +  const { stock, profile, capture } = quickStock(paper, name);
++  const [smart, adjustSmart] = useState(profile.smart ?? off);
 +  const indices = batchPages(pages, foilBatch);
 +  const mixed = batchPages(pages, !foilBatch).length > 0;
 +  const cards = slots.filter(
@@ -11203,7 +11568,7 @@ index 0000000..b66c735
 +    say("Preparing " + count + " sheets…");
 +    await generate({
 +      test: false,
-+      quick: { paper, profile },
++      quick: { paper, profile: { ...profile, smart } },
 +      enhance,
 +      quickPages: layout,
 +      sourcePages: picked.length ? undefined : indices,
@@ -11701,6 +12066,38 @@ index 0000000..b66c735
 +                      Quality &amp; paper inventory
 +                    </summary>
 +                    <Stack mt="2" gap="2" fontSize="sm">
++                      <label>
++                        <input
++                          type="checkbox"
++                          disabled={busy}
++                          checked={smart.color || smart.black || smart.edges}
++                          onChange={(e) => {
++                            invalidate();
++                            const next = e.target.checked
++                              ? {
++                                  ...automatic,
++                                  variant: smart.variant,
++                                  upgrade: smart.upgrade,
++                                }
++                              : { ...off, upgrade: smart.upgrade };
++                            adjustSmart(next);
++                            useProfiles.setState((state) => ({
++                              profiles: {
++                                ...state.profiles,
++                                [paper]: {
++                                  ...(state.profiles[paper] ?? profile),
++                                  smart: next,
++                                },
++                              },
++                            }));
++                          }}
++                        />{" "}
++                        Auto optimize for {paper}
++                      </label>
++                      <Text fontSize="xs">
++                        Saved for this paper. Open Calibration → Quality for
++                        scores, art upgrades and test sheets.
++                      </Text>
 +                      <label>
 +                        <input
 +                          type="checkbox"
@@ -12264,7 +12661,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..8464311
+index 0000000..74b4cdd
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -12710,7 +13107,7 @@ index 0000000..8464311
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 4.0</small>
++            Print My Proxy<small>FOIL EDITION 4.1</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -12824,7 +13221,7 @@ index 0000000..8464311
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 4.0</b>
++                      <b>Foil Edition 4.1</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -14409,12 +14806,14 @@ index 0000000..41cd498
 +  return { paste, submit, busy, cancel };
 +}
 diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
-index 101ddfe..740a426 100644
+index 101ddfe..d768d2e 100644
 --- a/src/hooks/useGeneratePdf.ts
 +++ b/src/hooks/useGeneratePdf.ts
-@@ -19,14 +19,25 @@ import {
+@@ -18,15 +18,28 @@ import {
+ } from "@/queries/images";
  import { selectActiveBasePdf, useSettingsStore } from "@/store/settingsStore";
  import { APP_OUTDATED_MESSAGE, checkAppVersion } from "@/utils/app-outdated";
++import { betterArt } from "@/utils/art-upgrade";
  import { cardImageError } from "@/utils/card-image-error";
 +import { liftArt, type WindowBox } from "@/utils/finishing";
 +import { hydrateImageQueryData } from "@/utils/imageQueryCache";
@@ -14435,10 +14834,11 @@ index 101ddfe..740a426 100644
 +} from "@/utils/print-profile";
  import { progressEvents } from "@/utils/progress-events";
 +import { improve } from "@/utils/quick-print";
++import { smartCanvas } from "@/utils/smart-quality";
  import PdfWorker from "@/workers/pdf-worker?worker";
  
  import { useCardPositionMeta } from "./useCardClassNames";
-@@ -105,19 +116,34 @@ const decodeImage = (src: string) =>
+@@ -105,19 +118,34 @@ const decodeImage = (src: string) =>
  
  export const useGeneratePdf = (
    contentRef: React.RefObject<HTMLElement | null>,
@@ -14476,7 +14876,7 @@ index 101ddfe..740a426 100644
        const liveWorkers = new Set<Worker>();
        // Whether any worker in this export has loaded its script, which
        // proves the worker script loads here (see `workerStartError`).
-@@ -160,6 +186,15 @@ export const useGeneratePdf = (
+@@ -160,6 +188,17 @@ export const useGeneratePdf = (
        };
  
        // read settings
@@ -14488,11 +14888,13 @@ index 101ddfe..740a426 100644
 +            }
 +          : useProfiles.getState(),
 +        foilWorkers = new WeakSet<Worker>();
++      const slotMap = new Map(sortedSlots.map((s) => [s.id, s]));
++      const fronts = new WeakMap<Worker, (string | null)[]>();
 +      const foilFronts = new WeakMap<Worker, boolean[]>();
        const pageHeight = Number(settings.pageHeight);
        const pageWidth = Number(settings.pageWidth);
        const guideBorderWidth = Number(settings.guidesThickness);
-@@ -170,7 +205,7 @@ export const useGeneratePdf = (
+@@ -170,7 +209,7 @@ export const useGeneratePdf = (
        const guidesThickness = guideBorderWidth;
        const guidesAtBleedEdge = settings.guidesAtBleedEdge;
        const guideLength = Number(settings.guideLength);
@@ -14501,7 +14903,7 @@ index 101ddfe..740a426 100644
        const extendedGuidesOnly = settings.extendedGuidesOnly;
        const backPagesShowGuides = settings.backPagesShowGuides;
        const cardHeight = Number(settings.cardHeight);
-@@ -262,6 +297,10 @@ export const useGeneratePdf = (
+@@ -262,6 +301,10 @@ export const useGeneratePdf = (
  
        const loadImageData = async (image: ImageType) => {
          const queryKey = getQueryKeyForImage(image);
@@ -14512,22 +14914,41 @@ index 101ddfe..740a426 100644
          return (
            queryClient.getQueryData<ImageQueryData>(queryKey) ??
            // Not loaded yet, or its download failed earlier: try once more.
-@@ -270,10 +309,14 @@ export const useGeneratePdf = (
+@@ -270,10 +313,18 @@ export const useGeneratePdf = (
        };
  
        const processCard = async ({
++        stock,
++        frontId,
 +        film,
 +        treatment,
          image,
          relativeIndex,
          effectiveBleedEdgeWidth,
        }: {
++        stock: ReturnType<typeof selectedPaper>;
++        frontId?: string | null;
 +        film?: WindowBox;
 +        treatment: ReturnType<typeof finishTone>;
          image: PossiblyEmptyImage;
          relativeIndex: number;
          effectiveBleedEdgeWidth: number;
-@@ -387,7 +430,11 @@ export const useGeneratePdf = (
+@@ -303,6 +354,14 @@ export const useGeneratePdf = (
+         if (typedImage) {
+           try {
+             downloadableImageData = await loadImageData(typedImage);
++            if (frontId && stock?.profile.smart?.upgrade)
++              downloadableImageData = await betterArt(
++                queryClient,
++                typedImage,
++                slotMap.get(frontId),
++                settings,
++                downloadableImageData,
++              );
+           } catch (error) {
+             // A local image is made from its file, so one that won't load
+             // is a file the browser can't read or decode: say which card.
+@@ -387,7 +446,11 @@ export const useGeneratePdf = (
  
              console.debug("cardDpi", cardDpi);
              // Calculate scale factor based on DPI limit
@@ -14540,7 +14961,7 @@ index 101ddfe..740a426 100644
  
              // Apply scaling to target dimensions
              const targetWidth = Math.round(sourceWidth * dpiScale);
-@@ -407,6 +454,7 @@ export const useGeneratePdf = (
+@@ -407,6 +470,7 @@ export const useGeneratePdf = (
                cropCanvas.width = targetWidth;
                cropCanvas.height = targetHeight;
  
@@ -14548,7 +14969,7 @@ index 101ddfe..740a426 100644
                cropCtx.drawImage(
                  tempImg,
                  sourceX,
-@@ -420,6 +468,23 @@ export const useGeneratePdf = (
+@@ -420,6 +484,25 @@ export const useGeneratePdf = (
                );
  
                try {
@@ -14561,6 +14982,8 @@ index 101ddfe..740a426 100644
 +                      }
 +                    : treatment,
 +                );
++                if (frontId && stock)
++                  smartCanvas(cropCtx, stock.profile.smart, stock.paper);
 +                if (film)
 +                  liftArt(
 +                    cropCtx,
@@ -14572,10 +14995,12 @@ index 101ddfe..740a426 100644
                  imageBytes = await encodeCanvas(
                    cropCanvas,
                    mimeType,
-@@ -506,6 +571,14 @@ export const useGeneratePdf = (
+@@ -506,6 +589,16 @@ export const useGeneratePdf = (
          });
  
          processCard({
++          stock: selectedPaper(foilWorkers.has(worker), savedProfiles),
++          frontId: fronts.get(worker)?.[relativeIndex],
 +          film: foilFronts.get(worker)?.[relativeIndex]
 +            ? selectedPaper(true, savedProfiles)?.profile.foilWindow
 +            : undefined,
@@ -14587,7 +15012,7 @@ index 101ddfe..740a426 100644
            image,
            relativeIndex,
            effectiveBleedEdgeWidth,
-@@ -572,7 +645,7 @@ export const useGeneratePdf = (
+@@ -572,7 +665,7 @@ export const useGeneratePdf = (
          progressEvents.emit("progress", {
            progress: null,
            totalProgressAmount,
@@ -14596,7 +15021,7 @@ index 101ddfe..740a426 100644
          });
  
          const manifest = buildPdfManifest({
-@@ -592,7 +665,7 @@ export const useGeneratePdf = (
+@@ -592,7 +685,7 @@ export const useGeneratePdf = (
                progressEvents.emit("progress", {
                  progress: written,
                  totalProgressAmount: total,
@@ -14605,7 +15030,7 @@ index 101ddfe..740a426 100644
                });
              },
            });
-@@ -606,6 +679,29 @@ export const useGeneratePdf = (
+@@ -606,6 +699,29 @@ export const useGeneratePdf = (
            settled = true;
            finish();
            resolve();
@@ -14635,7 +15060,7 @@ index 101ddfe..740a426 100644
          } catch (error) {
            console.error("Error merging PDFs", error);
            fail(error);
-@@ -819,9 +915,17 @@ export const useGeneratePdf = (
+@@ -819,9 +935,23 @@ export const useGeneratePdf = (
  
          // start the worker
          const basePdfPageIndex = basePdfBytes
@@ -14644,6 +15069,12 @@ index 101ddfe..740a426 100644
 +            basePdfPageCount
            : undefined;
  
++        fronts.set(
++          worker,
++          pages[workerIndex - 1].items.map((item) =>
++            item.face === "front" ? item.slotId : null,
++          ),
++        );
 +        if (pages[workerIndex - 1]?.isFoil) {
 +          foilWorkers.add(worker);
 +          foilFronts.set(
@@ -14654,7 +15085,7 @@ index 101ddfe..740a426 100644
          const pageType = pages[workerIndex - 1]?.pageType;
          const isBack = pageType === "back";
          const pageTransformData = {
-@@ -862,7 +966,15 @@ export const useGeneratePdf = (
+@@ -862,7 +992,15 @@ export const useGeneratePdf = (
        try {
          // Still in the click: on the web this opens the save picker, which
          // the browser only allows while the click counts as user activation.
@@ -14671,7 +15102,7 @@ index 101ddfe..740a426 100644
          sink = pdfSink;
          void pdfSink.opened?.then((opened) => {
            if (!opened) stop();
-@@ -875,17 +987,17 @@ export const useGeneratePdf = (
+@@ -875,17 +1013,17 @@ export const useGeneratePdf = (
        }
      });
  
@@ -16108,6 +16539,146 @@ index 0000000..2107cc1
 +      (names.size ? " — " + [...names].slice(0, 5).join(", ") : ""),
 +  };
 +}
+diff --git a/src/utils/art-upgrade.ts b/src/utils/art-upgrade.ts
+new file mode 100644
+index 0000000..f248df6
+--- /dev/null
++++ b/src/utils/art-upgrade.ts
+@@ -0,0 +1,134 @@
++import type { QueryClient } from "@tanstack/react-query";
++
++import type { Image, CardSlot } from "@/context/ImagesContext";
++import type { Settings } from "@/context/SettingsContext";
++import {
++  getQueryDataForImage,
++  getQueryKeyForImage,
++  type ImageQueryData,
++} from "@/queries/images";
++import {
++  searchMpcFill,
++  getMpcFillCards,
++  getIsMpcFillCardDownloadable,
++} from "@/queries/mpcfill/client";
++import {
++  normalizeMpcFillQuery,
++  parseMpcFillQuery,
++} from "@/queries/mpcfill/normalize-query";
++import { useSettingsStore } from "@/store/settingsStore";
++
++import { useArt } from "./artwork";
++import { getMpcFillSearchTerm } from "./change-print-queue";
++import { hydrateImageQueryData } from "./imageQueryCache";
++import { pngVersion, samePixels } from "./smart-quality";
++
++export async function loadFace(client: QueryClient, face: Image, s: Settings) {
++  const k = getQueryKeyForImage(face);
++  return (
++    client.getQueryData<ImageQueryData>(k) ??
++    (await hydrateImageQueryData(k)) ??
++    (await client.fetchQuery({
++      ...getQueryDataForImage(face, s),
++      retry: false,
++      networkMode: "always",
++    }))
++  );
++}
++function fingerprint(b: ImageBitmap) {
++  const c = document.createElement("canvas");
++  c.width = 112;
++  c.height = 156;
++  const ctx = c.getContext("2d")!;
++  ctx.imageSmoothingQuality = "high";
++  ctx.drawImage(b, 0, 0, 112, 156);
++  return ctx.getImageData(0, 0, 112, 156).data;
++}
++export async function betterArt(
++  client: QueryClient,
++  face: Image,
++  slot: CardSlot | undefined,
++  s: Settings,
++  base: ImageQueryData,
++) {
++  if (
++    !slot ||
++    slot.artLocked ||
++    "file" in face ||
++    !navigator.onLine ||
++    ("isUpscaled" in base && base.isUpscaled)
++  )
++    return base;
++  const png = "uri" in face ? pngVersion(face.uri) : undefined;
++  const prefs = useArt.getState();
++  if (
++    !png &&
++    (!("id" in face) ||
++      prefs.official ||
++      prefs.profiles?.[slot.source?.deck ?? ""]?.official)
++  )
++    return base;
++  const server = useSettingsStore.getState().mpcFillServerUrl;
++  try {
++    const src = await createImageBitmap(base.data);
++    const { width, height } = src;
++    const low = (width * 25.4) / (+s.cardWidth + 6.096) < 350;
++    const pixels = !png && low ? fingerprint(src) : null;
++    src.close();
++    if (!png && !low) return base;
++    let candidates: Image[] = [];
++    if (png && "uri" in face && !prefs.hidden[png])
++      candidates = [{ ...face, uri: png }];
++    else if (pixels && "id" in face) {
++      const { query, cardType } = parseMpcFillQuery(getMpcFillSearchTerm(face));
++      const term = normalizeMpcFillQuery(query);
++      if (!term) return base;
++      const list = await client.fetchQuery({
++        queryKey: ["quality-art", server, term, cardType],
++        queryFn: async () => {
++          const ids = await searchMpcFill(server, term, cardType, {
++            sourceId: null,
++            fuzzySearch: false,
++          });
++          return getMpcFillCards(server, ids.slice(0, 60));
++        },
++        retry: false,
++        staleTime: 300000,
++      });
++      candidates = list
++        .filter(
++          (c) =>
++            getIsMpcFillCardDownloadable(c) &&
++            c.identifier !== face.id &&
++            !prefs.hidden[c.identifier] &&
++            (c.dpi ?? 0) >= Math.max(prefs.dpi, 350) &&
++            c.name.toLowerCase() === face.name.toLowerCase(),
++        )
++        .sort((a, b) => (b.dpi ?? 0) - (a.dpi ?? 0))
++        .slice(0, 2)
++        .map((c) => ({ ...face, id: c.identifier }));
++    }
++    for (const candidate of candidates) {
++      try {
++        const next = await loadFace(client, candidate, s);
++        if ("isUpscaled" in next && next.isUpscaled) continue;
++        const b = await createImageBitmap(next.data);
++        try {
++          if (
++            b.width > width &&
++            b.height > height &&
++            (!pixels || samePixels(pixels, fingerprint(b)))
++          )
++            return next;
++        } finally {
++          b.close();
++        }
++      } catch {
++        continue;
++      }
++    }
++  } catch {
++    return base;
++  }
++  return base;
++}
 diff --git a/src/utils/artwork.test.ts b/src/utils/artwork.test.ts
 new file mode 100644
 index 0000000..1cbb0f3
@@ -16662,10 +17233,10 @@ index 0000000..ce149e9
 +}
 diff --git a/src/utils/calibration.ts b/src/utils/calibration.ts
 new file mode 100644
-index 0000000..a454ea2
+index 0000000..0bd8c62
 --- /dev/null
 +++ b/src/utils/calibration.ts
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,221 @@
 +import { downloadBlob } from "./download-blob";
 +import { coveringWidthMm } from "./print-margin";
 +import {
@@ -16675,8 +17246,9 @@ index 0000000..a454ea2
 +  type Tone,
 +  type Comparison,
 +} from "./print-profile";
++import { labels, smartCanvas, automatic } from "./smart-quality";
 +
-+export function sample(image: ImageBitmap | null, p: Profile) {
++export function sample(image: ImageBitmap | null, p: Pick<Profile, "page">) {
 +  const canvas = document.createElement("canvas");
 +  const w = Number(p.page.cardWidth),
 +    h = Number(p.page.cardHeight);
@@ -16772,7 +17344,7 @@ index 0000000..a454ea2
 +  source: HTMLCanvasElement,
 +  profile: Profile,
 +  paper: string,
-+  detail: Comparison,
++  detail: Comparison | "smart",
 +) {
 +  const { PDFDocument } = await import("pdf-lib");
 +  const pdf = await PDFDocument.create(),
@@ -16798,19 +17370,34 @@ index 0000000..a454ea2
 +    "ET-8550   /   " +
 +      paper.replace(/[^ -~]/g, "?").slice(0, 36) +
 +      "   /   " +
-+      (detail === "vivid"
-+        ? "Original + color variants"
-+        : detail
-+          ? "Contrast + sharpening"
-+          : "Brightness + saturation"),
++      (detail === "smart"
++        ? "Smart quality / adaptive color"
++        : detail === "vivid"
++          ? "Original + color variants"
++          : detail
++            ? "Contrast + sharpening"
++            : "Brightness + saturation"),
 +    { x: 10 * mm, y: h - 12 * mm, size: 11 },
 +  );
 +  page.drawText(
 +    "B brightness   C contrast   S saturation   W warmth   Sharp sharpening   V vibrance   Sh shadows   K black point   G gamma   /   100%",
 +    { x: 10 * mm, y: h - 17 * mm, size: 7 },
 +  );
-+  for (const [i, entry] of grid(profile.tone, detail).entries()) {
++  const samples =
++    detail === "smart"
++      ? labels.map((_, i) => ({
++          id: String.fromCharCode(65 + i),
++          tone: profile.tone,
++        }))
++      : grid(profile.tone, detail);
++  for (const [i, entry] of samples.entries()) {
 +    const canvas = renderTone(source, entry.tone);
++    if (detail === "smart")
++      smartCanvas(
++        canvas.getContext("2d")!,
++        { ...(profile.smart ?? automatic), color: true, variant: i },
++        paper,
++      );
 +    const png = await pdf.embedPng(canvas.toDataURL("image/png"));
 +    canvas.width = 0;
 +    const x = 9 * mm + cw * (i % 3),
@@ -16824,23 +17411,25 @@ index 0000000..a454ea2
 +    page.drawText(
 +      entry.id +
 +        "   " +
-+        (detail === "vivid"
-+          ? [
-+              "Original",
-+              "Saturation +5",
-+              "Saturation +10",
-+              "Vibrance +10",
-+              "Vibrance +20",
-+              "Vibrance +30",
-+              "Shadows +5",
-+              "Shadows +10",
-+              "Shadows +15",
-+            ][i]
-+          : label(entry.tone)),
++        (detail === "smart"
++          ? labels[i].replace("·", "/")
++          : detail === "vivid"
++            ? [
++                "Original",
++                "Saturation +5",
++                "Saturation +10",
++                "Vibrance +10",
++                "Vibrance +20",
++                "Vibrance +30",
++                "Shadows +5",
++                "Shadows +10",
++                "Shadows +15",
++              ][i]
++            : label(entry.tone)),
 +      {
 +        x: x + 2 * mm,
 +        y: y + 3 * mm,
-+        size: detail === "vivid" ? 9 : Math.min(6, cw / 35),
++        size: typeof detail === "string" ? 9 : Math.min(6, cw / 35),
 +      },
 +    );
 +  }
@@ -16859,7 +17448,13 @@ index 0000000..a454ea2
 +    "ET-8550-" +
 +      paper.replace(/[^a-z0-9_-]/gi, "-") +
 +      "-" +
-+      (detail === "vivid" ? "vivid" : detail ? "detail" : "color") +
++      (detail === "smart"
++        ? "smart"
++        : detail === "vivid"
++          ? "vivid"
++          : detail
++            ? "detail"
++            : "color") +
 +      ".pdf",
 +  );
 +}
@@ -19436,10 +20031,10 @@ index 0000000..376b436
 +});
 diff --git a/src/utils/print-profile.ts b/src/utils/print-profile.ts
 new file mode 100644
-index 0000000..cedaf9b
+index 0000000..3ede140
 --- /dev/null
 +++ b/src/utils/print-profile.ts
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,308 @@
 +import { create } from "zustand";
 +import { persist } from "zustand/middleware";
 +
@@ -19517,6 +20112,8 @@ index 0000000..cedaf9b
 +  };
 +}
 +export type Profile = ReturnType<typeof factory> & {
++  smart?: import("./smart-quality").Smart;
++  trimmer?: "swingline" | "hobby";
 +  registered?: boolean;
 +  trim?: boolean;
 +  foilWindow?: import("./finishing").WindowBox;
@@ -20296,11 +20893,12 @@ index 0000000..1fdd5d9
 +});
 diff --git a/src/utils/quick-print.ts b/src/utils/quick-print.ts
 new file mode 100644
-index 0000000..1b58663
+index 0000000..51a4074
 --- /dev/null
 +++ b/src/utils/quick-print.ts
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,118 @@
 +import {
++  type Profile,
 +  factory,
 +  matteSource,
 +  papers,
@@ -20333,7 +20931,7 @@ index 0000000..1b58663
 +  name: string,
 +  state = useProfiles.getState(),
 +) {
-+  const profile = state.profiles[paper] ?? factory(paper);
++  const profile: Profile = state.profiles[paper] ?? factory(paper);
 +  const stock = suggestedStock(paper)!;
 +  const own = state.profiles[paper];
 +  const valid =
@@ -20763,6 +21361,269 @@ index 0000000..5e07315
 +      },
 +    })),
 +  ];
++}
+diff --git a/src/utils/smart-quality.test.ts b/src/utils/smart-quality.test.ts
+new file mode 100644
+index 0000000..3ade5dc
+--- /dev/null
++++ b/src/utils/smart-quality.test.ts
+@@ -0,0 +1,71 @@
++import { it, expect } from "vitest";
++
++import {
++  automatic,
++  off,
++  enhancePixels,
++  inspect,
++  pngVersion,
++  samePixels,
++  stockResponse,
++  labels,
++} from "./smart-quality";
++
++const pixels = (values: number[]) =>
++  new Uint8ClampedArray(values.flatMap((v) => [v, v, v, 255]));
++it("preserves disabled output, transparency, and smooth regions", () => {
++  const a = pixels(Array<number>(9).fill(100));
++  a[3] = 80;
++  const b = a.slice();
++  enhancePixels(b, 3, { ...off, edges: true }, "Canon");
++  expect(b).toEqual(a);
++  enhancePixels(b, 3, off, "Canon");
++  expect(b).toEqual(a);
++});
++it("selectively sharpens detail within limits", () => {
++  const a = pixels([55, 55, 55, 55, 110, 55, 55, 55, 55]);
++  enhancePixels(a, 3, { ...off, edges: true }, "Koala");
++  expect(a[16]).toBe(124);
++  expect(a[0]).toBe(55);
++});
++it("deepens dark neutrals without flattening shadow levels", () => {
++  const a = pixels([0, 10, 20, 30, 55]);
++  enhancePixels(a, 5, { ...off, black: true }, "Canon");
++  expect(a[4]).toBeLessThan(10);
++  expect(a[8]).toBeGreaterThan(a[4]);
++  expect(a[12]).toBeGreaterThan(a[8]);
++  expect(a[16]).toBe(55);
++});
++it("distinguishes the nine samples and compensates differently per stock", () => {
++  const variants = labels.map((_, variant) => {
++    const a = new Uint8ClampedArray([68, 57, 51, 255, 120, 90, 75, 255]);
++    enhancePixels(a, 2, { ...automatic, variant }, "Canon");
++    return a.join();
++  });
++  expect(new Set(variants).size).toBe(9);
++  expect(stockResponse("Astrobrights").floor).toBeGreaterThan(
++    stockResponse("Crowned").floor,
++  );
++});
++it("scores resolution without counting enlarged pixels", () => {
++  const d = pixels([30, 180, 80, 60, 70, 55]);
++  expect(inspect(d, 3, 90).score).toBeLessThan(inspect(d, 3, 350).score);
++  expect(inspect(d, 3, 1800).score).toBeLessThanOrEqual(100);
++  expect(inspect(new Uint8ClampedArray(4), 1, 600).score).toBe(0);
++});
++it("preserves exact printing and face and rejects other hosts", () => {
++  const path = "back/1/a/1aaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
++  expect(
++    pngVersion("https://cards.scryfall.io/normal/" + path + ".jpg?1"),
++  ).toBe("https://cards.scryfall.io/png/" + path + ".png");
++  expect(
++    pngVersion("https://example.org/normal/" + path + ".jpg"),
++  ).toBeUndefined();
++});
++it("rejects a localized image difference even on otherwise identical images", () => {
++  const a = pixels(Array<number>(200).fill(50));
++  const b = a.slice();
++  b[6] = 200;
++  expect(samePixels(a, b)).toBe(false);
++  expect(samePixels(a, a)).toBe(true);
++});
+diff --git a/src/utils/smart-quality.ts b/src/utils/smart-quality.ts
+new file mode 100644
+index 0000000..9c075b1
+--- /dev/null
++++ b/src/utils/smart-quality.ts
+@@ -0,0 +1,180 @@
++export type Smart = {
++  color: boolean;
++  edges: boolean;
++  black: boolean;
++  upgrade: boolean;
++  variant: number;
++};
++export const off: Smart = {
++  color: false,
++  edges: false,
++  black: false,
++  upgrade: false,
++  variant: 4,
++};
++export const automatic = { ...off, color: true, edges: true, black: true };
++export const labels = [
++  "Soft · Natural",
++  "Soft · Balanced",
++  "Soft · Vivid",
++  "Neutral · Natural",
++  "Neutral · Balanced",
++  "Neutral · Vivid",
++  "Bright · Natural",
++  "Bright · Balanced",
++  "Bright · Vivid",
++];
++export function stockResponse(name: string) {
++  if (name.startsWith("Astrobrights"))
++    return { loss: 0.18, floor: 23, lift: 1.3 };
++  if (name.startsWith("Crowned")) return { loss: 0.035, floor: 7, lift: 0.7 };
++  if (name.startsWith("Koala")) return { loss: 0.085, floor: 13, lift: 0.93 };
++  return { loss: 0.1, floor: 15, lift: 1 };
++}
++const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
++export function inspect(data: Uint8ClampedArray, width: number, ppi: number) {
++  let n = 0,
++    sum = 0,
++    chroma = 0,
++    black = 0,
++    white = 0,
++    detail = 0;
++  const stride = Math.max(1, Math.floor(Math.sqrt(data.length / 160000)));
++  const height = Math.floor(data.length / (4 * width));
++  for (let y = 0; y < height; y += stride)
++    for (let x = 0; x < width; x += stride) {
++      const i = 4 * (y * width + x);
++      if (data[i + 3] < 128) continue;
++      const r = data[i],
++        g = data[i + 1],
++        b = data[i + 2],
++        v = (r * 3 + g * 6 + b) / 10;
++      sum += v;
++      chroma += Math.max(r, g, b) - Math.min(r, g, b);
++      if (v < 7) black++;
++      if (v > 249) white++;
++      if (
++        x &&
++        Math.abs(v - (data[i - 4] * 3 + data[i - 3] * 6 + data[i - 2]) / 10) >
++          24
++      )
++        detail++;
++      n++;
++    }
++  if (!n) return { score: 0, mean: 0, spread: 0, clipped: 1, detail: 0 };
++  const clipped = (black + white) / n;
++  const score = Math.round(
++    55 * clamp(ppi / 350, 0, 1) +
++      25 * (1 - clipped) +
++      20 * clamp(detail / n / 0.032, 0, 1),
++  );
++  return {
++    score,
++    mean: sum / n,
++    spread: chroma / n,
++    clipped,
++    detail: detail / n,
++  };
++}
++export function enhancePixels(
++  data: Uint8ClampedArray,
++  width: number,
++  s: Smart,
++  paper: string,
++) {
++  const { mean, spread } = inspect(data, width, 300),
++    { lift } = stockResponse(paper);
++  const bright = s.color
++    ? clamp((121 - mean) * 0.23, -5, 16) * lift +
++      (Math.floor(s.variant / 3) - 1) * 9
++    : 0;
++  const vivid = s.color
++    ? clamp((75 - spread) * 0.0025, 0, 0.16) * lift +
++      ((s.variant % 3) - 1) * 0.11
++    : 0;
++  const stride = 4 * width,
++    above = new Uint8ClampedArray(stride),
++    left = [0, 0, 0];
++  for (let i = 0; i < data.length; i += 4) {
++    const x = i % stride,
++      r = data[i],
++      g = data[i + 1],
++      b = data[i + 2],
++      gray = 0.3 * r + 0.6 * g + 0.1 * b;
++    const range = Math.max(r, g, b) - Math.min(r, g, b);
++    const ink =
++      s.black && range < 20 && gray < 50
++        ? gray * 0.29 * (1 - gray / 50) * (1 - range / 20)
++        : 0;
++    const curve = bright * 4 * (gray / 255) * (1 - gray / 255);
++    for (let c = 0; c < 3; c++) {
++      const j = i + c,
++        v = data[j];
++      let edge = 0;
++      if (
++        s.edges &&
++        x >= 4 &&
++        x < stride - 4 &&
++        i >= stride &&
++        j + stride < data.length
++      ) {
++        const residual =
++          v - (left[c] + above[x + c] + data[j + 4] + data[j + stride]) / 4;
++        edge = clamp(
++          residual * 0.52 * clamp((Math.abs(residual) - 3) / 16, 0, 1),
++          -14,
++          14,
++        );
++      }
++      left[c] = above[x + c] = v;
++      data[j] = v + curve + (v - gray) * vivid * (1 - range / 255) + edge - ink;
++    }
++  }
++}
++export function smartCanvas(
++  ctx: CanvasRenderingContext2D,
++  s: Smart | undefined,
++  paper: string,
++  simulate = false,
++) {
++  if (!simulate && (!s || !(s.color || s.black || s.edges))) return;
++  const { width, height } = ctx.canvas,
++    p = ctx.getImageData(0, 0, width, height);
++  if (s) enhancePixels(p.data, width, s, paper);
++  if (simulate) {
++    const { floor, loss } = stockResponse(paper);
++    for (let i = 0; i < p.data.length; i += 4) {
++      const gray = (p.data[i] + p.data[i + 1] + p.data[i + 2]) / 3;
++      for (let c = 0; c < 3; c++)
++        p.data[i + c] =
++          floor +
++          ((242 - floor) * (gray + (p.data[i + c] - gray) * (1 - loss))) / 255;
++    }
++  }
++  ctx.putImageData(p, 0, 0);
++}
++export function pngVersion(uri: string) {
++  const match =
++    /^https:\/\/cards\.scryfall\.io\/(?:small|normal|large)\/((?:front|back)\/[a-f0-9]\/[a-f0-9]\/[a-f0-9-]{36})\.jpg(?:\?.*)?$/i.exec(
++      uri,
++    );
++  return match
++    ? "https://cards.scryfall.io/png/" + match[1] + ".png"
++    : undefined;
++}
++// Reject local differences as well as broad changes of frame or artwork.
++export function samePixels(a: Uint8ClampedArray, b: Uint8ClampedArray) {
++  if (a.length !== b.length || !a.length) return false;
++  let total = 0;
++  for (let i = 0; i < a.length; i += 4) {
++    const diff = Math.max(
++      Math.abs(a[i] - b[i]),
++      Math.abs(a[i + 1] - b[i + 1]),
++      Math.abs(a[i + 2] - b[i + 2]),
++      Math.abs(a[i + 3] - b[i + 3]),
++    );
++    if (diff > 45) return false;
++    total += diff;
++  }
++  return (total * 4) / a.length < 5;
 +}
 diff --git a/src/utils/studio.test.ts b/src/utils/studio.test.ts
 new file mode 100644
@@ -21539,10 +22400,10 @@ index 0000000..f3e1f17
 +});
 diff --git a/src/utils/transfer/portable.ts b/src/utils/transfer/portable.ts
 new file mode 100644
-index 0000000..1db2c72
+index 0000000..d03add9
 --- /dev/null
 +++ b/src/utils/transfer/portable.ts
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,153 @@
 +import { z } from "zod";
 +
 +import type { ProjectsMap } from "@/context/ImagesContext";
@@ -21602,6 +22463,16 @@ index 0000000..1db2c72
 +});
 +const paperName = z.string().refine(validName);
 +const profile = z.object({
++  smart: z
++    .object({
++      color: z.boolean(),
++      edges: z.boolean(),
++      black: z.boolean(),
++      upgrade: z.boolean(),
++      variant: z.number().int().min(0).max(8),
++    })
++    .optional(),
++  trimmer: z.enum(["swingline", "hobby"]).optional(),
 +  registered: z.boolean().optional(),
 +  trim: z.boolean().optional(),
 +  foilWindow: z

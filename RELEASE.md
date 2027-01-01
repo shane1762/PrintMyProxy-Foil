@@ -1,11 +1,10 @@
-## Foil Edition 4.0 · Printing and cutting
+## Foil Edition 4.1 · Print quality
 
-Open Print Studio → Calibration, select the paper and choose Finishing. Save and apply keeps the settings on this computer.
+In Print Studio open Calibration → Quality and select a paper. Choose Auto optimize or turn on individual controls. Save and apply keeps your choice with this paper. Ctrl+P also has a per-paper switch under Quality & paper inventory.
 
-- Save the two-page ET-8550 calibration PDF. Print both faces of one sheet at 100%, with long-edge flip, borderless off and the intended paper settings. Measure the 100 mm bar before continuing.
-- Scan each face upright at 300 dpi in color. Crop exactly to the page edges without automatic skew or color corrections. Load the front and back PNG or JPEG files to calculate translation and rotation for both faces. Check the draft and choose Use calculated alignment. You can copy alignment between profiles of the same sheet size.
-- The front scan alone gives a starting estimate for paper color from six patches. It replaces brightness, contrast, saturation and warmth for that paper. Scanner behavior affects the result. Check a proof under neutral light.
-- Set guides and automatic bleed fits nine standard cards with thin black trim marks in the margins for a straight sliding trimmer. Set alignment first. Cut strips before separating the individual cards. Trim to the selected card dimensions.
-- For selective holo, adjust the rectangular artwork window per paper. Print the film template on ordinary paper at actual size. Use it as a pattern to cut transparent adhesive film and apply the pieces to dry prints. Optional brightening affects only the window on foil fronts. Group cards with similar frames.
-
-Quick Print reads saved finishing settings for compatible paper sizes. Check the generated sheet preview and one physical proof before a large job.
+- Adaptive color gently opens dark midtones and brings out muted colors. Edge sharpening targets fine detail and the black adjustment deepens dark neutrals. Processing affects printed fronts and leaves saved artwork unchanged.
+- Review each front’s estimated score out of 100, source resolution and warnings. Scores use detail, usable resolution and clipped tones. An intentional solid background can score lower.
+- Compare the source with optimized output and an approximate paper simulation. Check a physical proof before printing a deck. The simulation is illustrative and does not replace an ICC profile.
+- Enable higher-resolution artwork lookup separately. For supported Scryfall JPEGs the app tries the same printing and face as a PNG. For low-resolution MPCFill fronts it checks up to two higher-DPI candidates with the same name and compares their pixels. Visual matches can be imperfect. Review Preview sheets. Local and locked artwork are excluded from replacement.
+- Save a nine-sample PDF, print it at actual size, and pick the best letter on the Quality tab. Keep the Epson driver settings consistent.
+- Finishing supports the Swingline ClassicCut Lite 12-inch and Hello Hobby 13-inch trimmers.

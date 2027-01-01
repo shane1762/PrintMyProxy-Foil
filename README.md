@@ -1,10 +1,21 @@
-# Print My Proxy · Foil Edition 4.0
+# Print My Proxy · Foil Edition 4.1
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Foil Edition 4.1 · Print quality
+
+In Print Studio open Calibration → Quality and select a paper. Choose Auto optimize or turn on individual controls. Save and apply keeps your choice with this paper. Ctrl+P also has a per-paper switch under Quality & paper inventory.
+
+- Adaptive color gently opens dark midtones and brings out muted colors. Edge sharpening targets fine detail and the black adjustment deepens dark neutrals. Processing affects printed fronts and leaves saved artwork unchanged.
+- Review each front’s estimated score out of 100, source resolution and warnings. Scores use detail, usable resolution and clipped tones. An intentional solid background can score lower.
+- Compare the source with optimized output and an approximate paper simulation. Check a physical proof before printing a deck. The simulation is illustrative and does not replace an ICC profile.
+- Enable higher-resolution artwork lookup separately. For supported Scryfall JPEGs the app tries the same printing and face as a PNG. For low-resolution MPCFill fronts it checks up to two higher-DPI candidates with the same name and compares their pixels. Visual matches can be imperfect. Review Preview sheets. Local and locked artwork are excluded from replacement.
+- Save a nine-sample PDF, print it at actual size, and pick the best letter on the Quality tab. Keep the Epson driver settings consistent.
+- Finishing supports the Swingline ClassicCut Lite 12-inch and Hello Hobby 13-inch trimmers.
 
 ## Foil Edition 4.0 · Printing and cutting
 
@@ -259,7 +270,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 4.0 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 4.1 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
@@ -268,3 +279,7 @@ Only the publish job can write releases. It runs independently of the upstream b
 ## Reproduce
 
 Use the repository revision and upstream revision listed in a release. Clone upstream into original, check out that upstream SHA and run bash tools/build.sh from this repository on Linux with Node 24, Go 1.25+, Git, npm and GITHUB_RUN_ID set to the decimal build number. For local tests, copy RELEASE.md to win/notes.txt and put the upstream package version in win/upstream.txt. The result is in out. Releases also provide modified application source. The Go host and automation are in this repository. License notices are included under notices.
+
+## Development milestone
+
+After publishing 4.5, prepare a development handoff covering changes through 4.5, the upstream patch and release workflow, verification results, hardware tests still needed and the remaining roadmap.
