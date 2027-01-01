@@ -11,6 +11,30 @@ index b99237c..9a49e8a 100644
      <meta
        name="description"
        content="Lay out and print proxy playing cards at home, with bleed, cut guides, duplex alignment and auto-cutter support."
+diff --git a/package-lock.json b/package-lock.json
+index 31c7014..c75f578 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -34,6 +34,7 @@
+         "react-dom": "^19.2.7",
+         "react-icons": "^5.6.0",
+         "zod": "^4.4.3",
++        "uqr": "0.1.3",
+         "zustand": "^5.0.14"
+       },
+       "devDependencies": {
+diff --git a/package.json b/package.json
+index 37c5d72..5089f51 100644
+--- a/package.json
++++ b/package.json
+@@ -67,6 +67,7 @@
+     "react-dom": "^19.2.7",
+     "react-icons": "^5.6.0",
+     "zod": "^4.4.3",
++    "uqr": "0.1.3",
+     "zustand": "^5.0.14"
+   },
+   "devDependencies": {
 diff --git a/src/Layout.tsx b/src/Layout.tsx
 index 87345e6..15aa2f0 100644
 --- a/src/Layout.tsx
@@ -614,10 +638,10 @@ index f14587c..7122b13 100644
      </VStack>
 diff --git a/src/components/Header/Accessories.tsx b/src/components/Header/Accessories.tsx
 new file mode 100644
-index 0000000..adc296b
+index 0000000..fb26923
 --- /dev/null
 +++ b/src/components/Header/Accessories.tsx
-@@ -0,0 +1,620 @@
+@@ -0,0 +1,631 @@
 +import { Button, HStack, Stack, Text, Input, Box } from "@chakra-ui/react";
 +import { useQueryClient } from "@tanstack/react-query";
 +import { useContext, useState, useEffect, useRef } from "react";
@@ -654,6 +678,7 @@ index 0000000..adc296b
 +  MpcFillPrintings,
 +  type MpcFillFilters,
 +} from "../Preview/Card/MpcFillPrintings";
++import { DeckKit } from "./DeckKit";
 +import { appendAccessories } from "./PrintQueue";
 +
 +function Labels({ deck }: { deck: string }) {
@@ -876,7 +901,7 @@ index 0000000..adc296b
 +    activeProjectName ||
 +    sortedSlots.find((s) => s.source)?.source?.title ||
 +    "My deck";
-+  const [labels, tab] = useState(false),
++  const [labels, tab] = useState<"tokens" | "labels" | "kit">("tokens"),
 +    [rows, set] = useState<Accessory[]>([]),
 +    [busy, wait] = useState(true);
 +  const [note, say] = useState(""),
@@ -1010,17 +1035,24 @@ index 0000000..adc296b
 +          <HStack>
 +            <Button
 +              size="sm"
-+              variant={labels ? "outline" : "solid"}
-+              onClick={() => tab(false)}
++              variant={labels === "tokens" ? "solid" : "outline"}
++              onClick={() => tab("tokens")}
 +            >
 +              Tokens &amp; emblems
 +            </Button>
 +            <Button
 +              size="sm"
-+              variant={labels ? "solid" : "outline"}
-+              onClick={() => tab(true)}
++              variant={labels === "labels" ? "solid" : "outline"}
++              onClick={() => tab("labels")}
 +            >
 +              Box labels
++            </Button>
++            <Button
++              size="sm"
++              variant={labels === "kit" ? "solid" : "outline"}
++              onClick={() => tab("kit")}
++            >
++              Deck package
 +            </Button>
 +          </HStack>
 +        </Stack>
@@ -1030,8 +1062,11 @@ index 0000000..adc296b
 +          <Text>Open a deck to scan its cards or create a label.</Text>
 +        ) : (
 +          <>
-+            <div hidden={!labels}>{labels && <Labels deck={deck} />}</div>
-+            {!labels && (
++            {labels === "labels" && <Labels deck={deck} />}
++            <div hidden={labels !== "kit"}>
++              <DeckKit deck={deck} rows={rows} scanning={busy} note={note} />
++            </div>
++            {labels === "tokens" && (
 +              <Stack gap="3" pb="3">
 +                <Text fontSize="sm" fontWeight="medium">
 +                  {busy ? "Checking Scryfall…" : note}
@@ -1190,7 +1225,7 @@ index 0000000..adc296b
 +          </>
 +        )}
 +      </DialogBody>
-+      {!labels && (
++      {labels === "tokens" && (
 +        <DialogFooter>
 +          <Stack width="full">
 +            {official && (
@@ -2490,6 +2525,221 @@ index 0000000..81e4fa8
 +        />
 +      )}
 +    </>
++  );
++}
+diff --git a/src/components/Header/DeckKit.tsx b/src/components/Header/DeckKit.tsx
+new file mode 100644
+index 0000000..176aac7
+--- /dev/null
++++ b/src/components/Header/DeckKit.tsx
+@@ -0,0 +1,209 @@
++import { Button, Stack, HStack, Input, Text } from "@chakra-ui/react";
++import { useQueryClient } from "@tanstack/react-query";
++import { useContext, useState } from "react";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { useSettingsStore } from "@/store/settingsStore";
++import type { Accessory } from "@/utils/accessories";
++import { loadFace } from "@/utils/art-upgrade";
++import { getImageName } from "@/utils/change-print-queue";
++import { deckLink, sections, produce, type Section } from "@/utils/deck-kit";
++
++export function DeckKit({
++  deck,
++  rows,
++  scanning,
++  note,
++}: {
++  deck: string;
++  rows: Accessory[];
++  scanning: boolean;
++  note: string;
++}) {
++  const { sortedSlots, isRendering } = useContext(ImagesContext);
++  const cards = sortedSlots.filter((s) => s.front);
++  const settings = useSettingsStore((s) => s.settings);
++  const client = useQueryClient();
++  const [title, rename] = useState(deck),
++    [id, pick] = useState(
++      (cards.find((s) => s.source?.leader || s.source?.commander) ?? cards[0])
++        ?.id,
++    );
++  const [depth, resize] = useState("70"),
++    [notes, edit] = useState(""),
++    [qr, link] = useState(false);
++  const [parts, select] = useState<Section[]>([...sections]);
++  const [a4, paper] = useState(
++    Math.abs(
++      Number(settings.pageWidth) * (settings.unit === "in" ? 25.4 : 1) - 210,
++    ) < 1,
++  );
++  const [busy, wait] = useState(false),
++    [message, status] = useState("");
++  const commander = cards.find((c) => c.id === id);
++  const url = deckLink(cards);
++  const total = rows.reduce((n, r) => n + r.qty, 0);
++  async function save() {
++    if (!commander?.front || busy) return;
++    wait(true);
++    status("Preparing artwork…");
++    try {
++      const pages = await produce({
++        title: title.trim(),
++        name: commander.source?.name ?? getImageName(commander.front),
++        leader: commander.front,
++        cards,
++        rows,
++        depth: Number(depth),
++        notes,
++        parts,
++        link: qr ? url : "",
++        a4,
++        status,
++        art: async (face) =>
++          (await loadFace(client, { ...face, uuid: "package" }, settings)).data,
++      });
++      status(pages + " pages prepared. Print single-sided at actual size.");
++    } catch (e) {
++      status(
++        e instanceof Error
++          ? e.message
++          : "Could not prepare the package. Check artwork availability.",
++      );
++    } finally {
++      wait(false);
++    }
++  }
++  return (
++    <fieldset disabled={busy}>
++      <Stack gap="3" pb="5">
++        <Text fontWeight="bold">
++          {cards.length} cards · {total} token and accessory copies
++        </Text>
++        <Text fontSize="sm">
++          {scanning ? "Checking Scryfall…" : note} Review quantities in Tokens
++          &amp; emblems. Empty token sections are skipped.
++        </Text>
++        <label>
++          Package title
++          <Input
++            value={title}
++            maxLength={100}
++            onChange={(e) => rename(e.target.value)}
++          />
++        </label>
++        <label>
++          Commander artwork{" "}
++          <select
++            style={{ maxWidth: "100%" }}
++            value={id}
++            onChange={(e) => pick(e.target.value)}
++          >
++            {cards.map((c, i) => (
++              <option key={c.id} value={c.id}>
++                {i + 1} · {c.source?.name ?? getImageName(c.front!)}
++              </option>
++            ))}
++          </select>
++        </label>
++        <HStack wrap="wrap" gap="4">
++          {sections.map((s) => (
++            <label key={s}>
++              <input
++                type="checkbox"
++                checked={parts.includes(s)}
++                onChange={(e) =>
++                  select(
++                    e.target.checked
++                      ? [...parts, s]
++                      : parts.filter((x) => x !== s),
++                  )
++                }
++              />{" "}
++              {s}
++            </label>
++          ))}
++        </HStack>
++        <HStack wrap="wrap">
++          <label>
++            Paper{" "}
++            <select
++              value={a4 ? "A4" : "Letter"}
++              onChange={(e) => paper(e.target.value === "A4")}
++            >
++              <option>Letter</option>
++              <option>A4</option>
++            </select>
++          </label>
++          {parts.includes("Deck box") && (
++            <label>
++              Box depth (mm){" "}
++              <Input
++                type="number"
++                w="90px"
++                min={25}
++                max={86}
++                value={depth}
++                onChange={(e) => resize(e.target.value)}
++              />
++            </label>
++          )}
++        </HStack>
++        {parts.includes("Deck box") && (
++          <Text fontSize="sm">
++            Two-piece tuck box · 70 × 97 mm panels. Measure your sleeved stack
++            including tokens and add 2–3 mm for clearance. Test on plain paper
++            first.
++          </Text>
++        )}
++        {parts.includes("Reference cards") && (
++          <label>
++            Combos and interactions
++            <textarea
++              rows={4}
++              style={{ width: "100%", padding: 8, border: "1px solid #777" }}
++              maxLength={4000}
++              value={notes}
++              onChange={(e) => edit(e.target.value)}
++              placeholder="Enter your play lines or leave blank for token sources or a write-in card."
++            />
++          </label>
++        )}
++        {url ? (
++          <label>
++            <input
++              type="checkbox"
++              checked={qr}
++              onChange={(e) => link(e.target.checked)}
++            />{" "}
++            Print Archidekt QR codes on box, display and dividers · {url}
++          </label>
++        ) : (
++          <Text fontSize="sm">
++            QR codes require a single linked Archidekt deck.
++          </Text>
++        )}
++        <Text fontSize="sm">
++          Single-sided PDF · 63 × 88 mm fronts · regular and foil sheets
++          separate. Uses current artwork without printer corrections. For backs
++          or calibrated printing use Print Studio.
++        </Text>
++        <Text role="status">{message}</Text>
++        <Button
++          disabled={
++            !parts.length ||
++            !title.trim() ||
++            !commander ||
++            isRendering ||
++            (scanning &&
++              (parts.includes("Tokens & emblems") ||
++                parts.includes("Reference cards")))
++          }
++          onClick={() => void save()}
++        >
++          {busy ? "Generating…" : "Save deck package PDF"}
++        </Button>
++      </Stack>
++    </fieldset>
 +  );
 +}
 diff --git a/src/components/Header/Finishing.tsx b/src/components/Header/Finishing.tsx
@@ -8621,7 +8871,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..d67cf24 100644
+index 5484f0b..fd994d1 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -8663,7 +8913,7 @@ index 5484f0b..d67cf24 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 4.3 · Updates"}
++            : "Foil 4.4 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -13394,7 +13644,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..d5895ce
+index 0000000..0b80ea4
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -13840,7 +14090,7 @@ index 0000000..d5895ce
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 4.3</small>
++            Print My Proxy<small>FOIL EDITION 4.4</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -13954,7 +14204,7 @@ index 0000000..d5895ce
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 4.3</b>
++                      <b>Foil Edition 4.4</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -18418,6 +18668,459 @@ index 0000000..c92a8c7
 +    }
 +    if (i + 1 < unique.length)
 +      await new Promise((resolve) => setTimeout(resolve, delay));
++  }
++}
+diff --git a/src/utils/deck-kit.test.ts b/src/utils/deck-kit.test.ts
+new file mode 100644
+index 0000000..39a5f63
+--- /dev/null
++++ b/src/utils/deck-kit.test.ts
+@@ -0,0 +1,45 @@
++import { expect, it, vi } from "vitest";
++
++import type { SlotInputData } from "@/context/ImagesContext";
++
++import { deckLink, groups, layout, net, reference } from "./deck-kit";
++
++vi.mock("./download-blob", () => ({ downloadBlob: vi.fn() }));
++vi.mock("./accessories", () => ({ makeSlots: vi.fn() }));
++const card = (deck: string, isFoil = false) =>
++  ({
++    source: { deck },
++    front: { name: "test", uri: "https://example.org" },
++    back: null,
++    isFoil,
++  }) as SlotInputData;
++it("links a single numeric deck without exposing session details", () => {
++  expect(deckLink([card("12"), card("12")])).toBe(
++    "https://archidekt.com/decks/12",
++  );
++  expect(deckLink([card("12"), card("13")])).toBe("");
++  expect(deckLink([card("12?key=secret")])).toBe("");
++});
++it("separates foil sheets and keeps copies", () => {
++  expect(
++    groups([card("1"), card("2", true), card("1")]).map((r) => r.length),
++  ).toEqual([2, 1]);
++});
++it("leaves room for nine cards and the largest box on either sheet", () => {
++  for (const a4 of [true, false]) {
++    const p = layout(a4),
++      n = net(86);
++    expect(n.w + n.d + n.tab).toBeLessThan(p.w - 20);
++    expect(n.h + n.base + n.lid).toBeLessThan(p.h - 30);
++    expect(p.point(8).x + 63).toBeLessThan(p.w - 7);
++    expect(p.point(8).y + 88).toBeLessThan(p.h - 5);
++  }
++  expect(() => net(NaN)).toThrow();
++  expect(() => net(87)).toThrow();
++});
++it("paginates long combos without losing words", () => {
++  const s = "Activate. ".repeat(110);
++  const pages = reference(s, [], "", 0);
++  expect(pages.length).toBeGreaterThan(1);
++  expect(pages.flat().join("").replaceAll(" ", "")).toBe(s.replaceAll(" ", ""));
++});
+diff --git a/src/utils/deck-kit.ts b/src/utils/deck-kit.ts
+new file mode 100644
+index 0000000..8635fd9
+--- /dev/null
++++ b/src/utils/deck-kit.ts
+@@ -0,0 +1,396 @@
++import { encode } from "uqr";
++
++import type { SlotInputData, ImageData } from "@/context/ImagesContext";
++
++import { type Accessory, makeSlots } from "./accessories";
++import { downloadBlob } from "./download-blob";
++import { PRINT_MARGIN_MM } from "./print-margin";
++
++export const sections = [
++  "Deck",
++  "Tokens & emblems",
++  "Deck box",
++  "Reference cards",
++  "Commander display",
++  "Dividers",
++  "Trackers",
++] as const;
++export type Section = (typeof sections)[number];
++export function deckLink(cards: SlotInputData[]) {
++  const ids = new Set(cards.map((c) => c.source?.deck).filter(Boolean));
++  const id = [...ids][0];
++  return ids.size === 1 && id && /^[1-9]\d*$/.test(id)
++    ? "https://archidekt.com/decks/" + id
++    : "";
++}
++export function net(depth: number) {
++  if (!Number.isFinite(depth) || depth < 25 || depth > 86)
++    throw Error("Choose a box depth between 25 and 86 mm.");
++  return {
++    w: 70,
++    h: 97,
++    d: depth,
++    tab: 10,
++    base: depth / 2 + 7,
++    lid: depth + 12,
++  };
++}
++export function groups(cards: SlotInputData[]) {
++  return [false, true].map((foil) =>
++    cards.filter((c) => !!c.isFoil === foil && c.front),
++  );
++}
++export function layout(a4: boolean) {
++  const w = a4 ? 210 : 215.9,
++    h = a4 ? 297 : 279.4;
++  return {
++    w,
++    h,
++    point: (i: number) => ({
++      x: (w - 192) / 2 + (i % 3) * 64.5,
++      y: (h - 267) / 2 + Math.floor(i / 3) * 89.5,
++    }),
++  };
++}
++export function reference(
++  notes: string,
++  rows: Accessory[],
++  title: string,
++  count: number,
++) {
++  const text =
++    notes.trim() ||
++    rows
++      .filter((r) => r.qty > 0)
++      .map((r) => r.name + " × " + r.qty + " — " + r.sources.join(", "))
++      .join("\n") ||
++    title +
++      " · " +
++      count +
++      " cards\n\nOpening hand\n\n\nKey interactions\n\n\nWin conditions";
++  const lines = text.split("\n").flatMap((l) => {
++    const out: string[] = [];
++    while (l.length > 30) {
++      const split = l.lastIndexOf(" ", 30);
++      const n = split > 10 ? split : 30;
++      out.push(l.slice(0, n));
++      l = l.slice(n).trimStart();
++    }
++    return [...out, l];
++  });
++  const result: string[][] = [];
++  for (let i = 0; i < lines.length; i += 13)
++    result.push(lines.slice(i, i + 13));
++  return result;
++}
++type Kit = {
++  cards: SlotInputData[];
++  rows: Accessory[];
++  title: string;
++  name: string;
++  leader: ImageData;
++  depth: number;
++  notes: string;
++  link: string;
++  a4: boolean;
++  parts: Section[];
++  art: (face: ImageData) => Promise<Blob>;
++  status: (message: string) => void;
++};
++export async function produce(k: Kit) {
++  const { PDFDocument } = await import("pdf-lib");
++  const pdf = await PDFDocument.create();
++  const { w, h, point } = layout(k.a4);
++  const mm = 72 / 25.4;
++  const canvas = document.createElement("canvas");
++  canvas.width = Math.round(w * 12);
++  canvas.height = Math.round(h * 12);
++  const g = canvas.getContext("2d")!;
++  const ink = "#152538",
++    accent = "#116860",
++    gold = "#d7ad66";
++  const rect = (x: number, y: number, a: number, b: number, color = ink) => {
++    g.fillStyle = color;
++    g.fillRect(x, y, a, b);
++  };
++  function label(
++    s: string,
++    x: number,
++    y: number,
++    size: number,
++    max: number,
++    color = ink,
++  ) {
++    g.fillStyle = color;
++    g.font = "bold " + size + "px Arial, sans-serif";
++    g.fillText(s, x, y, max);
++  }
++  function line(x: number, y: number, a: number, b: number, fold = false) {
++    g.beginPath();
++    g.setLineDash(fold ? [1.6, 1] : []);
++    g.strokeStyle = fold ? accent : ink;
++    g.lineWidth = 0.18;
++    g.moveTo(x, y);
++    g.lineTo(a, b);
++    g.stroke();
++    g.setLineDash([]);
++  }
++  function page() {
++    g.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
++    rect(0, 0, w, h, "white");
++  }
++  async function commit() {
++    const p = pdf.addPage([w * mm, h * mm]);
++    const img = await pdf.embedJpg(canvas.toDataURL("image/jpeg", 0.96));
++    p.drawImage(img, { x: 0, y: 0, width: w * mm, height: h * mm });
++  }
++  function qr(x: number, y: number) {
++    if (!k.link) return;
++    const code = encode(k.link, { border: 4 });
++    rect(x, y, 22, 22, "white");
++    const a = 22 / code.size;
++    code.data.forEach((row, i) =>
++      row.forEach((on, j) => {
++        if (on) rect(x + j * a, y + i * a, a + 0.03, a + 0.03, "black");
++      }),
++    );
++  }
++  function draw(b: ImageBitmap, x: number, y: number, width: number) {
++    const scale = width / 63,
++      m = PRINT_MARGIN_MM * scale;
++    const height = 88 * scale;
++    const zoom = Math.max(
++      (width + 2 * m) / b.width,
++      (height + 2 * m) / b.height,
++    );
++    g.save();
++    g.beginPath();
++    g.rect(x, y, width, height);
++    g.clip();
++    g.drawImage(
++      b,
++      x + (width - b.width * zoom) / 2,
++      y + (height - b.height * zoom) / 2,
++      b.width * zoom,
++      b.height * zoom,
++    );
++    g.restore();
++  }
++  function cuts(x: number, y: number, a = 63, b = 88) {
++    for (const dx of [0, a])
++      for (const dy of [0, b]) {
++        line(x + dx, y + dy, x + dx + (dx ? 0.65 : -0.65), y + dy);
++        line(x + dx, y + dy, x + dx, y + dy + (dy ? 0.65 : -0.65));
++      }
++  }
++  const has = (s: Section) => k.parts.includes(s);
++  const tokens =
++    has("Tokens & emblems") && k.rows.some((r) => r.qty)
++      ? makeSlots(k.rows)
++      : [];
++  const leader =
++    has("Deck box") || has("Commander display")
++      ? await createImageBitmap(await k.art(k.leader))
++      : undefined;
++  try {
++    for (const [kind, list] of [
++      ["Deck", k.cards],
++      ["Tokens & emblems", tokens],
++    ] as const) {
++      if (!has(kind)) continue;
++      for (const [foil, group] of groups(list).entries()) {
++        for (let i = 0; i < group.length; i += 9) {
++          page();
++          label(
++            kind +
++              "   /   " +
++              (foil ? "FOIL" : "REGULAR") +
++              "   ·   " +
++              k.title,
++            9,
++            (h - 267) / 2 - 1,
++            2.4,
++            w - 18,
++          );
++          for (const [j, slot] of group.slice(i, i + 9).entries()) {
++            k.status(kind + " · " + (i + j + 1) + " / " + group.length);
++            const b = await createImageBitmap(await k.art(slot.front!));
++            const { x, y } = point(j);
++            try {
++              draw(b, x, y, 63);
++              cuts(x, y);
++            } finally {
++              b.close();
++            }
++          }
++          await commit();
++        }
++      }
++    }
++    if (has("Deck box") && leader) {
++      const { w: a, h: b, d, base, lid, tab } = net(k.depth);
++      for (const rear of [false, true]) {
++        page();
++        const x = (w - a - d - tab) / 2,
++          y = (h - b - lid - base) / 2 + lid;
++        label(
++          rear ? "02    BACK  /  LID" : "01    FRONT  /  SIDE",
++          10,
++          13,
++          4,
++          90,
++        );
++        label("SOLID   Cut      – – –   Fold", w - 82, 13, 3, 72, accent);
++        g.save();
++        g.translate(x, y);
++        rect(1, 1, a - 2, b - 2, ink);
++        if (!rear) {
++          draw(leader, 5, 3, 60);
++          label(k.title, 4, 93, 4, a - 8, "white");
++        } else {
++          label("COMMANDER", 5, 11, 3, a - 10, gold);
++          label(k.name, 5, 20, 4.6, a - 10, "white");
++          label(k.title, 5, 31, 4, a - 10, "white");
++          label(k.cards.length + " CARDS", 5, 41, 3, a - 10, gold);
++          qr(5, 54);
++          if (k.link) label("ARCHIDEKT", 5, 82, 2.8, a - 10, "white");
++          rect(1, -d + 1, a - 2, d - 2, accent);
++          label(k.title, 4, -d / 2 + 2, 5, a - 8, "white");
++        }
++        g.save();
++        g.translate(a + d / 2, b - 4);
++        g.rotate(-Math.PI / 2);
++        label(k.title, 0, 1, 4, b - 8);
++        g.restore();
++        line(0, 0, 0, b);
++        line(a, 0, a, b, true);
++        line(a + d, 0, a + d, b, true);
++        line(a + d, 0, a + d + tab, 4);
++        line(a + d + tab, 4, a + d + tab, b - 4);
++        line(a + d + tab, b - 4, a + d, b);
++        if (rear) {
++          line(0, 0, a, 0, true);
++          line(0, 0, 0, -d);
++          line(a, 0, a, -d);
++          line(0, -d, a, -d, true);
++          line(0, -d, 3, -lid);
++          line(3, -lid, a - 3, -lid);
++          line(a - 3, -lid, a, -d);
++        } else line(0, 0, a, 0);
++        function flap(
++          left: number,
++          right: number,
++          start: number,
++          length: number,
++        ) {
++          line(left, start, right, start, true);
++          line(left, start, left + 2, start + length);
++          line(left + 2, start + length, right - 2, start + length);
++          line(right - 2, start + length, right, start);
++        }
++        flap(0, a, b, base);
++        flap(a, a + d, b, 25);
++        flap(a, a + d, 0, -19);
++        g.restore();
++        label(
++          "Join side tabs inside opposite large panels. Fold side flaps inward and glue overlapping base flaps.",
++          10,
++          h - 12,
++          3,
++          w - 20,
++        );
++        await commit();
++      }
++    }
++    if (has("Commander display") && leader) {
++      page();
++      rect((w - 136) / 2, 33, 136, 213, ink);
++      draw(leader, (w - 126) / 2, 38, 126);
++      label(k.name, (w - 126) / 2, 228, 5, 99, "white");
++      label(k.title, (w - 126) / 2, 239, 4, 99, gold);
++      qr(w / 2 + 40, 219);
++      cuts((w - 136) / 2, 33, 136, 213);
++      await commit();
++    }
++    if (has("Dividers")) {
++      page();
++      for (const [i, name] of [
++        k.title,
++        "Tokens & emblems",
++        "Sideboard",
++        "Maybeboard",
++      ].entries()) {
++        const x = w / 2 - 74 + (i % 2) * 78,
++          y = 28 + Math.floor(i / 2) * 112;
++        rect(x, y, 70, 13, accent);
++        label(name, x + 3, y + 9, 4, 64, "white");
++        label(k.title, x + 3, y + 25, 4, 64);
++        label(k.name, x + 3, y + 34, 3, 64, accent);
++        qr(x + 3, y + 62);
++        cuts(x, y, 70, 103);
++      }
++      await commit();
++    }
++    const refs = has("Reference cards")
++      ? reference(k.notes, k.rows, k.title, k.cards.length)
++      : [];
++    const count = refs.length + (has("Trackers") ? 2 : 0);
++    for (let i = 0; i < count; i++) {
++      if (i % 9 === 0) page();
++      const { x, y } = point(i % 9);
++      g.save();
++      g.translate(x, y);
++      cuts(0, 0);
++      rect(0, 0, 63, 15, ink);
++      label(k.title, 3, 6, 3, 57, gold);
++      const life = i === refs.length;
++      label(
++        i < refs.length
++          ? "NOTES   /   " + (i + 1) + " OF " + refs.length
++          : life
++            ? "LIFE   /   START AT 40"
++            : "COMMANDER DAMAGE   /   21",
++        3,
++        12,
++        3,
++        57,
++        "white",
++      );
++      if (i < refs.length)
++        refs[i].forEach((s, j) => label(s, 3, 22 + j * 4.8, 3.1, 57));
++      else if (life) {
++        for (let j = 0; j < 100; j++) {
++          const a = 2 + (j % 10) * 5.9,
++            b = 18 + Math.floor(j / 10) * 6.5;
++          rect(a, b, 5.6, 6, j === 40 ? accent : "#e6efee");
++          label(String(j), a + 0.8, b + 4, 3, 4, j === 40 ? "white" : ink);
++        }
++      } else
++        for (let j = 0; j < 5; j++) {
++          const b = 22 + j * 13;
++          label("Commander " + (j + 1), 3, b, 2.7, 25);
++          line(28, b, 60, b);
++          for (let n = 0; n < 21; n++)
++            rect(
++              3 + n * 2.75,
++              b + 3,
++              2.1,
++              3,
++              n === 20 ? ink : n % 5 === 0 ? accent : "#cedcdb",
++            );
++        }
++      g.restore();
++      if (i % 9 === 8 || i === count - 1) await commit();
++    }
++    if (!pdf.getPageCount())
++      throw Error("Select a section with printable content.");
++    await downloadBlob(
++      new Blob([new Uint8Array(await pdf.save())], { type: "application/pdf" }),
++      "deck-package.pdf",
++    );
++    return pdf.getPageCount();
++  } finally {
++    leader?.close();
++    canvas.width = 0;
 +  }
 +}
 diff --git a/src/utils/driver.ts b/src/utils/driver.ts

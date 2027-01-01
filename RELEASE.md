@@ -1,11 +1,11 @@
-## Foil Edition 4.3 · Artwork management
+## Foil Edition 4.4 · Complete deck package
 
-Open Artwork → Art studio for the active deck.
+Open a deck and choose Accessories → Deck package. Choose your commander image, review the suggested token quantities and save one PDF. Uncheck sections you already printed.
 
-- Find alternatives checks official Scryfall prints first. MPCFill remains available when no other matching official print is found. Select Scryfall to stay official only.
-- Choose Borderless or extended art only to search both treatments together.
-- Opening the studio online checks frame and creator consistency and finds missing double-faced backs from the current Scryfall printing or linked deck data. Locks and existing backs are respected. Save the project to keep repairs.
-- Use Compare → Full-screen gallery and the arrow keys to compare alternatives. Approve choice stages a selection for Apply approved.
-- Prefer in deck or Prefer across decks remembers a proposed printing for a linked card. Deck rules take priority.
-- Upgrade deck from saved rules checks the entire deck. Only sharper saved choices replace unlocked linked fronts below 300 PPI. Local uploads are skipped.
-- Save deck offline downloads the current fronts and backs and checks local storage. Save the project as well. Repeat after changing artwork or clearing the cache. Searches require internet access.
+- Deck and token fronts use the current artwork, including MPCFill swaps. Regular and foil copies start on separate sheets. Review Tokens & emblems for missing results, quantities and alternate artwork.
+- Make a two-piece commander tuck box. Measure the sleeved stack with tokens, add 2–3 mm clearance and choose a depth of 25–86 mm. Test on plain paper first. Cut solid lines, score dashed folds, join side tabs, then glue the overlapping bottom flaps.
+- Type combos and interactions for pocket reference cards. Leave the field blank for a token-source list or write-in template.
+- Include an oversized commander display, four dividers and life and commander-damage trackers.
+- Optional QR codes link the box, display and dividers to a single linked Archidekt deck. Anyone scanning can see the link. Private decks still require permission.
+
+Print at actual size, single-sided on Letter or A4. The package uses 63 × 88 mm card fronts and a fixed layout without print-profile corrections. Use Print Studio for calibrated output or backs. Exporting a package does not mark the deck printed.
