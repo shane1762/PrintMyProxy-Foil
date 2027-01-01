@@ -32,8 +32,24 @@ func desktopSize() (uint, uint) {
 
 // go-webview2 already resizes its controller on WM_SIZE. Accept the OS
 // recommendation on WM_DPICHANGED so that WM_SIZE uses the new pixel bounds.
-func watchDisplay(hwnd uintptr) {
+func watchDisplay(hwnd uintptr, recoverWorkspace func()) {
+	// A native system-menu action remains accessible when the renderer has exited.
+	const recoverID = 0x7A10
+	menu, _, _ := user32DPI.NewProc("GetSystemMenu").Call(hwnd, 0)
+	if menu != 0 {
+		title, _ := windows.UTF16PtrFromString("Recover workspace…")
+		user32DPI.NewProc("AppendMenuW").Call(menu, 0, recoverID, uintptr(unsafe.Pointer(title)))
+	}
 	callback := windows.NewCallback(func(h, msg, wp, lp, id, ref uintptr) uintptr {
+		if msg == 0x112 && wp&0xfff0 == recoverID {
+			title, _ := windows.UTF16PtrFromString("Print My Proxy • Recovery")
+			question, _ := windows.UTF16PtrFromString("Reload the workspace from Home? Use this after a page crash. Unsaved changes since the last draft may be lost. Check active print jobs before retrying.")
+			answer, _, _ := user32DPI.NewProc("MessageBoxW").Call(h, uintptr(unsafe.Pointer(question)), uintptr(unsafe.Pointer(title)), 0x134)
+			if answer == 6 {
+				recoverWorkspace()
+			}
+			return 0
+		}
 		if msg == 0x10 || msg == 2 || msg == 0x232 {
 			savePlacement(h)
 		}

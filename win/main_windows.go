@@ -51,16 +51,19 @@ func main() {
 	defer server.Close()
 	width, height := desktopSize()
 	// rsrc reserves resource 1 for the DPI manifest and 2 for the icon group.
-	w := wv.NewWithOptions(wv.WebViewOptions{DataPath: filepath.Join(os.Getenv("LOCALAPPDATA"), "PrintMyProxyFoil", "Profile"), AutoFocus: true, WindowOptions: wv.WindowOptions{Title: "Print My Proxy  •  Foil Edition 5.6", IconId: 2, Width: width, Height: height, Center: true}})
+	w := wv.NewWithOptions(wv.WebViewOptions{DataPath: filepath.Join(os.Getenv("LOCALAPPDATA"), "PrintMyProxyFoil", "Profile"), AutoFocus: true, WindowOptions: wv.WindowOptions{Title: "Print My Proxy  •  Foil Edition 5.7", IconId: 2, Width: width, Height: height, Center: true}})
 	if w == nil {
 		alert("Please install the Microsoft Edge WebView2 Evergreen runtime and reopen the app.")
 		return
 	}
-	watchDisplay(uintptr(w.Window()))
+	watchDisplay(uintptr(w.Window()), func() {
+		w.Dispatch(func() { w.Navigate("http://" + addr + "/?recover=" + time.Now().Format("150405.000000000")) })
+	})
 	restorePlacement(uintptr(w.Window()))
 	configureLogin(uintptr(w.Window()))
 	printOwner = uintptr(w.Window())
 	w.Init(`if (location.origin === "http://` + addr + `" && window === top) window.__FOIL_SESSION__="` + accountKey + `";`)
+	w.Init(`if(location.origin==="http://` + addr + `" && window===top && new URLSearchParams(location.search).has("recover")){localStorage.setItem("foil.ws.page",JSON.stringify("home"));history.replaceState(null,"","/")}`)
 	var action string
 	updates.exit = func(s string) { w.Dispatch(func() { action = s; w.Destroy() }) }
 	go server.Serve(ln)
