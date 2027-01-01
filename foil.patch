@@ -404,6 +404,1150 @@ index 0000000..949e913
 +    </Stack>
 +  );
 +}
+diff --git a/src/components/Bench.tsx b/src/components/Bench.tsx
+new file mode 100644
+index 0000000..ce98418
+--- /dev/null
++++ b/src/components/Bench.tsx
+@@ -0,0 +1,1138 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { get, set, update as revise } from "idb-keyval";
++import {
++  useState,
++  useContext,
++  useEffect,
++  useRef,
++  type CSSProperties,
++} from "react";
++
++import {
++  ImagesContext,
++  type ImageData,
++  type SlotInputData,
++} from "@/context/ImagesContext";
++import {
++  identify,
++  empty,
++  arrange,
++  compact,
++  reconcile,
++  selectedPages,
++  initialEdit,
++  transform,
++  faceKey,
++  type Board,
++  type Edit,
++} from "@/utils/bench";
++import {
++  useDesk,
++  pref,
++  save,
++  background,
++  pending,
++  cancel,
++  update,
++  generate,
++  profiles,
++  source,
++  thumbnail,
++  type Snap,
++} from "@/utils/desk";
++import { downloadBlob } from "@/utils/download-blob";
++import { driver } from "@/utils/driver";
++import { saveJob } from "@/utils/jobs";
++import { combine, type Plan } from "@/utils/package48";
++import type { Proof } from "@/utils/pdf-output/print";
++import { describe } from "@/utils/print-history";
++import { local } from "@/utils/production";
++import { stocks, initialPaper, printerFor } from "@/utils/quick-print";
++
++import { Carton } from "./Carton";
++import { Gallery } from "./Gallery";
++import { sendSaved } from "./Jobs";
++import { SheetProof } from "./SheetProof";
++
++const notify = (message: string) => update({ message });
++function scope(name: string | null) {
++  return "layout:" + JSON.stringify(name);
++}
++const boards = (name: string | null) => pref(scope(name), [empty, empty]);
++function refresh() {
++  update((s) => ({ tick: s.tick + 1 }));
++}
++function remember(name: string | null, s: Snap) {
++  return revise<Snap[]>("versions49:" + scope(name), (v) =>
++    [s, ...(v ?? [])].slice(0, 25),
++  )
++    .then(refresh)
++    .catch((e) => notify(String(e)));
++}
++function apply(
++  name: string | null,
++  s: Snap,
++  restore: (cards: SlotInputData[]) => void,
++) {
++  save(scope(name), s.boards);
++  restore(s.cards);
++  refresh();
++}
++export function Workbar({
++  open,
++  go,
++}: {
++  open: (n: string) => void;
++  go: (s: string) => void;
++}) {
++  const ctx = useContext(ImagesContext),
++    name = ctx.activeProjectName,
++    client = useQueryClient();
++  const [tabs, pin] = useState<string[]>(() => pref("tabs", [])),
++    [options, toggle] = useState(false),
++    [simple, mode] = useState(() => pref("simple", false)),
++    [rail, width] = useState(() => pref("rail", 218)),
++    [density, spacing] = useState(() => pref("density", 1)),
++    [tools, choose] = useState<string[]>(() =>
++      pref("tools", ["Sheet Editor", "Print Jobs"]),
++    );
++  const task = useDesk();
++  const history = useRef<{
++    name: string | null;
++    past: Snap[];
++    future: Snap[];
++    last?: Snap;
++    signature?: string;
++    skip?: boolean;
++  }>({ name, past: [], future: [] });
++  const [lastTab, focusTab] = useState<string | null>(null);
++  if (lastTab !== name) {
++    focusTab(name);
++    if (name && !tabs.includes(name)) pin([...tabs, name].slice(-12));
++  }
++  useEffect(() => save("tabs", tabs), [tabs]);
++  useEffect(() => {
++    void pending().then((p) => {
++      if (p && !useDesk.getState().running)
++        update({ task: true, message: "Interrupted PDF available" });
++    });
++  }, []);
++  useEffect(() => {
++    const root = document.querySelector<HTMLElement>(".ws");
++    if (root) {
++      root.style.setProperty("--deskrail", rail + "px");
++      root.dataset.simple = String(simple);
++      root.style.setProperty("--deskpad", [5, 9, 14][density] + "px");
++    }
++  }, [simple, rail, density]);
++  useEffect(() => {
++    if (ctx.isLoadingProject) return;
++    const h = history.current;
++    if (h.name !== name) {
++      if (
++        !h.name &&
++        name &&
++        h.last?.cards.some((s) => s.front) &&
++        !ctx.projects[name]?.slots.some(
++          (s, i) =>
++            s.front &&
++            h.last?.cards[i]?.front &&
++            describe(s).art !== describe(h.last.cards[i]).art,
++        ) &&
++        !localStorage.getItem("desk49:" + scope(name))
++      )
++        save(scope(name), h.last.boards);
++      history.current = { name, past: [], future: [] };
++    }
++    const state = history.current;
++    const current = {
++      cards: ctx.sortedSlots,
++      boards: boards(name),
++      label: new Date().toLocaleString(),
++    };
++    const signature = JSON.stringify([
++      current.cards.map((s) => [
++        describe(s).art,
++        s.isFoil,
++        s.artLocked,
++        s.finish,
++        s.source,
++      ]),
++      current.boards,
++    ]);
++    if (state.signature === signature) return;
++    if (state.last && !state.skip) {
++      state.past.push(state.last);
++      if (state.past.length > 60) state.past.shift();
++      state.future = [];
++      if (
++        state.last.cards.length &&
++        (Math.abs(state.last.cards.length - current.cards.length) > 4 ||
++          state.last.cards.filter(
++            (s, i) =>
++              s.front &&
++              current.cards[i]?.front &&
++              describe(s).art !== describe(current.cards[i]).art,
++          ).length > 2)
++      )
++        void remember(name, state.last);
++    }
++    state.last = current;
++    state.signature = signature;
++    state.skip = false;
++  }, [ctx.sortedSlots, name, task.tick, ctx.isLoadingProject, ctx.projects]);
++  function undo(redo = false) {
++    const h = history.current;
++    if (ctx.isRendering || ctx.isLoadingProject || h.name !== name) return;
++    const s = (redo ? h.future : h.past).pop();
++    if (!s || !h.last) {
++      notify("No more changes.");
++      return;
++    }
++    (redo ? h.past : h.future).push(h.last);
++    h.skip = true;
++    apply(name, s, ctx.restoreSlots!);
++    notify(redo ? "Redone" : "Undone");
++  }
++  useEffect(() => {
++    function key(e: KeyboardEvent) {
++      if (
++        !(e.ctrlKey || e.metaKey) ||
++        e.altKey ||
++        !["z", "y"].includes(e.key.toLowerCase()) ||
++        (e.target as HTMLElement)?.closest(
++          "input,textarea,select,[contenteditable=true],[role=dialog]",
++        )
++      )
++        return;
++      e.preventDefault();
++      undo(e.key.toLowerCase() === "y" || e.shiftKey);
++    }
++    window.addEventListener("keydown", key);
++    return () => window.removeEventListener("keydown", key);
++  });
++  const links: Record<string, string> = {
++    "Sheet Editor": "bench",
++    "Print Studio": "studio",
++    Production: "lab",
++    "Print Jobs": "jobs",
++    Artwork: "artwork",
++  };
++  const available = tabs.filter((t) => Object.hasOwn(ctx.projects, t));
++  return (
++    <div className="work49">
++      <button onClick={() => undo()}>Undo</button>
++      <button onClick={() => undo(true)}>Redo</button>
++      {tools.map((t) => (
++        <button key={t} onClick={() => go(links[t])}>
++          {t}
++        </button>
++      ))}
++      <button onClick={() => toggle(!options)}>Workspace</button>
++      {available.map((t) => (
++        <span key={t}>
++          <button aria-pressed={name === t} onClick={() => open(t)}>
++            {t}
++          </button>
++          <button
++            aria-label={"Close tab " + t}
++            onClick={() => {
++              const a = tabs.filter((x) => x !== t);
++              save("tabs", a);
++              pin(a);
++            }}
++          >
++            ×
++          </button>
++        </span>
++      ))}
++      {task.message && (
++        <button onClick={() => notify("")}>{task.message}</button>
++      )}
++      {task.task && (
++        <>
++          <button
++            onClick={() => {
++              if (task.running) update({ paused: !task.paused });
++              else void pending().then((p) => p && background(client, p));
++            }}
++          >
++            {task.running && !task.paused ? "Pause" : "Resume"}
++          </button>
++          <button onClick={() => void cancel()}>Cancel task</button>
++        </>
++      )}
++      {options && (
++        <div className="prefs49">
++          <label>
++            <input
++              type="checkbox"
++              checked={simple}
++              onChange={() => {
++                mode(!simple);
++                save("simple", !simple);
++              }}
++            />
++            Simple mode
++          </label>
++          <label>
++            Sidebar
++            <input
++              type="range"
++              min={185}
++              max={330}
++              value={rail}
++              onChange={(e) => {
++                width(+e.target.value);
++                save("rail", +e.target.value);
++              }}
++            />
++          </label>
++          <select
++            aria-label="Density"
++            value={density}
++            onChange={(e) => {
++              spacing(+e.target.value);
++              save("density", +e.target.value);
++            }}
++          >
++            {["Compact", "Comfortable", "Spacious"].map((s, i) => (
++              <option key={s} value={i}>
++                {s}
++              </option>
++            ))}
++          </select>
++          {Object.keys(links).map((k) => (
++            <label key={k}>
++              <input
++                type="checkbox"
++                checked={tools.includes(k)}
++                onChange={() => {
++                  const a = tools.includes(k)
++                    ? tools.filter((x) => x !== k)
++                    : [...tools, k];
++                  choose(a);
++                  save("tools", a);
++                }}
++              />
++              {k}
++            </label>
++          ))}
++          <select
++            aria-label="Processing preset"
++            defaultValue={pref("speed", 1)}
++            onChange={(e) => {
++              const n = +e.target.value;
++              save("speed", n);
++              save("memory", [16, 64, 128, 256][n]);
++              toggle(false);
++            }}
++          >
++            {profiles.map((s, i) => (
++              <option key={s} value={i}>
++                {s}
++              </option>
++            ))}
++          </select>
++          {["memory", "disk"].map((k, i) => (
++            <label key={k}>
++              {i ? "Disk thumbnails" : "Render cache MB"}
++              <input
++                type="number"
++                min={1}
++                max={i ? 5000 : 512}
++                defaultValue={pref(k, i ? 512 : 64)}
++                onChange={(e) =>
++                  save(
++                    k,
++                    Math.max(1, Math.min(i ? 5000 : 512, +e.target.value)),
++                  )
++                }
++              />
++            </label>
++          ))}
++        </div>
++      )}
++    </div>
++  );
++}
++export function Thumb({
++  face,
++  full = false,
++}: {
++  face: ImageData;
++  full?: boolean;
++}) {
++  const client = useQueryClient(),
++    [url, show] = useState(""),
++    [failed, fail] = useState(false);
++  useEffect(() => {
++    let stop = false,
++      src = "";
++    void (full ? source(client, face) : thumbnail(client, face))
++      .then((b) => {
++        if (!stop) {
++          src = URL.createObjectURL(b);
++          show(src);
++          fail(false);
++        }
++      })
++      .catch(() => {
++        if (!stop) fail(true);
++      });
++    return () => {
++      stop = true;
++      URL.revokeObjectURL(src);
++    };
++  }, [client, face, full]);
++  return failed ? (
++    <small>Unavailable</small>
++  ) : url ? (
++    <img draggable={false} alt="Card preview" src={url} />
++  ) : (
++    <small>Loading…</small>
++  );
++}
++function Versions() {
++  const ctx = useContext(ImagesContext),
++    name = ctx.activeProjectName,
++    tick = useDesk((s) => s.tick);
++  const [versions, list] = useState<Snap[]>([]),
++    [i, select] = useState(0),
++    [label, title] = useState("");
++  useEffect(() => {
++    void get<Snap[]>("versions49:" + scope(name)).then((v) => list(v ?? []));
++  }, [name, tick]);
++  const v = versions[i];
++  return (
++    <>
++      <div>
++        <input
++          placeholder="Version name"
++          value={label}
++          onChange={(e) => title(e.target.value)}
++        />
++        <button
++          onClick={() =>
++            void remember(name, {
++              label: label || new Date().toLocaleString(),
++              boards: boards(name),
++              cards: ctx.sortedSlots,
++            })
++          }
++        >
++          Save version
++        </button>
++        <select
++          aria-label="Version"
++          value={i}
++          onChange={(e) => select(+e.target.value)}
++        >
++          {versions.map((s, j) => (
++            <option key={j} value={j}>
++              {s.label} · {s.cards.length} slots
++            </option>
++          ))}
++        </select>
++        {v && (
++          <button onClick={() => apply(name, v, ctx.restoreSlots!)}>
++            Restore version
++          </button>
++        )}
++      </div>
++      {v &&
++        Array.from(
++          { length: Math.max(v.cards.length, ctx.sortedSlots.length) },
++          (_, n) => {
++            const a = v.cards[n],
++              b = ctx.sortedSlots[n];
++            if (
++              a &&
++              b &&
++              describe(a).art === describe(b).art &&
++              a.isFoil === b.isFoil
++            )
++              return null;
++            return (
++              <div key={n} className="diff49">
++                #{n + 1} {a?.front && <Thumb face={a.front} />}{" "}
++                {a ? describe(a).name : "Empty"} →{" "}
++                {b?.front && <Thumb face={b.front} />}{" "}
++                {b ? describe(b).name : "Empty"}
++                <button
++                  onClick={() => {
++                    const next: SlotInputData[] = [...ctx.sortedSlots];
++                    next.splice(
++                      n,
++                      1,
++                      ...(a
++                        ? [
++                            {
++                              ...a,
++                              front: a.front && { ...a.front },
++                              back: a.back && { ...a.back },
++                            },
++                          ]
++                        : []),
++                    );
++                    ctx.restoreSlots!(
++                      next.map(({ front, back, ...s }) => ({
++                        ...s,
++                        front:
++                          front &&
++                          ("file" in front
++                            ? {
++                                file: front.file,
++                                hash: front.hash,
++                                margin: front.margin,
++                              }
++                            : "uri" in front
++                              ? {
++                                  uri: front.uri,
++                                  name: front.name,
++                                  margin: front.margin,
++                                }
++                              : {
++                                  id: front.id,
++                                  name: front.name,
++                                  query: front.query,
++                                }),
++                        back:
++                          back &&
++                          (Object.fromEntries(
++                            Object.entries(back).filter(([k]) => k !== "uuid"),
++                          ) as ImageData | null),
++                      })),
++                    );
++                  }}
++                >
++                  Restore slot
++                </button>
++              </div>
++            );
++          },
++        )}
++    </>
++  );
++}
++function Adjust({ targets }: { targets: ReturnType<typeof identify> }) {
++  const ctx = useContext(ImagesContext),
++    client = useQueryClient(),
++    [edit, change] = useState(initialEdit),
++    [url, show] = useState(""),
++    [safe, overlay] = useState(true);
++  const first = [...targets.values()][0]?.front;
++  useEffect(() => {
++    if (!first) return;
++    let stopped = false,
++      src = "";
++    const t = setTimeout(
++      () =>
++        void get<ImageData>("edit49:" + faceKey(first))
++          .then((f) => source(client, f ?? first))
++          .then((b) => transform(b, edit, safe))
++          .then((b) => {
++            if (!stopped) {
++              src = URL.createObjectURL(b);
++              show(src);
++            }
++          })
++          .catch((e) => notify(String(e))),
++      180,
++    );
++    return () => {
++      clearTimeout(t);
++      stopped = true;
++      URL.revokeObjectURL(src);
++    };
++  }, [client, first, edit, safe]);
++  async function commit(reset = false) {
++    const next: SlotInputData[] = [...ctx.sortedSlots];
++    for (const s of targets.values()) {
++      const old = s.front!,
++        key = "edit49:" + faceKey(old);
++      const original = (await get<ImageData>(key)) ?? old;
++      if (reset && original === old) continue;
++      const front = reset
++        ? original
++        : await local(
++            await transform(await source(client, original), edit),
++            describe(s).name.replace(/\.png$/i, ""),
++          );
++      if (!reset) await set("edit49:" + faceKey(front), original);
++      next[next.indexOf(s)] = { ...s, front, artLocked: true };
++    }
++    ctx.restoreSlots!(next);
++    notify("Updated and locked selected artwork. Save the project to keep it.");
++  }
++  return first ? (
++    <div className="lab-grid">
++      <div>
++        {(Object.keys(edit) as (keyof Edit)[]).map((k) =>
++          typeof edit[k] === "boolean" ? (
++            <label key={k}>
++              <input
++                type="checkbox"
++                checked={!!edit[k]}
++                onChange={() => change({ ...edit, [k]: !edit[k] })}
++              />
++              {k === "black" ? "Blacken white edges" : "Mirror bleed"}
++            </label>
++          ) : (
++            <label key={k}>
++              {k} {edit[k]}
++              <input
++                type="range"
++                min={
++                  k === "zoom"
++                    ? 80
++                    : ["radius", "border", "sharpening"].includes(k)
++                      ? 0
++                      : k === "rotation"
++                        ? -180
++                        : -50
++                }
++                max={
++                  k === "zoom"
++                    ? 300
++                    : k === "rotation"
++                      ? 180
++                      : k === "border"
++                        ? 10
++                        : 50
++                }
++                value={+edit[k]}
++                onChange={(e) => change({ ...edit, [k]: +e.target.value })}
++              />
++              <button onClick={() => change({ ...edit, [k]: initialEdit[k] })}>
++                Reset
++              </button>
++            </label>
++          ),
++        )}
++      </div>
++      <div>
++        <details>
++          <summary>Compare source</summary>
++          <Thumb face={first} full />
++        </details>
++        {url && <img width={310} src={url} />}
++        <label>
++          <input
++            type="checkbox"
++            checked={safe}
++            onChange={() => overlay(!safe)}
++          />
++          Pink trim · green 2 mm safe area
++        </label>
++        <button onClick={() => void commit().catch((e) => notify(String(e)))}>
++          Apply to {targets.size}
++        </button>
++        <button
++          onClick={() => void commit(true).catch((e) => notify(String(e)))}
++        >
++          Restore originals
++        </button>
++      </div>
++    </div>
++  ) : (
++    <p>Select cards in Sheets first.</p>
++  );
++}
++export function Bench() {
++  const ctx = useContext(ImagesContext),
++    name = ctx.activeProjectName,
++    client = useQueryClient();
++  const [tab, view] = useState(
++      sessionStorage.getItem("review49") ? "Gallery" : "Sheets",
++    ),
++    [foil, flip] = useState(false),
++    [page, turn] = useState(0),
++    [picked, select] = useState<string[]>([]),
++    [menu, context] = useState(-1),
++    [width, resize] = useState(() => pref("width", 148)),
++    [paper, stock] = useState<string>(initialPaper),
++    [printer, device] = useState(""),
++    [printers, list] = useState<string[]>([]),
++    [proof, display] = useState<Proof>(),
++    [sheet, move] = useState(1),
++    [busy, wait] = useState(false),
++    [floating, float] = useState(false);
++  const hasTask = useDesk((s) => s.task);
++  useDesk((s) => s.tick);
++  const ids = identify(ctx.sortedSlots.filter((s) => !!s.isFoil === foil)),
++    both = boards(name),
++    b = reconcile(both[+foil], [...ids.keys()]);
++  const current = Math.min(page, b.cells.length / 9 - 1),
++    offset = current * 9,
++    visible = b.cells.slice(offset, offset + 9);
++  const selected = picked.filter((k) => ids.has(k)),
++    targets = new Map([...ids].filter(([k]) => selected.includes(k)));
++  const active = ids.get(b.cells[menu]);
++  const outputKey = JSON.stringify([
++    selected.map((k) => describe(ids.get(k)!).art),
++    b,
++    foil,
++    paper,
++    name,
++  ]);
++  const [priorKey, stamp] = useState(outputKey);
++  if (priorKey !== outputKey) {
++    stamp(outputKey);
++    display(undefined);
++  }
++  const memo = JSON.stringify(b);
++  useEffect(() => {
++    if (ids.size) {
++      const next = boards(name);
++      next[+foil] = JSON.parse(memo) as Board;
++      save(scope(name), next);
++    }
++  }, [memo, foil, name, ids.size]);
++
++  function write(next: Board) {
++    const changed = both.slice();
++    changed[+foil] = next;
++    save(scope(name), changed);
++    refresh();
++    context(-1);
++    display(undefined);
++  }
++  function lock(index: number[]) {
++    write({
++      ...b,
++      locks: index.every((i) => b.locks.includes(i))
++        ? b.locks.filter((i) => !index.includes(i))
++        : [...new Set([...b.locks, ...index])],
++    });
++  }
++  useEffect(() => {
++    void driver("")
++      .then((r) => {
++        list(r.Names);
++        device(printerFor(r.Names));
++      })
++      .catch(() => {});
++  }, []);
++  async function output(action: string) {
++    const cards = selectedPages(b, ids, selected, foil);
++    if (!cards.length) return;
++    const plan: Plan = {
++      cards,
++      project: name ?? undefined,
++      title: name || "Sheet selection",
++      paper,
++      printer,
++      parts: [],
++      rows: [],
++      notes: "",
++      compact: true,
++      sides: "Fronts only",
++    };
++    if (action === "background") {
++      void background(client, plan).catch((e) => notify(String(e)));
++      return;
++    }
++    wait(true);
++    try {
++      const jobs = await generate(client, plan, async () => {}, notify);
++      const j = jobs[0];
++      if (action === "print") {
++        if (
++          !printer ||
++          !confirm(
++            "Print " +
++              selected.length +
++              " cards on " +
++              j.sheets.length +
++              " sheets of " +
++              paper +
++              " at 100% on " +
++              printer +
++              "?",
++          )
++        )
++          return;
++        await saveJob(j);
++        await sendSaved(j, j.wanted, notify);
++      } else if (action === "pdf")
++        await downloadBlob(await combine(jobs), "selected-cards.pdf");
++      else {
++        move(1);
++        display({
++          name: "selected.pdf",
++          size: j.size,
++          file: j.file,
++          count: j.sheets.length,
++          test: false,
++        });
++      }
++      notify(
++        action === "print"
++          ? "Sent. Confirm successful sheets in Print Jobs."
++          : "Ready",
++      );
++    } catch (e) {
++      notify(String(e));
++    } finally {
++      wait(false);
++    }
++  }
++  function duplicate(s: SlotInputData) {
++    ctx.onAddSlots([
++      {
++        front: s.front,
++        back: s.back,
++        artLocked: s.artLocked,
++        isFoil: s.isFoil,
++        finish: s.finish,
++      },
++    ]);
++    context(-1);
++  }
++  return (
++    <section className="ws-page lab">
++      <h2>Sheet Editor</h2>
++      <div>
++        <button
++          disabled={busy || !ctx.sortedSlots.length}
++          onClick={() => {
++            const target = (name ?? prompt("Project name"))?.trim();
++            if (
++              target &&
++              target !== name &&
++              Object.hasOwn(ctx.projects, target)
++            ) {
++              notify("Name already in use.");
++              return;
++            }
++            if (target) ctx.saveProject(target);
++          }}
++        >
++          Save project
++        </button>{" "}
++        · Layout autosaves on this device. Print selected uses the visible
++        positions and saved paper tone. Production and Quick Print use deck
++        order.
++      </div>
++      <fieldset disabled={busy}>
++        <div>
++          {["Sheets", "Gallery", "Image editor", "Deck box", "Versions"].map(
++            (t) => (
++              <button
++                key={t}
++                aria-pressed={tab === t}
++                onClick={() => {
++                  view(t);
++                  display(undefined);
++                }}
++              >
++                {t}
++              </button>
++            ),
++          )}
++          <span>
++            {name || "Current project"} · {selected.length} selected
++          </span>
++        </div>
++        {tab === "Sheets" && (
++          <>
++            <div>
++              <select
++                aria-label="Sheet finish"
++                value={+foil}
++                onChange={(e) => {
++                  flip(!!+e.target.value);
++                  turn(0);
++                  select([]);
++                  context(-1);
++                  display(undefined);
++                }}
++              >
++                <option value={0}>Regular</option>
++                <option value={1}>Foil</option>
++              </select>
++              <select
++                aria-label="Current sheet"
++                value={current}
++                onChange={(e) => {
++                  turn(+e.target.value);
++                  context(-1);
++                }}
++              >
++                {Array.from({ length: b.cells.length / 9 }, (_, i) => (
++                  <option key={i} value={i}>
++                    Sheet {i + 1} ·{" "}
++                    {Math.round(
++                      (b.cells.slice(i * 9, i * 9 + 9).filter(Boolean).length /
++                        9) *
++                        100,
++                    )}
++                    %
++                  </option>
++                ))}
++              </select>
++              <button
++                onClick={() => {
++                  write({
++                    ...b,
++                    cells: [...b.cells, ...Array<string>(9).fill("")],
++                  });
++                  turn(b.cells.length / 9);
++                }}
++              >
++                New sheet
++              </button>
++              <button onClick={() => lock(visible.map((_, i) => i + offset))}>
++                Lock / unlock sheet
++              </button>
++              <button onClick={() => write(compact(b))}>Pack unlocked</button>
++              <label>
++                Size
++                <input
++                  type="range"
++                  min={92}
++                  max={230}
++                  value={width}
++                  onChange={(e) => {
++                    resize(+e.target.value);
++                    save("width", +e.target.value);
++                  }}
++                />
++              </label>
++            </div>
++            <p>
++              Click cards to select. Drag to swap or right-click for actions.
++              Select across sheets to keep every position. Blank slots remain
++              available for trim guides.
++            </p>
++            <div className="layout49">
++              <div
++                className="grid49"
++                style={{ "--tile": width + "px" } as CSSProperties}
++              >
++                {visible.map((k, j) => {
++                  const i = offset + j,
++                    s = ids.get(k),
++                    locked = b.locks.includes(i);
++                  return (
++                    <button
++                      key={i}
++                      aria-label={"Slot " + (i + 1)}
++                      draggable={!!s && !locked}
++                      aria-pressed={!!s && selected.includes(k)}
++                      onDragStart={(e) =>
++                        e.dataTransfer.setData(
++                          "application/x-foil-slot",
++                          String(i),
++                        )
++                      }
++                      onDragOver={(e) => e.preventDefault()}
++                      onDrop={(e) => {
++                        e.preventDefault();
++                        const n = e.dataTransfer.getData(
++                          "application/x-foil-slot",
++                        );
++                        if (n) write(arrange(b, +n, i));
++                      }}
++                      onContextMenu={(e) => {
++                        e.preventDefault();
++                        context(i);
++                      }}
++                      onClick={() => {
++                        context(i);
++                        display(undefined);
++                        if (s)
++                          select(
++                            selected.includes(k)
++                              ? selected.filter((x) => x !== k)
++                              : [...selected, k],
++                          );
++                      }}
++                    >
++                      {s?.front ? (
++                        <Thumb face={s.front} />
++                      ) : (
++                        <small>Blank</small>
++                      )}
++                      <small>
++                        {locked ? "🔒 " : ""}
++                        {j + 1} · {s ? describe(s).name : ""}
++                      </small>
++                    </button>
++                  );
++                })}
++              </div>
++              <div className="side49">
++                {menu >= 0 && (
++                  <fieldset>
++                    <h3>Position {menu + 1}</h3>
++                    <button onClick={() => lock([menu])}>
++                      {b.locks.includes(menu) ? "Unlock" : "Lock position"}
++                    </button>
++                    {!b.locks.includes(menu) && (
++                      <>
++                        {active && (
++                          <>
++                            <button onClick={() => duplicate(active)}>
++                              Duplicate
++                            </button>
++                            <button
++                              onClick={() => {
++                                select([b.cells[menu]]);
++                                view("Gallery");
++                              }}
++                            >
++                              Replace artwork
++                            </button>
++                            <button
++                              onClick={() => {
++                                if (
++                                  confirm(
++                                    "Remove this copy from the current project?",
++                                  )
++                                )
++                                  ctx.onRemove(active.id);
++                                context(-1);
++                              }}
++                            >
++                              Remove card
++                            </button>
++                            <button
++                              onClick={() => {
++                                const cells = [...b.cells, b.cells[menu]];
++                                cells[menu] = "";
++                                write({
++                                  ...b,
++                                  cells,
++                                  locks: [...b.locks, menu],
++                                });
++                              }}
++                            >
++                              Leave blank and move to end
++                            </button>
++                          </>
++                        )}
++                        <select
++                          aria-label="Move or swap"
++                          value=""
++                          onChange={(e) =>
++                            write(arrange(b, menu, +e.target.value))
++                          }
++                        >
++                          <option disabled value="">
++                            Move or swap with…
++                          </option>
++                          {b.cells.map((x, i) => (
++                            <option
++                              key={i}
++                              value={i}
++                              disabled={b.locks.includes(i)}
++                            >
++                              Sheet {1 + Math.floor(i / 9)} · {(i % 9) + 1} ·{" "}
++                              {x ? describe(ids.get(x)!).name : "Blank"}
++                            </option>
++                          ))}
++                        </select>
++                      </>
++                    )}
++                  </fieldset>
++                )}
++                <button
++                  onClick={() => {
++                    select(visible.filter(Boolean));
++                    display(undefined);
++                  }}
++                >
++                  Select sheet
++                </button>
++                <button
++                  onClick={() => {
++                    select([...ids.keys()]);
++                    display(undefined);
++                  }}
++                >
++                  All {ids.size}
++                </button>
++                <button
++                  onClick={() => {
++                    select([]);
++                    display(undefined);
++                  }}
++                >
++                  Clear selection
++                </button>
++                <select
++                  aria-label="Sheet paper"
++                  value={paper}
++                  onChange={(e) => {
++                    stock(e.target.value);
++                    display(undefined);
++                  }}
++                >
++                  {stocks.map((k) => (
++                    <option key={k}>{k}</option>
++                  ))}
++                </select>
++                <select
++                  aria-label="Sheet printer"
++                  value={printer}
++                  onChange={(e) => device(e.target.value)}
++                >
++                  <option value="">PDF only</option>
++                  {printers
++                    .filter((n) => /ET[ -]?8550/i.test(n))
++                    .map((n) => (
++                      <option key={n}>{n}</option>
++                    ))}
++                </select>
++                <fieldset disabled={!selected.length}>
++                  <strong>{selected.length} selected · 63 × 88 mm</strong>
++                  <button
++                    data-sheet-proof
++                    onClick={() => void output("preview")}
++                  >
++                    Preview with cut lines
++                  </button>
++                  <button onClick={() => void output("pdf")}>
++                    Export selected PDF
++                  </button>
++                  <button
++                    disabled={hasTask}
++                    onClick={() => void output("background")}
++                  >
++                    Build in background
++                  </button>
++                  <button
++                    className="primary"
++                    disabled={!printer}
++                    onClick={() => void output("print")}
++                  >
++                    Print selected ({selected.length})
++                  </button>
++                </fieldset>
++              </div>
++            </div>
++            {proof && (
++              <div className={floating ? "float49" : ""}>
++                <button onClick={() => float(!floating)}>
++                  {floating ? "Dock" : "Float"} preview
++                </button>
++                <SheetProof
++                  proof={proof}
++                  page={sheet}
++                  turn={move}
++                  disabled={busy}
++                />
++              </div>
++            )}
++          </>
++        )}
++        {tab === "Gallery" && <Gallery selected={[...targets.values()]} />}
++        {tab === "Versions" && <Versions />}
++        {tab === "Image editor" && <Adjust targets={targets} />}
++        {tab === "Deck box" && <Carton />}
++      </fieldset>
++    </section>
++  );
++}
 diff --git a/src/components/BottomBar/PaginationControls.tsx b/src/components/BottomBar/PaginationControls.tsx
 index dd35406..c6b7ab2 100644
 --- a/src/components/BottomBar/PaginationControls.tsx
@@ -442,7 +1586,7 @@ index dd35406..c6b7ab2 100644
        {/* Numbered pages need more room than a phone has, so fall back to a
            "3 of 12" readout on narrow screens. */}
 diff --git a/src/components/BottomBar/PreviewActions.tsx b/src/components/BottomBar/PreviewActions.tsx
-index 0c6926f..e979770 100644
+index 0c6926f..d264dc4 100644
 --- a/src/components/BottomBar/PreviewActions.tsx
 +++ b/src/components/BottomBar/PreviewActions.tsx
 @@ -7,7 +7,7 @@ import {
@@ -499,7 +1643,7 @@ index 0c6926f..e979770 100644
      setIsRendering(true);
      console.time("save");
      progressEvents.emit("progress", {
-@@ -131,9 +138,105 @@ export const PreviewActions = () => {
+@@ -131,9 +138,111 @@ export const PreviewActions = () => {
        phase: "Initializing",
      });
      // Failures are reported and toasted inside useGeneratePdf.
@@ -598,6 +1742,12 @@ index 0c6926f..e979770 100644
 +        document.querySelector('[role="dialog"][data-state="open"]')
 +      )
 +        return;
++      const proof =
++        document.querySelector<HTMLButtonElement>("[data-sheet-proof]");
++      if (proof && !proof.matches(":disabled")) {
++        proof.click();
++        return;
++      }
 +      openPrint();
 +    }
 +    window.addEventListener("keydown", key, true);
@@ -606,7 +1756,7 @@ index 0c6926f..e979770 100644
    const { remove, isDownloading, downloadImages, pairedBackCount } =
      useCardActions({
        images,
-@@ -148,6 +251,37 @@ export const PreviewActions = () => {
+@@ -148,6 +257,37 @@ export const PreviewActions = () => {
  
    return (
      <HStack gap={{ base: "1", md: "2" }} minWidth="0">
@@ -644,7 +1794,7 @@ index 0c6926f..e979770 100644
        <PrintModeToggle />
        <Tooltip
          disabled={generateBlocker === null}
-@@ -160,13 +294,13 @@ export const PreviewActions = () => {
+@@ -160,13 +300,13 @@ export const PreviewActions = () => {
            size={{ base: "xs", md: "md" }}
            flexShrink={0}
            disabled={generateBlocker !== null}
@@ -661,6 +1811,488 @@ index 0c6926f..e979770 100644
            </Box>
          </Button>
        </Tooltip>
+diff --git a/src/components/Carton.tsx b/src/components/Carton.tsx
+new file mode 100644
+index 0000000..d6b06ea
+--- /dev/null
++++ b/src/components/Carton.tsx
+@@ -0,0 +1,476 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { get, set } from "idb-keyval";
++import { useState, useContext, useEffect, useRef } from "react";
++import { encode } from "uqr";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { boxDefaults, net49, formats, tiles } from "@/utils/carton";
++import { deckLink } from "@/utils/deck-kit";
++import { source } from "@/utils/desk";
++import { downloadBlob } from "@/utils/download-blob";
++import { canvas } from "@/utils/production";
++
++const names = ["Front", "Right", "Back", "Left", "Top", "Bottom"];
++const init = {
++  dims: boxDefaults,
++  panels: names.map(() => ({ text: "", color: "#162f41", image: "" })),
++  logo: "",
++  qr: "",
++  title: "Deck box",
++};
++export function Carton() {
++  const ctx = useContext(ImagesContext),
++    client = useQueryClient(),
++    leader =
++      ctx.sortedSlots.find((s) => s.source?.leader) ??
++      ctx.sortedSlots.find((s) => s.front);
++  const [d, edit] = useState({
++      ...init,
++      title: ctx.activeProjectName || leader?.source?.title || "Deck box",
++      qr: deckLink(ctx.sortedSlots),
++    }),
++    [templates, list] = useState<(typeof init)[]>([]),
++    [face, pick] = useState(0),
++    [paper, stock] = useState<keyof typeof formats>("13 × 19"),
++    [test, outline] = useState(false),
++    [cut, cuts] = useState(true),
++    [score, scores] = useState(true),
++    [angle, fold] = useState(0),
++    [note, say] = useState(""),
++    [image, show] = useState(""),
++    [ready, enable] = useState(false);
++  const ref = useRef<HTMLCanvasElement>(null);
++  const panel = d.panels[face],
++    b = d.dims;
++  function patch(v: Partial<typeof panel>) {
++    edit({
++      ...d,
++      panels: d.panels.map((x, i) => (i === face ? { ...x, ...v } : x)),
++    });
++  }
++  useEffect(() => {
++    void get<(typeof init)[]>("boxes49")
++      .then((v) => list(v ?? []))
++      .catch((e) => say(String(e)));
++  }, []);
++  const front = leader?.front;
++  useEffect(() => {
++    let stop = false,
++      url = "";
++    if (front)
++      void source(client, front)
++        .then((blob) => {
++          if (!stop) {
++            url = URL.createObjectURL(blob);
++            show(url);
++          }
++        })
++        .catch(() => say("Commander image unavailable. Upload a front."));
++    return () => {
++      stop = true;
++      URL.revokeObjectURL(url);
++    };
++  }, [client, front]);
++  const scale = 12;
++  useEffect(() => {
++    let stop = false;
++    async function paint() {
++      enable(false);
++      const { w, h, d: depth, width, height } = net49(b),
++        y = depth + b.flap;
++      const layout = tiles(width, height, paper);
++      const ctx = canvas(
++        Math.ceil(width * scale) + 4,
++        Math.ceil(height * scale) + 4,
++      );
++      ctx.translate(2, 2);
++      ctx.scale(scale, scale);
++      ctx.fillStyle = "white";
++      ctx.fillRect(0, 0, width, height);
++      async function draw(
++        url: string,
++        x: number,
++        y: number,
++        w: number,
++        h: number,
++      ) {
++        if (!url) return;
++        const im = new Image();
++        im.src = url;
++        await im.decode();
++        const k = Math.max(w / im.width, h / im.height);
++        ctx.save();
++        ctx.beginPath();
++        ctx.rect(x, y, w, h);
++        ctx.clip();
++        ctx.drawImage(
++          im,
++          x + (w - im.width * k) / 2,
++          y + (h - im.height * k) / 2,
++          im.width * k,
++          im.height * k,
++        );
++        ctx.restore();
++      }
++      if (!test)
++        for (const [i, [x, t, a, c]] of [
++          [0, y, w, h],
++          [w, y, depth, h],
++          [w + depth, y, w, h],
++          [2 * w + depth, y, depth, h],
++          [0, b.flap, w, depth],
++          [w + depth, y + h, w, depth],
++        ].entries()) {
++          const p = d.panels[i];
++          ctx.fillStyle = p.color;
++          ctx.fillRect(x, t, a, c);
++          await draw(p.image || (i === 0 ? image : ""), x, t, a, c);
++          if (i === 0) await draw(d.logo, x + a / 2 - 8, t + 5, 16, 16);
++          ctx.fillStyle = "#0009";
++          ctx.fillRect(x, t + c - 10, a, 10);
++          ctx.fillStyle = "white";
++          ctx.font = "bold 4px sans-serif";
++          ctx.fillText(
++            p.text || (i === 0 ? d.title : ""),
++            x + 2,
++            t + c - 3,
++            a - 4,
++          );
++          if (i === 2 && d.qr) {
++            const qr = encode(d.qr, { border: 4 }),
++              z = 24 / qr.size;
++            ctx.fillStyle = "white";
++            ctx.fillRect(x + 4, t + 4, 24, 24);
++            ctx.fillStyle = "black";
++            qr.data.forEach((row, j) =>
++              row.forEach((on, k) => {
++                if (on)
++                  ctx.fillRect(
++                    x + 4 + k * z,
++                    t + 4 + j * z,
++                    z + 0.02,
++                    z + 0.02,
++                  );
++              }),
++            );
++          }
++        }
++      function line(x: number, y: number, a: number, t: number, f = false) {
++        if (f ? !score : !cut) return;
++        ctx.strokeStyle = f ? "#009888" : "#222";
++        ctx.lineWidth = 0.19;
++        ctx.setLineDash(f ? [1.5, 1] : []);
++        ctx.beginPath();
++        ctx.moveTo(x, y);
++        ctx.lineTo(a, t);
++        ctx.stroke();
++      }
++      for (const x of [0, w, w + depth, 2 * w + depth, 2 * (w + depth), width])
++        line(x, y, x, y + h, x !== 0 && x !== width);
++      for (const dir of [-1, 1]) {
++        const t = dir < 0 ? y : y + h,
++          x = dir < 0 ? 0 : w + depth,
++          end = t + dir * depth,
++          tip = end + dir * b.flap;
++        line(x, t, x + w, t, true);
++        line(x, end, x + w, end, true);
++        for (const j of [0, w]) {
++          line(x + j, t, x + j, end);
++          line(x + j, end, x + j + (j ? -3 : 3), tip);
++        }
++        line(x + 3, tip, x + w - 3, tip);
++        const other = x ? 0 : w + depth;
++        line(other, t, other + w, t);
++        for (const u of [w, 2 * w + depth]) {
++          const v = t + dir * Math.min(w * 0.46, depth * 0.7);
++          line(u, t, u + depth, t, true);
++          line(u, t, u + 3, v);
++          line(u + 3, v, u + depth - 3, v);
++          line(u + depth - 3, v, u + depth, t);
++        }
++        line(2 * (w + depth), t, width, t);
++      }
++      if (stop || !ref.current) return;
++      const out = ref.current;
++      out.width = ctx.canvas.width;
++      out.height = ctx.canvas.height;
++      out.getContext("2d")!.drawImage(ctx.canvas, 0, 0);
++      say(
++        [w, h, depth].map((n) => n.toFixed(2)).join(" × ") +
++          " mm · " +
++          layout.count +
++          " page(s) · " +
++          layout.cols +
++          " across × " +
++          layout.rows +
++          " down · 5 mm tile overlap",
++      );
++      enable(true);
++    }
++    void paint().catch((e) => {
++      if (!stop) say(String(e));
++    });
++    return () => {
++      stop = true;
++    };
++  }, [d, b, paper, image, test, cut, score]);
++  async function pdf() {
++    const { PDFDocument } = await import("pdf-lib"),
++      doc = await PDFDocument.create(),
++      mm = 72 / 25.4;
++    const { width, height } = net49(b),
++      { w, h, rows, cols } = tiles(width, height, paper);
++    const img = await doc.embedPng(ref.current!.toDataURL());
++    for (let j = 0; j < rows; j++)
++      for (let i = 0; i < cols; i++) {
++        const page = doc.addPage([w * mm, h * mm]);
++        page.drawImage(img, {
++          x: (8 - i * (w - 21)) * mm,
++          y: (h - 8 - height + j * (h - 21)) * mm,
++          width: width * mm,
++          height: height * mm,
++        });
++      }
++    await downloadBlob(
++      new Blob([new Uint8Array(await doc.save())], { type: "application/pdf" }),
++      "deck-box.pdf",
++    );
++  }
++  return (
++    <div className="lab-grid">
++      <fieldset>
++        <input
++          aria-label="Box title"
++          value={d.title}
++          onChange={(e) => edit({ ...d, title: e.target.value })}
++        />
++        <select
++          aria-label="Sleeves"
++          value={b.sleeves}
++          onChange={(e) =>
++            edit({ ...d, dims: { ...b, sleeves: +e.target.value } })
++          }
++        >
++          {["Unsleeved", "Single sleeves", "Double sleeves"].map((k, i) => (
++            <option value={i} key={k}>
++              {k}
++            </option>
++          ))}
++        </select>
++        <p>
++          Measurements in mm. Set measured stack to zero for a sleeve estimate.
++        </p>
++        {(Object.keys(b) as (keyof typeof b)[])
++          .filter((k) => k !== "sleeves")
++          .map((k) => (
++            <label key={k}>
++              {k}
++              <input
++                type="number"
++                step={k === "tokens" || k === "cards" ? 1 : 0.01}
++                value={b[k]}
++                onChange={(e) =>
++                  edit({ ...d, dims: { ...b, [k]: +e.target.value } })
++                }
++              />
++            </label>
++          ))}
++        <select
++          aria-label="Box panel"
++          value={face}
++          onChange={(e) => pick(+e.target.value)}
++        >
++          {names.map((s, i) => (
++            <option value={i} key={s}>
++              {s}
++            </option>
++          ))}
++        </select>
++        <input
++          placeholder="Panel text or mana symbols"
++          value={panel.text}
++          onChange={(e) => patch({ text: e.target.value })}
++        />
++        <input
++          type="color"
++          value={panel.color}
++          onChange={(e) => patch({ color: e.target.value })}
++        />
++        {["Artwork", "Logo"].map((s, i) => (
++          <label key={s}>
++            {s}
++            <input
++              type="file"
++              accept="image/jpeg,image/png"
++              onChange={(e) => {
++                const file = e.target.files?.[0];
++                if (!file) return;
++                const r = new FileReader();
++                r.onload = () =>
++                  i
++                    ? edit({ ...d, logo: r.result as string })
++                    : patch({ image: r.result as string });
++                r.readAsDataURL(file);
++              }}
++            />
++            <button
++              onClick={() =>
++                i ? edit({ ...d, logo: "" }) : patch({ image: "" })
++              }
++            >
++              Reset
++            </button>
++          </label>
++        ))}
++        <input
++          placeholder="QR link"
++          value={d.qr}
++          onChange={(e) => edit({ ...d, qr: e.target.value })}
++        />
++        <button
++          onClick={() =>
++            void set("boxes49", [d, ...templates])
++              .then(() => list([d, ...templates]))
++              .catch((e) => say(String(e)))
++          }
++        >
++          Save box template
++        </button>
++        <select
++          aria-label="Box templates"
++          value=""
++          onChange={(e) => edit(templates[+e.target.value])}
++        >
++          <option value="" disabled>
++            Load template
++          </option>
++          {templates.map((s, i) => (
++            <option key={i} value={i}>
++              {s.title}
++            </option>
++          ))}
++        </select>
++      </fieldset>
++      <fieldset>
++        <select
++          aria-label="Box paper"
++          value={paper}
++          onChange={(e) => stock(e.target.value as typeof paper)}
++        >
++          {Object.keys(formats).map((s) => (
++            <option key={s}>{s}</option>
++          ))}
++        </select>
++        <label>
++          <input
++            type="checkbox"
++            checked={test}
++            onChange={() => outline(!test)}
++          />
++          Ink-saving test
++        </label>
++        <label>
++          <input type="checkbox" checked={cut} onChange={() => cuts(!cut)} />
++          Cut lines
++        </label>
++        <label>
++          <input
++            type="checkbox"
++            checked={score}
++            onChange={() => scores(!score)}
++          />
++          Score lines
++        </label>
++        <p>{note}</p>
++        <canvas ref={ref} style={{ width: "100%" }} />
++        <label>
++          Fold preview
++          <input
++            type="range"
++            min={0}
++            max={90}
++            value={angle}
++            onChange={(e) => fold(+e.target.value)}
++          />
++        </label>
++        <div
++          style={{
++            perspective: 600,
++            height: 185,
++            display: "grid",
++            placeItems: "center",
++          }}
++        >
++          <div
++            style={{
++              position: "relative",
++              transformStyle: "preserve-3d",
++              transform: "rotateX(-18deg) rotateY(-30deg)",
++              width: 86,
++              height: 112,
++            }}
++          >
++            {d.panels.map((p, i) => {
++              let depth = 65;
++              try {
++                const n = net49(b);
++                depth = (n.d * 86) / n.w;
++              } catch {
++                /* invalid input */
++              }
++              return (
++                <div
++                  key={i}
++                  style={{
++                    position: "absolute",
++                    width: i === 1 || i === 3 ? depth : 86,
++                    height: i > 3 ? depth : 112,
++                    left: i === 1 ? 86 : i === 3 ? -depth : 0,
++                    top: i === 4 ? -depth : i === 5 ? 112 : 0,
++                    transformOrigin: [
++                      "center",
++                      "left",
++                      "center",
++                      "right",
++                      "bottom",
++                      "top",
++                    ][i],
++                    transform: [
++                      "",
++                      "rotateY(" + angle + "deg)",
++                      "translateZ(" +
++                        (-depth * angle) / 90 +
++                        "px) rotateY(" +
++                        angle * 2 +
++                        "deg)",
++                      "rotateY(" + -angle + "deg)",
++                      "rotateX(" + angle + "deg)",
++                      "rotateX(" + -angle + "deg)",
++                    ][i],
++                    backgroundColor: p.color,
++                    backgroundImage:
++                      "url(" + (p.image || (i === 0 ? image : "")) + ")",
++                    backgroundSize: "cover",
++                    border: "1px solid #fff6",
++                    color: "white",
++                    fontSize: 10,
++                    overflow: "hidden",
++                  }}
++                >
++                  {p.text || names[i]}
++                </div>
++              );
++            })}
++          </div>
++        </div>
++        <button
++          className="primary"
++          disabled={!ready}
++          onClick={() => void pdf().catch((e) => say(String(e)))}
++        >
++          Export box PDF
++        </button>
++      </fieldset>
++    </div>
++  );
++}
 diff --git a/src/components/Cutting.tsx b/src/components/Cutting.tsx
 new file mode 100644
 index 0000000..6d74f25
@@ -1840,6 +3472,510 @@ index f14587c..7122b13 100644
          </form>
        </VStack>
      </VStack>
+diff --git a/src/components/Gallery.tsx b/src/components/Gallery.tsx
+new file mode 100644
+index 0000000..f15fca0
+--- /dev/null
++++ b/src/components/Gallery.tsx
+@@ -0,0 +1,498 @@
++import type { ScryfallCard } from "@scryfall/api-types";
++import { useQueryClient } from "@tanstack/react-query";
++import { useState, useContext, useEffect } from "react";
++
++import {
++  ImagesContext,
++  type CardSlot,
++  type SlotInputData,
++} from "@/context/ImagesContext";
++import {
++  getMpcFillCards,
++  getMpcFillThumbnailUris,
++  searchMpcFill,
++  getIsMpcFillCardDownloadable,
++} from "@/queries/mpcfill/client";
++import {
++  normalizeMpcFillQuery,
++  parseMpcFillQuery,
++} from "@/queries/mpcfill/normalize-query";
++import { scryfallClient } from "@/queries/scryfallClient";
++import { getScryfallPrintingsUrl } from "@/queries/useScryfallPrintings";
++import { useSettingsStore } from "@/store/settingsStore";
++import {
++  themes,
++  rank,
++  quality,
++  faceKey,
++  changeArt,
++  type PickArt,
++} from "@/utils/bench";
++import { pref, save } from "@/utils/desk";
++import { describe } from "@/utils/print-history";
++import { officialInfo, basic } from "@/utils/studio";
++
++import { Thumb } from "./Bench";
++import { getPrintingImages } from "./Preview/Card/ScryfallPrintings";
++
++async function prints(name: string, oracle?: string) {
++  const out: PickArt[] = [];
++  let url = oracle
++    ? "https://api.scryfall.com/cards/search?unique=prints&q=" +
++      encodeURIComponent("oracleid:" + oracle)
++    : getScryfallPrintingsUrl(name.split(" // ")[0]);
++  while (url.startsWith("https://api.scryfall.com/cards/search?")) {
++    const r = await scryfallClient.get(url);
++    if (r.status === 404) break;
++    if (!r.ok) throw Error("Official search unavailable.");
++    const result = (await r.json()) as {
++      data: ScryfallCard.Any[];
++      next_page?: string;
++    };
++    for (const c of result.data) {
++      const pair = getPrintingImages(c);
++      if (!pair || c.lang !== "en") continue;
++      out.push({
++        front: pair.front,
++        back: pair.back,
++        preview: pair.front.previewUri,
++        artist: c.artist ?? "",
++        set: c.set,
++        year: c.released_at.slice(0, 4),
++        frame: officialInfo(c).frame ?? "",
++        ppi: c.highres_image ? 300 : 0,
++        oracle: "oracle_id" in c ? c.oracle_id : undefined,
++      });
++    }
++    url = result.next_page ?? "";
++  }
++  return out;
++}
++async function mpc(name: string) {
++  const server = useSettingsStore.getState().mpcFillServerUrl;
++  const { query, cardType } = parseMpcFillQuery(name);
++  const ids = await searchMpcFill(
++    server,
++    normalizeMpcFillQuery(query),
++    cardType,
++    { sourceId: null, fuzzySearch: false },
++  );
++  const out: PickArt[] = [];
++  for (let i = 0; i < ids.length; i += 500) {
++    for (const c of (
++      await getMpcFillCards(server, ids.slice(i, i + 500))
++    ).filter(getIsMpcFillCardDownloadable))
++      out.push({
++        front: {
++          name: c.name + "." + c.extension,
++          id: c.identifier,
++          query: name,
++        },
++        artist: c.artist ?? c.sourceName,
++        year: "",
++        set: "MPCFill",
++        frame: [c.frame, c.style, c.name].join(" "),
++        ppi: c.dpi ?? 0,
++        preview: getMpcFillThumbnailUris(c)[0],
++      });
++  }
++  return out;
++}
++const key = (s: SlotInputData) =>
++  s.source?.oracle || describe(s).name.toLowerCase();
++type Proposal = { slot: CardSlot; pick: PickArt; approved: boolean };
++export function Gallery({ selected }: { selected: CardSlot[] }) {
++  const ctx = useContext(ImagesContext),
++    client = useQueryClient(),
++    cards = ctx.sortedSlots.filter((s) => s.front);
++  const first = selected[0] ?? cards[0];
++  const [id, choose] = useState(first?.id),
++    current = cards.find((s) => s.id === id) ?? first;
++  const [name, rename] = useState(current ? describe(current).name : ""),
++    [results, list] = useState<PickArt[]>([]),
++    [compare, pin] = useState<PickArt[]>([]),
++    [filter, search] = useState(""),
++    [minimum, limit] = useState(0),
++    [favorites, star] = useState<string[]>(() => pref("favorites", [])),
++    [only, fav] = useState(false),
++    [busy, wait] = useState(false),
++    [note, say] = useState(""),
++    [zoom, size] = useState(1),
++    [origin, move] = useState("50% 50%"),
++    [float, pop] = useState(false),
++    [decks, check] = useState<string[]>([]),
++    [all, every] = useState(false);
++  const [theme, select] = useState<string>(() =>
++      pref("theme", "Lord of the Rings"),
++    ),
++    [codes, sets] = useState<string>(() => pref("sets", "ltr ltc")),
++    [lands, land] = useState<string>(() => pref("lands", "")),
++    [rows, review] = useState<Proposal[]>([]);
++  function run(f: () => Promise<void>) {
++    wait(true);
++    say("");
++    void f()
++      .catch((e) => say(String(e)))
++      .finally(() => wait(false));
++  }
++  const official = (q: string, oracle?: string) =>
++    client.fetchQuery({
++      queryKey: ["gallery49", q, oracle],
++      queryFn: () => prints(q, oracle),
++      staleTime: 600000,
++      retry: false,
++    });
++  async function find() {
++    list([]);
++    pin([]);
++    const a = await Promise.allSettled([
++      official(
++        name,
++        current && name === describe(current).name
++          ? current.source?.oracle
++          : undefined,
++      ),
++      mpc(name),
++    ]);
++    const options = a.flatMap((x) => (x.status === "fulfilled" ? x.value : []));
++    list(options);
++    say(
++      options.length +
++        " options. " +
++        a
++          .map((r, i) =>
++            r.status === "rejected"
++              ? (i ? "MPCFill" : "Official") + " unavailable. "
++              : "",
++          )
++          .join(""),
++    );
++  }
++  useEffect(() => {
++    const deck = sessionStorage.getItem("review49");
++    if (deck && cards.some((s) => s.source?.deck === deck)) {
++      sessionStorage.removeItem("review49");
++      queueMicrotask(() => run(() => themed(deck)));
++    }
++  });
++  async function themed(deck?: string) {
++    save("theme", theme);
++    save("sets", codes);
++    save("lands", lands);
++    const options: Proposal[] = [],
++      miss: string[] = [];
++    for (const s of cards) {
++      if (s.artLocked || !s.source || (deck && s.source.deck !== deck))
++        continue;
++      say("Matching " + s.source.name);
++      const code = basic(s.source.name) && lands ? lands : codes;
++      const picks = (await official(s.source.name, s.source.oracle))
++        .filter((p) => Number.isFinite(rank(p, theme, code)))
++        .sort(
++          (a, b) =>
++            rank(a, theme, code) - rank(b, theme, code) || b.ppi - a.ppi,
++        );
++      if (!picks.length) miss.push(s.source.name);
++      else if (faceKey(picks[0].front) !== faceKey(s.front!))
++        options.push({ slot: s, pick: picks[0], approved: false });
++    }
++    review(options);
++    say(
++      options.length +
++        " changes for review · " +
++        miss.length +
++        " unmatched " +
++        miss.join(", "),
++    );
++  }
++  function apply(o: PickArt) {
++    if (!current) return;
++    const match = (s: SlotInputData) => key(s) === key(current) && !s.artLocked;
++    const changes = ctx.sortedSlots.map((s) =>
++      s === current || (all && match(s)) ? changeArt(s, o) : s,
++    );
++    if (
++      decks.length &&
++      !confirm(
++        "Update matching unlocked copies in " +
++          decks.length +
++          " saved projects? Backups will be saved.",
++      )
++    )
++      return;
++    const store = useSettingsStore.getState();
++    for (const n of decks) {
++      const project = store.projects[n];
++      if (!project || n === ctx.activeProjectName) continue;
++      const next = project.slots.map((s) => (match(s) ? changeArt(s, o) : s));
++      if (next.some((s, i) => s !== project.slots[i]))
++        store.importProjects({
++          [n + " · Before gallery " + Date.now()]: project,
++          [n]: { ...project, slots: next },
++        });
++    }
++    ctx.restoreSlots!(changes);
++    say("Applied to matching unlocked cards. Save your current project.");
++  }
++  const shown = results.filter(
++    (o) =>
++      o.ppi >= minimum &&
++      (!only || favorites.includes(faceKey(o.front))) &&
++      filter
++        .toLowerCase()
++        .split(" ")
++        .every((t) =>
++          [o.set, o.artist, o.frame, o.year, quality(o.ppi)]
++            .join(" ")
++            .toLowerCase()
++            .includes(t),
++        ),
++  );
++  return (
++    <fieldset disabled={busy}>
++      <div>
++        <select
++          aria-label="Artwork target"
++          value={current?.id ?? ""}
++          onChange={(e) => {
++            choose(e.target.value);
++            rename(describe(cards.find((s) => s.id === e.target.value)!).name);
++            list([]);
++            pin([]);
++          }}
++        >
++          {cards.map((s, i) => (
++            <option key={s.id} value={s.id}>
++              {i + 1} · {describe(s).name}
++            </option>
++          ))}
++        </select>
++        <input
++          aria-label="Artwork name"
++          value={name}
++          onChange={(e) => rename(e.target.value)}
++        />
++        <button disabled={!name} onClick={() => run(find)}>
++          Search both galleries
++        </button>
++      </div>
++      <details open>
++        <summary>Automatic theme matching · linked cards</summary>
++        <div>
++          <select
++            aria-label="Theme preset"
++            value={theme}
++            onChange={(e) => {
++              select(e.target.value);
++              sets(themes[e.target.value]);
++            }}
++          >
++            {Object.keys(themes).map((t) => (
++              <option key={t}>{t}</option>
++            ))}
++          </select>
++          <input
++            placeholder="Ranked set codes"
++            value={codes}
++            onChange={(e) => sets(e.target.value)}
++          />
++          <input
++            placeholder="Basic land set"
++            value={lands}
++            onChange={(e) => land(e.target.value)}
++          />
++          <button onClick={() => run(themed)}>Save rules & match deck</button>
++          <label>
++            <input
++              type="checkbox"
++              defaultChecked={pref("automatic", false)}
++              onChange={(e) => {
++                save("automatic", e.target.checked);
++                save("theme", theme);
++                save("sets", codes);
++                save("lands", lands);
++              }}
++            />
++            Suggest after Archidekt import
++          </label>
++        </div>
++        {rows.length > 0 && (
++          <>
++            <button
++              onClick={() =>
++                review(rows.map((r) => ({ ...r, approved: true })))
++              }
++            >
++              Select all matches
++            </button>
++            {rows.map((r, i) => (
++              <label key={r.slot.id} className="diff49">
++                <input
++                  type="checkbox"
++                  checked={r.approved}
++                  onChange={() =>
++                    review(
++                      rows.map((v, j) =>
++                        i === j ? { ...v, approved: !v.approved } : v,
++                      ),
++                    )
++                  }
++                />
++                {describe(r.slot).name}
++                <Thumb face={r.slot.front!} /> → <Thumb face={r.pick.front} />{" "}
++                {r.pick.set}
++              </label>
++            ))}
++            <button
++              onClick={() => {
++                ctx.restoreSlots!(
++                  ctx.sortedSlots.map((s) => {
++                    const r = rows.find(
++                      (v) =>
++                        v.slot.id === s.id &&
++                        v.slot.front === s.front &&
++                        v.approved,
++                    );
++                    return r ? changeArt(s, r.pick) : s;
++                  }),
++                );
++                review([]);
++              }}
++            >
++              Apply approved artwork
++            </button>
++          </>
++        )}
++      </details>
++      <p role="status">{note}</p>
++      <div>
++        <input
++          placeholder="Artist, set, year, frame, treatment"
++          value={filter}
++          onChange={(e) => search(e.target.value)}
++        />
++        <label>
++          Minimum PPI
++          <input
++            type="number"
++            value={minimum}
++            onChange={(e) => limit(+e.target.value)}
++          />
++        </label>
++        <label>
++          <input type="checkbox" checked={only} onChange={() => fav(!only)} />
++          Favorites
++        </label>
++        <label>
++          <input type="checkbox" checked={all} onChange={() => every(!all)} />
++          All current copies
++        </label>
++      </div>
++      <details>
++        <summary>Other saved projects to update</summary>
++        {Object.keys(ctx.projects)
++          .filter((n) => n !== ctx.activeProjectName)
++          .map((n) => (
++            <label key={n}>
++              <input
++                type="checkbox"
++                checked={decks.includes(n)}
++                onChange={() =>
++                  check(
++                    decks.includes(n)
++                      ? decks.filter((x) => x !== n)
++                      : [...decks, n],
++                  )
++                }
++              />
++              {n}
++            </label>
++          ))}
++      </details>
++      {!!compare.length && (
++        <div className={float ? "float49" : ""}>
++          <button onClick={() => pop(!float)}>
++            {float ? "Dock" : "Float"} comparison
++          </button>
++          <input
++            type="range"
++            min={1}
++            max={6}
++            value={zoom}
++            onChange={(e) => size(+e.target.value)}
++          />
++          <div className="compare49">
++            {compare.map((o) => (
++              <div
++                key={faceKey(o.front)}
++                onMouseMove={(e) => {
++                  const r = e.currentTarget.getBoundingClientRect();
++                  move(
++                    ((e.clientX - r.left) * 100) / r.width +
++                      "% " +
++                      ((e.clientY - r.top) * 100) / r.height +
++                      "%",
++                  );
++                }}
++              >
++                <div
++                  style={{
++                    transform: "scale(" + zoom + ")",
++                    transformOrigin: origin,
++                  }}
++                >
++                  <Thumb face={o.front} full />
++                </div>
++              </div>
++            ))}
++          </div>
++        </div>
++      )}
++      <p>
++        Estimated PPI uses provider metadata. Pin up to four for synchronized
++        zoom.
++      </p>
++      <div className="gallery49">
++        {shown.map((o) => {
++          const k = faceKey(o.front),
++            has = favorites.includes(k),
++            pinned = compare.includes(o);
++          return (
++            <article key={k}>
++              {o.preview && <img loading="lazy" src={o.preview} />}
++              <small>
++                {o.artist} · {o.set} {o.year} · {o.frame} · {o.ppi || "?"} PPI ·{" "}
++                {quality(o.ppi)}
++              </small>
++              <button
++                onClick={() => {
++                  const next = has
++                    ? favorites.filter((x) => x !== k)
++                    : [...favorites, k];
++                  star(next);
++                  save("favorites", next);
++                }}
++              >
++                {has ? "★" : "☆"}
++              </button>
++              <button
++                disabled={!pinned && compare.length === 4}
++                onClick={() =>
++                  pin(pinned ? compare.filter((x) => x !== o) : [...compare, o])
++                }
++              >
++                {pinned ? "Unpin" : "Pin"}
++              </button>
++              <button
++                disabled={!current || current.artLocked}
++                onClick={() => apply(o)}
++              >
++                Apply
++              </button>
++            </article>
++          );
++        })}
++      </div>
++    </fieldset>
++  );
++}
 diff --git a/src/components/Header/Accessories.tsx b/src/components/Header/Accessories.tsx
 new file mode 100644
 index 0000000..fb26923
@@ -10313,7 +12449,7 @@ index 0000000..4c53207
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..d956b61 100644
+index 5484f0b..70d99df 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -10355,7 +12491,7 @@ index 5484f0b..d956b61 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 4.8 · Updates"}
++            : "Foil 4.9 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -14765,7 +16901,7 @@ index 0000000..c075488
 +}
 diff --git a/src/components/Production.tsx b/src/components/Production.tsx
 new file mode 100644
-index 0000000..c68b31f
+index 0000000..8f68440
 --- /dev/null
 +++ b/src/components/Production.tsx
 @@ -0,0 +1,882 @@
@@ -15505,7 +17641,7 @@ index 0000000..c68b31f
 +            </label>
 +            <div>
 +              <button onClick={() => run(() => proof(true))}>
-+                Compare four papers
++                Compare papers
 +              </button>
 +              <button onClick={() => run(() => produce("pdf", true))}>
 +                Export single proof
@@ -17930,10 +20066,10 @@ index 0000000..1243df1
 +}
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..6cdb64e
+index 0000000..886290c
 --- /dev/null
 +++ b/src/components/Workspace.tsx
-@@ -0,0 +1,834 @@
+@@ -0,0 +1,840 @@
 +import { useQuery } from "@tanstack/react-query";
 +import {
 +  useContext,
@@ -17987,6 +20123,7 @@ index 0000000..6cdb64e
 +  inventory,
 +} from "@/utils/workspace";
 +
++import { Bench, Workbar } from "./Bench";
 +import { Accessories } from "./Header/Accessories";
 +import { Artwork } from "./Header/Artwork";
 +import { DeckChecks } from "./Header/DeckChecks";
@@ -18010,6 +20147,7 @@ index 0000000..6cdb64e
 +  ["decks", "Decks", LuLayers],
 +  ["artwork", "Artwork", LuPalette],
 +  ["studio", "Print Studio", LuPrinter],
++  ["bench", "Sheet Editor", LuLayoutGrid],
 +  ["lab", "Production", LuSlidersHorizontal],
 +  ["queue", "Print Queue", LuListOrdered],
 +  ["jobs", "Print Jobs", LuHistory],
@@ -18019,6 +20157,7 @@ index 0000000..6cdb64e
 +  ["settings", "Settings", LuSettings],
 +] as const;
 +const pages = [
++  "bench",
 +  "lab",
 +  "home",
 +  "studio",
@@ -18234,6 +20373,7 @@ index 0000000..6cdb64e
 +    if (current) write("recent", history);
 +  }, [current, history]);
 +  useLaunch("studio", () => set("studio"));
++  useLaunch("auto-theme", () => set("bench"));
 +  function go(id: string) {
 +    if (busy && id !== "search") return;
 +    show("");
@@ -18390,7 +20530,7 @@ index 0000000..6cdb64e
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 4.8</small>
++            Print My Proxy<small>FOIL EDITION 4.9</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -18504,7 +20644,7 @@ index 0000000..6cdb64e
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 4.8</b>
++                      <b>Foil Edition 4.9</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -18538,6 +20678,7 @@ index 0000000..6cdb64e
 +            </div>
 +          </>
 +        )}
++        <Workbar open={open} go={go} />
 +        <div className="ws-body">
 +          <div
 +            className="ws-editor"
@@ -18708,6 +20849,7 @@ index 0000000..6cdb64e
 +              )}
 +            </section>
 +          )}
++          {page === "bench" && <Bench />}
 +          {page === "lab" && <Production />}
 +          {page === "jobs" && <Jobs />}
 +          {page === "collection" && <Collection open={open} />}
@@ -18903,10 +21045,10 @@ index 0000000..fe602fd
 +}
 diff --git a/src/components/workspace.css b/src/components/workspace.css
 new file mode 100644
-index 0000000..c47923d
+index 0000000..62260a4
 --- /dev/null
 +++ b/src/components/workspace.css
-@@ -0,0 +1,752 @@
+@@ -0,0 +1,891 @@
 +.ws {
 +  --surface: #fff;
 +  --base: #f4f5fa;
@@ -19659,11 +21801,150 @@ index 0000000..c47923d
 +  border-radius: 10px;
 +  overflow-wrap: anywhere;
 +}
++.ws:not(.ws-small) {
++  --rail: var(--deskrail, 218px);
++}
++.ws[data-simple="true"]
++  .ws-rail
++  :is(
++    [aria-label="Foils"],
++    [aria-label="Accessories"],
++    [aria-label="Collection"],
++    [aria-label="Print Queue"]
++  ) {
++  display: none;
++}
++.ws .ws-rail nav button {
++  padding-block: var(--deskpad, 9px);
++}
++.work49,
++.prefs49 {
++  display: flex;
++  gap: 5px;
++  align-items: center;
++  flex-wrap: wrap;
++  background: var(--surface);
++  padding: 5px 12px;
++  border-bottom: 1px solid var(--line);
++  font-size: 13px;
++  max-height: 24vh;
++  overflow: auto;
++}
++.work49 button,
++.work49 select,
++.work49 input[type="number"] {
++  border-radius: 7px;
++  background: var(--base);
++  padding: 4px 9px;
++  cursor: pointer;
++  max-width: 230px;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++.work49 button:hover,
++.work49 button[aria-pressed="true"] {
++  background: var(--tint);
++  color: var(--accent);
++}
++.work49 input[type="number"] {
++  width: 70px;
++}
++.prefs49 {
++  width: 100%;
++  gap: 12px;
++}
++.lab .layout49 {
++  align-items: start;
++}
++.lab .grid49 {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, var(--tile)));
++  gap: 5px;
++  max-width: 100%;
++}
++.lab .grid49 button {
++  display: grid;
++  grid-template-rows: 1fr auto;
++  padding: 4px;
++  aspect-ratio: 0.69;
++  align-items: center;
++  overflow: hidden;
++}
++.lab .grid49 button[aria-pressed="true"] {
++  box-shadow: inset 0 0 0 3px var(--accent);
++}
++.grid49 small,
++.gallery49 small {
++  display: block;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  font-size: 11px;
++  min-width: 0;
++}
++.grid49 img {
++  width: 100%;
++  min-height: 0;
++  height: 100%;
++  object-fit: contain;
++  pointer-events: none;
++}
++.side49 {
++  flex: 1;
++  min-width: 220px;
++  display: grid;
++  gap: 9px;
++}
++.lab .gallery49 {
++  display: grid;
++  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
++  gap: 12px;
++}
++.gallery49 article {
++  min-width: 0;
++  content-visibility: auto;
++  contain-intrinsic-size: 280px;
++}
++.gallery49 img {
++  aspect-ratio: 63/88;
++  object-fit: contain;
++  width: 100%;
++}
++.diff49 img {
++  width: 80px;
++}
++.compare49 {
++  display: flex;
++  width: 100%;
++}
++.compare49 > div {
++  flex: 1;
++  overflow: hidden;
++  max-width: 360px;
++}
++.compare49 img {
++  width: 100%;
++  pointer-events: none;
++}
++.lab .float49 {
++  position: fixed;
++  right: 12px;
++  bottom: 12px;
++  z-index: 65;
++  width: 55vw;
++  height: 75vh;
++  resize: both;
++  overflow: auto;
++  box-shadow: 0 8px 40px #0004;
++  background: var(--surface);
++  padding: 12px;
++}
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
-index c6be4ba..7b14310 100644
+index c6be4ba..0d69a51 100644
 --- a/src/context/ImagesContext.ts
 +++ b/src/context/ImagesContext.ts
-@@ -31,12 +31,43 @@ export type EmptyImageData = {
+@@ -31,12 +31,44 @@ export type EmptyImageData = {
  
  export type ImageData = GoogleImageData | LocalImageData | ScryfallImageData;
  
@@ -19688,6 +21969,7 @@ index c6be4ba..7b14310 100644
 +  name: string;
 +};
  export type SlotInputData = {
++  layoutKey?: string;
 +  source?: DeckSource;
 +  finish?: import("@/utils/finishes").Finish;
 +  artLocked?: boolean;
@@ -19707,10 +21989,11 @@ index c6be4ba..7b14310 100644
    slots: SlotInputData[];
  };
  
-@@ -51,6 +82,10 @@ export type Image = BaseImage & ImageData;
+@@ -51,6 +83,11 @@ export type Image = BaseImage & ImageData;
  export type PossiblyEmptyImage = BaseImage & (ImageData | EmptyImageData);
  
  export type CardSlot = {
++  layoutKey?: string;
 +  source?: DeckSource;
 +  finish?: import("@/utils/finishes").Finish;
 +  artLocked?: boolean;
@@ -19718,7 +22001,7 @@ index c6be4ba..7b14310 100644
    id: string;
    front: Image | null;
    back: Image | null;
-@@ -95,7 +130,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
+@@ -95,7 +132,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
  };
  
  export const getSortedSlots = (slots: CardSlotsMap): CardSlot[] => {
@@ -19730,7 +22013,7 @@ index c6be4ba..7b14310 100644
  };
  
  export const getFronts = (slots: CardSlotsMap): Image[] => {
-@@ -172,6 +210,11 @@ export type ImagesContextValue = {
+@@ -172,6 +212,11 @@ export type ImagesContextValue = {
      face: "front" | "back",
      data: GoogleImageData,
    ) => Promise<void>;
@@ -19742,15 +22025,16 @@ index c6be4ba..7b14310 100644
    onRemoveBack: (slotId: string) => void;
    onRemoveBackFromSlots: (slotIds: string[]) => void;
    /** Swap front and back faces for slots that have their own back. */
-@@ -179,6 +222,7 @@ export type ImagesContextValue = {
+@@ -179,6 +224,8 @@ export type ImagesContextValue = {
    onInsertEmptySlot: (position: number) => void;
    onError: (image: FailedImage) => void;
    onRemove: (uuid: string) => void;
++  restoreSlots?: (s: SlotInputData[]) => void;
 +  applySync: (data: SlotInputData[], backup: string) => void;
    onClear: (uuids?: string[]) => void;
    onClearErrors: () => void;
    projects: ProjectsMap;
-@@ -212,6 +256,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
+@@ -212,6 +259,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
    onMoveSlotToAbsoluteIndex: () => {},
    onError: () => {},
    onRemove: () => {},
@@ -19759,7 +22043,7 @@ index c6be4ba..7b14310 100644
    onClearErrors: () => {},
    projects: {},
 diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
-index 179d583..9ef5634 100644
+index 179d583..a97cd4f 100644
 --- a/src/context/ImagesProvider.tsx
 +++ b/src/context/ImagesProvider.tsx
 @@ -8,6 +8,7 @@ import {
@@ -19778,13 +22062,14 @@ index 179d583..9ef5634 100644
  
  import { useImageDownloadManager } from "./ImageDownloadManager";
  import {
-@@ -237,7 +239,16 @@ export const ImagesProvider = (
+@@ -237,7 +239,17 @@ export const ImagesProvider = (
        const slotId = nanoid();
        const front = item.front ? { ...item.front, uuid: slotId } : null;
        const back = item.back ? { ...item.back, uuid: `${slotId}:back` } : null;
 -      return { id: slotId, front, back, position: 0 } satisfies CardSlot;
 +      return {
 +        id: slotId,
++        layoutKey: item.layoutKey ?? slotId,
 +        finish: item.finish,
 +        artLocked: item.artLocked,
 +        source: item.source,
@@ -19796,7 +22081,7 @@ index 179d583..9ef5634 100644
      });
  
      // Trigger all downloads OUTSIDE the state updater. React may invoke state
-@@ -284,6 +295,10 @@ export const ImagesProvider = (
+@@ -284,6 +296,10 @@ export const ImagesProvider = (
    ) => {
      onAddSlots(
        data.map((item) => ({
@@ -19807,7 +22092,7 @@ index 179d583..9ef5634 100644
          front: item,
          back: null,
        })),
-@@ -356,6 +371,8 @@ export const ImagesProvider = (
+@@ -356,6 +372,8 @@ export const ImagesProvider = (
      slotIds: string[],
      data: { front: ScryfallImageData; back: ScryfallImageData | null },
    ) => {
@@ -19816,7 +22101,7 @@ index 179d583..9ef5634 100644
      if (!slotIds.some((slotId) => slots.has(slotId))) {
        throw new Error("That card is no longer in the project.");
      }
-@@ -381,7 +398,7 @@ export const ImagesProvider = (
+@@ -381,7 +399,7 @@ export const ImagesProvider = (
        const next = new Map(old);
        for (const slotId of slotIds) {
          const slot = next.get(slotId);
@@ -19825,7 +22110,7 @@ index 179d583..9ef5634 100644
          // Keeping the uuid keeps the card's place, selection and menu state.
          next.set(slotId, {
            ...slot,
-@@ -400,6 +417,8 @@ export const ImagesProvider = (
+@@ -400,6 +418,8 @@ export const ImagesProvider = (
      face: "front" | "back",
      data: GoogleImageData,
    ) => {
@@ -19834,7 +22119,7 @@ index 179d583..9ef5634 100644
      if (!slotIds.some((slotId) => slots.has(slotId))) {
        throw new Error("That card is no longer in the project.");
      }
-@@ -424,7 +443,7 @@ export const ImagesProvider = (
+@@ -424,7 +444,7 @@ export const ImagesProvider = (
        const next = new Map(old);
        for (const slotId of slotIds) {
          const slot = next.get(slotId);
@@ -19843,7 +22128,7 @@ index 179d583..9ef5634 100644
          next.set(slotId, {
            ...slot,
            [face]: { ...data, uuid: getFaceUuid(slotId) },
-@@ -586,9 +605,14 @@ export const ImagesProvider = (
+@@ -586,9 +606,14 @@ export const ImagesProvider = (
      const saved = storeProjects[activeProjectName];
      if (!saved) return false;
      if (current.length !== saved.slots.length) return true;
@@ -19859,7 +22144,7 @@ index 179d583..9ef5634 100644
          imageKey(slot.front) !== imageKey(s.front) ||
          imageKey(slot.back) !== imageKey(s.back)
        )
-@@ -649,9 +673,70 @@ export const ImagesProvider = (
+@@ -649,9 +674,75 @@ export const ImagesProvider = (
      };
    }, [isProjectDirty]);
  
@@ -19874,7 +22159,10 @@ index 179d583..9ef5634 100644
 +        source,
 +      }),
 +    );
-+    useSettingsStore.getState().importProjects({ [backup]: { slots: before } });
++    if (backup)
++      useSettingsStore
++        .getState()
++        .importProjects({ [backup]: { slots: before } });
 +    // Reuse unchanged images and their download IDs. Only new or replaced faces need work.
 +
 +    const next: CardSlot[] = data.map((item, position) => {
@@ -19902,6 +22190,7 @@ index 179d583..9ef5634 100644
 +      }
 +      return {
 +        id,
++        layoutKey: item.layoutKey ?? old?.layoutKey ?? id,
 +        front: face("front"),
 +        back: face("back"),
 +        position,
@@ -19923,6 +22212,7 @@ index 179d583..9ef5634 100644
    const saveProject = async (name: string) => {
      const currentSlots = getSortedSlots(slots);
      const projectSlots: SlotInputData[] = currentSlots.map((slot) => ({
++      layoutKey: slot.layoutKey,
 +      finish: slot.finish,
 +      artLocked: slot.artLocked,
 +      source: slot.source,
@@ -19930,7 +22220,7 @@ index 179d583..9ef5634 100644
        front: slot.front,
        back: slot.back,
      }));
-@@ -685,13 +770,14 @@ export const ImagesProvider = (
+@@ -685,13 +776,14 @@ export const ImagesProvider = (
    };
  
    const loadProject = async (name: string) => {
@@ -19946,7 +22236,7 @@ index 179d583..9ef5634 100644
        const results = await Promise.all(
          images.map(async (image) => {
            const queryKey = getQueryKeyForImageData(image);
-@@ -742,7 +828,7 @@ export const ImagesProvider = (
+@@ -742,7 +834,7 @@ export const ImagesProvider = (
          for (const image of [slot.front, slot.back]) {
            if (!image) continue;
            const qk = getQueryKeyForImageData(image);
@@ -19955,10 +22245,11 @@ index 179d583..9ef5634 100644
              void removeImageQueryData(qk);
            }
          }
-@@ -759,11 +845,39 @@ export const ImagesProvider = (
+@@ -759,11 +851,40 @@ export const ImagesProvider = (
      onClear,
      onRemove,
      onAdd,
++    restoreSlots: (data: SlotInputData[]) => applySync(data, ""),
 +    applySync,
      onAddSlots,
      onAddBack,
@@ -20211,10 +22502,10 @@ index 0000000..f16659b
 +}
 diff --git a/src/hooks/useDeckLink.ts b/src/hooks/useDeckLink.ts
 new file mode 100644
-index 0000000..41cd498
+index 0000000..1d49773
 --- /dev/null
 +++ b/src/hooks/useDeckLink.ts
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,149 @@
 +import { useContext, useRef, useState } from "react";
 +
 +import { toaster } from "@/components/ui/toaster";
@@ -20317,6 +22608,10 @@ index 0000000..41cd498
 +      .then((result) => {
 +        if (!form.isConnected || current.signal.aborted) return;
 +        add(result.slotItems);
++        if (localStorage.getItem("desk49:automatic") === "true") {
++          sessionStorage.setItem("review49", id);
++          window.dispatchEvent(new Event("foil-auto-theme"));
++        }
 +        done?.();
 +        toaster.create({
 +          type: result.missing ? "warning" : "success",
@@ -22759,6 +25054,334 @@ index 0000000..ccac4fe
 +  }
 +  return entries;
 +}
+diff --git a/src/utils/bench.test.ts b/src/utils/bench.test.ts
+new file mode 100644
+index 0000000..13946bb
+--- /dev/null
++++ b/src/utils/bench.test.ts
+@@ -0,0 +1,97 @@
++import { expect, it } from "vitest";
++
++import type { CardSlot } from "@/context/ImagesContext";
++
++import {
++  empty,
++  identify,
++  reconcile,
++  arrange,
++  selectedPages,
++  gap,
++  compact,
++  quality,
++  rank,
++  changeArt,
++} from "./bench";
++import { net49, tiles, boxDefaults } from "./carton";
++import { plan48 } from "./package48";
++import { stocks, quickStock } from "./quick-print";
++
++const cards: CardSlot[] = Array.from({ length: 13 }, (_, i) => ({
++  id: String(i),
++  position: i,
++  front: { uuid: String(i), name: "Sample " + i, uri: "local" + i },
++  back: null,
++}));
++const ids = identify(cards),
++  keys = [...ids.keys()];
++const layout = reconcile(empty, keys);
++it.each([1, 2, 3, 4, 5, 6, 7, 8, 9])(
++  "keeps positions for %i selected cards",
++  (n) => {
++    const pick = keys.slice(9 - n, 9),
++      p = selectedPages(layout, ids, pick, false);
++    expect(p.length).toBe(9);
++    expect(p.filter((s) => s.front !== gap)).toHaveLength(n);
++    expect(p[8].front).toBe(cards[8].front);
++    expect(p.slice(0, 9 - n).every((s) => s.front === gap)).toBe(true);
++  },
++);
++it("retains sheet order and occupied positions across sheets", () => {
++  const b = arrange(layout, 0, 17);
++  const cards = selectedPages(b, ids, [keys[0], keys[6]], false);
++  expect(cards[17].front).toBe(ids.get(keys[0])!.front);
++  expect(
++    plan48({
++      cards,
++      title: "proof",
++      paper: stocks[4],
++      printer: "",
++      parts: [],
++      rows: [],
++      notes: "",
++      compact: true,
++      sides: "Fronts only",
++    })[0].count,
++  ).toBe(2);
++  expect(selectedPages(b, ids, [keys[0]], false)[8].front).toBe(
++    cards[17].front,
++  );
++});
++it("preserves locked blanks and cards when repacking and refreshing", () => {
++  const b = { ...arrange(layout, 1, 17), locks: [1, 17] };
++  expect(arrange(b, 1, 0)).toEqual(b);
++  const next = compact(reconcile(b, keys.slice(1)));
++  expect(next.cells[17]).toBe(keys[1]);
++  expect(next.cells[1]).toBe("");
++});
++it("separates Letter copy paper from index stock", () => {
++  const p = quickStock(stocks[4], "");
++  expect(p.profile.media).toBe("Plain Paper");
++  expect(p.stock.form).toBe("Letter");
++  expect(p.paper).toBe("Standard Copy Paper");
++});
++it("estimates a box with 0.47 mm stock and handles tiling", () => {
++  const b = net49({ ...boxDefaults, measured: 67 });
++  expect(b.d).toBeCloseTo(69.94);
++  expect(tiles(b.width, b.height, "13 × 19").count).toBe(1);
++  expect(tiles(b.width, b.height, "Letter").count).toBeGreaterThan(1);
++  expect(() => net49({ ...boxDefaults, cards: -1 })).toThrow();
++});
++it("ranks ordered sets and respects art locks", () => {
++  const pick = {
++    front: cards[1].front!,
++    frame: "Standard",
++    artist: "Test",
++    set: "ltc",
++    year: "2023",
++    ppi: 300,
++  };
++  expect(rank(pick, "Custom", "ltr ltc")).toBe(1);
++  expect(rank(pick, "Premium", "")).toBe(Infinity);
++  expect(changeArt({ ...cards[0], artLocked: true }, pick).front).toBe(
++    cards[0].front,
++  );
++  expect(quality(600)).toBe("Excellent");
++});
+diff --git a/src/utils/bench.ts b/src/utils/bench.ts
+new file mode 100644
+index 0000000..bd15d2d
+--- /dev/null
++++ b/src/utils/bench.ts
+@@ -0,0 +1,219 @@
++import type {
++  CardSlot,
++  SlotInputData,
++  ImageData,
++} from "@/context/ImagesContext";
++
++import { describe } from "./print-history";
++import { artworkKey, neutral, processCanvas } from "./print-profile";
++import { canvas, png } from "./production";
++
++export const gap = { name: "Blank", uri: "blank:" };
++export type Board = { cells: string[]; locks: number[] };
++export const empty: Board = { cells: [], locks: [] };
++export function identify(cards: CardSlot[]) {
++  const counts = new Map<string, number>();
++  return new Map(
++    cards
++      .filter((s) => s.front)
++      .map((s) => {
++        const a = s.source,
++          k = a
++            ? JSON.stringify([a.deck, a.entry || a.oracle || a.name])
++            : (s.layoutKey ?? JSON.stringify([describe(s).name]));
++        const n = counts.get(k) ?? 0;
++        counts.set(k, n + 1);
++        return [k + "#" + n, s];
++      }),
++  );
++}
++export function reconcile(b: Board, ids: string[]) {
++  const left = new Set(ids),
++    cells = b.cells.map((k) => (left.delete(k) ? k : ""));
++  let start = 0;
++  for (const k of left) {
++    while (start < cells.length && (cells[start] || b.locks.includes(start)))
++      start++;
++    cells[start++] = k;
++  }
++  while (cells.length % 9 || !cells.length) cells.push("");
++  return { ...b, cells };
++}
++export function arrange(b: Board, from: number, to: number) {
++  if (
++    b.locks.includes(from) ||
++    b.locks.includes(to) ||
++    from < 0 ||
++    to < 0 ||
++    from >= b.cells.length ||
++    to >= b.cells.length
++  )
++    return b;
++  const cells = b.cells.slice();
++  [cells[to], cells[from]] = [cells[from], cells[to]];
++  return { ...b, cells };
++}
++export function compact(b: Board) {
++  const loose = b.cells.filter((k, i) => k && !b.locks.includes(i));
++  let j = 0;
++  return {
++    ...b,
++    cells: b.cells.map((k, i) => (b.locks.includes(i) ? k : loose[j++] || "")),
++  };
++}
++export function selectedPages(
++  b: Board,
++  cards: Map<string, CardSlot>,
++  selection: string[],
++  foil: boolean,
++) {
++  const result: SlotInputData[] = [];
++  for (let i = 0; i < b.cells.length; i += 9) {
++    const page = b.cells.slice(i, i + 9).map((k) => {
++      const s = cards.get(k);
++      return s && selection.includes(k)
++        ? s
++        : { front: gap, back: null, isFoil: foil };
++    });
++    if (page.some((s) => s.front !== gap)) result.push(...page);
++  }
++  return result;
++}
++export const initialEdit = {
++  ...neutral,
++  zoom: 100,
++  x: 0,
++  y: 0,
++  rotation: 0,
++  border: 0,
++  radius: 0,
++  black: false,
++  mirror: true,
++};
++export type Edit = typeof initialEdit;
++export async function transform(b: Blob, e: Edit, proof = false) {
++  const img = await createImageBitmap(b),
++    g = canvas(1658, 2258);
++  g.fillStyle = "black";
++  g.fillRect(0, 0, 1658, 2258);
++  g.save();
++  g.translate(829 + e.x * 7, 1129 + e.y * 9);
++  g.rotate((e.rotation * Math.PI) / 180);
++  const scale = (Math.max(1658 / img.width, 2258 / img.height) * e.zoom) / 100;
++  g.drawImage(
++    img,
++    (-img.width * scale) / 2,
++    (-img.height * scale) / 2,
++    img.width * scale,
++    img.height * scale,
++  );
++  img.close();
++  g.restore();
++  processCanvas(g, e);
++  if (e.black) {
++    const pixels = g.getImageData(73, 73, 1512, 2112),
++      a = pixels.data;
++    for (let i = 0; i < a.length; i += 4) {
++      const x = (i / 4) % 1512,
++        y = Math.floor(i / 6048);
++      if (
++        Math.min(x, y, 1511 - x, 2111 - y) < 68 &&
++        Math.min(a[i], a[i + 1], a[i + 2]) > 200
++      )
++        a[i] = a[i + 1] = a[i + 2] = 0;
++    }
++    g.putImageData(pixels, 73, 73);
++  }
++  const n = e.border * 12;
++  g.beginPath();
++  g.rect(0, 0, 1658, 2258);
++  g.roundRect(73 + n, 73 + n, 1512 - 2 * n, 2112 - 2 * n, e.radius * 12);
++  g.fill("evenodd");
++  if (e.mirror) {
++    for (const [x, y] of [
++      [73, 0],
++      [1585, 0],
++      [0, 73],
++      [0, 2185],
++    ]) {
++      g.save();
++      g.translate(x * 2, y * 2);
++      g.scale(x ? -1 : 1, y ? -1 : 1);
++      const a = x || 0,
++        c = y || 0;
++      g.drawImage(
++        g.canvas,
++        x === 1585 ? a - 73 : a,
++        y === 2185 ? c - 73 : c,
++        x ? 73 : 1658,
++        y ? 73 : 2258,
++        x === 1585 ? a - 73 : a,
++        y === 2185 ? c - 73 : c,
++        x ? 73 : 1658,
++        y ? 73 : 2258,
++      );
++      g.restore();
++    }
++  }
++  if (proof) {
++    g.lineWidth = 5;
++    g.strokeStyle = "#ff5577";
++    g.strokeRect(73, 73, 1512, 2112);
++    g.strokeStyle = "#49ffc9";
++    g.setLineDash([16, 10]);
++    g.strokeRect(121, 121, 1416, 2016);
++  }
++  return png(g.canvas);
++}
++export const themes: Record<string, string> = {
++  "Lord of the Rings": "ltr ltc",
++  Fallout: "pip",
++  Marvel: "spm spe mar msh",
++  Traditional: "",
++  Premium: "",
++  Custom: "",
++};
++export type PickArt = {
++  front: ImageData;
++  back?: ImageData | null;
++  set: string;
++  artist: string;
++  frame: string;
++  year: string;
++  ppi: number;
++  oracle?: string;
++  preview?: string;
++};
++export function rank(o: PickArt, theme: string, codes: string) {
++  const list = codes.toLowerCase().split(/[ ,]+/).filter(Boolean);
++  if (list.length)
++    return o.set && list.includes(o.set) ? list.indexOf(o.set) : Infinity;
++  if (theme === "Premium")
++    return /borderless|showcase|extended|full art/i.test(o.frame)
++      ? 0
++      : Infinity;
++  if (theme === "Traditional") return o.frame === "Standard" ? 0 : Infinity;
++  return 0;
++}
++export function quality(ppi: number) {
++  return !ppi
++    ? "Unknown"
++    : ppi >= 600
++      ? "Excellent"
++      : ppi >= 450
++        ? "Very good"
++        : ppi >= 300
++          ? "Good"
++          : ppi >= 200
++            ? "Fair"
++            : "Poor";
++}
++export function changeArt(s: SlotInputData, o: PickArt) {
++  if (
++    s.artLocked ||
++    (s.source?.oracle && o.oracle && s.source.oracle !== o.oracle)
++  )
++    return s;
++  return { ...s, front: o.front, back: o.back ?? s.back };
++}
++export const faceKey = (f: ImageData) => artworkKey(f);
 diff --git a/src/utils/box-label.ts b/src/utils/box-label.ts
 new file mode 100644
 index 0000000..ce149e9
@@ -23133,6 +25756,73 @@ index 0000000..5c232cf
 +            : "color") +
 +      ".pdf",
 +  );
++}
+diff --git a/src/utils/carton.ts b/src/utils/carton.ts
+new file mode 100644
+index 0000000..1c0f576
+--- /dev/null
++++ b/src/utils/carton.ts
+@@ -0,0 +1,61 @@
++export const formats = {
++  Letter: [215.9, 279.4],
++  A4: [210, 297],
++  "11 × 17": [279.4, 431.8],
++  "13 × 19": [330.2, 482.6],
++};
++export const boxDefaults = {
++  cards: 100,
++  tokens: 10,
++  sleeves: 1,
++  measured: 0,
++  wall: 0.47,
++  clearance: 2,
++  tab: 12,
++  flap: 14,
++};
++export function net49(b: typeof boxDefaults) {
++  const t = [0.3, 0.55, 0.7][b.sleeves],
++    extra = b.clearance + 2 * b.wall;
++  const w = [63, 67, 68][b.sleeves] + extra,
++    h = [88, 92, 93][b.sleeves] + extra,
++    d = (b.measured || (b.cards + b.tokens) * t) + extra;
++  const width = 2 * (w + d) + b.tab,
++    height = h + 2 * (d + b.flap);
++  if (
++    !Number.isFinite(width + height) ||
++    !Number.isInteger(b.cards) ||
++    !Number.isInteger(b.tokens) ||
++    b.cards < 1 ||
++    b.tokens < 0 ||
++    b.measured < 0 ||
++    b.wall < 0 ||
++    b.clearance < 0 ||
++    b.tab < 5 ||
++    b.flap < 5 ||
++    d < 10 ||
++    d > 130 ||
++    w > 95 ||
++    b.tab > 35 ||
++    b.flap > 35
++  )
++    throw Error("Check box dimensions. Depth must be 10–130 mm.");
++  return { w, h, d, width, height };
++}
++export function tiles(
++  width: number,
++  height: number,
++  format: keyof typeof formats,
++) {
++  const [a, b] = formats[format];
++  return [
++    [a, b],
++    [b, a],
++  ]
++    .map(([w, h]) => {
++      const cols = Math.max(1, Math.ceil((width - 5) / (w - 21))),
++        rows = Math.max(1, Math.ceil((height - 5) / (h - 21)));
++      return { w, h, cols, rows, count: cols * rows };
++    })
++    .sort((a, b) => a.count - b.count)[0];
 +}
 diff --git a/src/utils/cut-pdf.ts b/src/utils/cut-pdf.ts
 new file mode 100644
@@ -24124,10 +26814,10 @@ index 0000000..39a5f63
 +});
 diff --git a/src/utils/deck-kit.ts b/src/utils/deck-kit.ts
 new file mode 100644
-index 0000000..d20dcc6
+index 0000000..e149e0b
 --- /dev/null
 +++ b/src/utils/deck-kit.ts
-@@ -0,0 +1,419 @@
+@@ -0,0 +1,466 @@
 +import { encode } from "uqr";
 +
 +import type { SlotInputData, ImageData } from "@/context/ImagesContext";
@@ -24215,6 +26905,8 @@ index 0000000..d20dcc6
 +}
 +type Kit = {
 +  mirrored?: boolean;
++  resolution?: number;
++  selection?: boolean;
 +  compact?: boolean;
 +  output?: (file: Blob) => void;
 +  cards: SlotInputData[];
@@ -24236,8 +26928,8 @@ index 0000000..d20dcc6
 +  const { w, h, point } = layout(k.a4);
 +  const mm = 72 / 25.4;
 +  const canvas = document.createElement("canvas");
-+  canvas.width = Math.round(w * 12);
-+  canvas.height = Math.round(h * 12);
++  canvas.width = Math.round(w * (k.resolution ?? 12));
++  canvas.height = Math.round(h * (k.resolution ?? 12));
 +  const g = canvas.getContext("2d")!;
 +  const ink = "#152538",
 +    accent = "#116860",
@@ -24334,17 +27026,18 @@ index 0000000..d20dcc6
 +      for (const [foil, group] of groups(list).entries()) {
 +        for (let i = 0; i < group.length; i += 9) {
 +          page();
-+          label(
-+            kind +
-+              "   /   " +
-+              (foil ? "FOIL" : "REGULAR") +
-+              "   ·   " +
-+              k.title,
-+            9,
-+            (h - 267) / 2 - 1,
-+            2.4,
-+            w - 18,
-+          );
++          if (!k.selection)
++            label(
++              kind +
++                "   /   " +
++                (foil ? "FOIL" : "REGULAR") +
++                "   ·   " +
++                k.title,
++              9,
++              (h - 267) / 2 - 1,
++              2.4,
++              w - 18,
++            );
 +          for (const [j, slot] of group.slice(i, i + 9).entries()) {
 +            k.status(kind + " · " + (i + j + 1) + " / " + group.length);
 +            if (
@@ -24364,12 +27057,56 @@ index 0000000..d20dcc6
 +              draw(b, x, y, 63);
 +              if (!k.compact) cuts(x, y);
 +              else {
++                if (k.selection) {
++                  const empty = (idx: number) => {
++                    const f = group[i + idx]?.front;
++                    return !f || ("uri" in f && f.uri === "blank:");
++                  };
++                  for (const direction of [-1, 1]) {
++                    if (
++                      (direction < 0 ? pos % 3 > 0 : pos % 3 < 2) &&
++                      empty(j + direction)
++                    )
++                      for (const edge of [y, y + 88]) {
++                        const from = x + (direction > 0 ? 63 : 0);
++                        line(
++                          from + direction * 0.2,
++                          edge,
++                          from + direction * 4,
++                          edge,
++                        );
++                      }
++                    if (
++                      (direction < 0 ? pos >= 3 : pos < 6) &&
++                      empty(j + direction * 3)
++                    )
++                      for (const edge of [x, x + 63]) {
++                        const from = y + (direction > 0 ? 88 : 0);
++                        line(
++                          edge,
++                          from + direction * 0.2,
++                          edge,
++                          from + direction * 4,
++                        );
++                      }
++                  }
++                }
 +                for (const a of [x, x + 63])
 +                  for (const b of [(h - 264) / 2, (h + 264) / 2])
-+                    line(a, b, a, b + (b < h / 2 ? -1 : 1));
++                    line(
++                      a,
++                      b,
++                      a,
++                      b + (b < h / 2 ? -1 : 1) * (k.selection ? 3.5 : 1),
++                    );
 +                for (const a of [(w - 189) / 2, (w + 189) / 2])
 +                  for (const b of [y, y + 88])
-+                    line(a, b, a + (a < w / 2 ? -1 : 1), b);
++                    line(
++                      a,
++                      b,
++                      a + (a < w / 2 ? -1 : 1) * (k.selection ? 5 : 1),
++                      b,
++                    );
 +              }
 +            } finally {
 +              b.close();
@@ -24805,6 +27542,180 @@ index 0000000..a76914b
 +      result.push({ front, back: r.back ?? null, isFoil: r.foil });
 +  }
 +  return result;
++}
+diff --git a/src/utils/desk.ts b/src/utils/desk.ts
+new file mode 100644
+index 0000000..065b660
+--- /dev/null
++++ b/src/utils/desk.ts
+@@ -0,0 +1,168 @@
++import type { QueryClient } from "@tanstack/react-query";
++import { get, set, del, keys } from "idb-keyval";
++import { create } from "zustand";
++
++import type { ImageData, SlotInputData } from "@/context/ImagesContext";
++import { useSettingsStore } from "@/store/settingsStore";
++
++import { loadFace } from "./art-upgrade";
++import { faceKey, type Board } from "./bench";
++import { saveJob } from "./jobs";
++import { build48, type Plan } from "./package48";
++import { processCanvas } from "./print-profile";
++import { canvas, grade, png } from "./production";
++import { quickStock } from "./quick-print";
++import { applyCurves } from "./scanner";
++import { smartCanvas } from "./smart-quality";
++
++export function pref<T>(key: string, v: T): T {
++  try {
++    return (
++      (JSON.parse(
++        localStorage.getItem("desk49:" + key) ?? "null",
++      ) as T | null) ?? v
++    );
++  } catch {
++    return v;
++  }
++}
++export function save(key: string, v: unknown) {
++  localStorage.setItem("desk49:" + key, JSON.stringify(v));
++}
++export type Snap = { cards: SlotInputData[]; boards: Board[]; label: string };
++export const useDesk = create(() => ({
++  tick: 0,
++  message: "",
++  paused: false,
++  running: false,
++  task: false,
++}));
++export const update = useDesk.setState;
++export const source = async (client: QueryClient, f: ImageData) =>
++  (
++    await loadFace(
++      client,
++      { ...f, uuid: "desk" },
++      useSettingsStore.getState().settings,
++    )
++  ).data;
++export const profiles = [
++  "Efficiency",
++  "Balanced",
++  "Performance",
++  "Maximum quality",
++];
++export async function generate(
++  client: QueryClient,
++  p: Plan,
++  check: () => Promise<void>,
++  status: (s: string) => void,
++) {
++  const profile = quickStock(p.paper, p.printer).profile;
++  const memory = new Map<string, Blob>();
++  const setting = pref("speed", 1),
++    width = [830, 1244, 1658, 2200][setting];
++  return build48(
++    { ...p, selection: true, resolution: [12, 16, 18, 24][setting] },
++    async (f, foil) => {
++      await check();
++      const k = faceKey(f) + foil;
++      if (memory.has(k)) return memory.get(k)!;
++      const b = await createImageBitmap(await source(client, f));
++      const scale = Math.min(1, width / b.width, (1.37 * width) / b.height);
++      const g = canvas(
++        Math.round(b.width * scale),
++        Math.round(b.height * scale),
++      );
++      g.imageSmoothingQuality = "high";
++      g.drawImage(b, 0, 0, g.canvas.width, g.canvas.height);
++      b.close();
++      processCanvas(g, profile.cards?.[faceKey(f)] ?? profile.tone);
++      smartCanvas(g, profile.smart, p.paper);
++      applyCurves(g, profile.curves);
++      grade(g, profile.grades?.[foil ? "foil" : "regular"]);
++      const blob = await png(g.canvas);
++      g.canvas.width = 0;
++      memory.set(k, blob);
++      let size = 0;
++      for (const v of memory.values()) size += v.size;
++      while (size > pref("memory", 64) * 1048576 && memory.size) {
++        const first = [...memory.keys()][0];
++        size -= memory.get(first)!.size;
++        memory.delete(first);
++      }
++      return blob;
++    },
++    status,
++  );
++}
++const taskKey = "desk49-task";
++let cancelled = false;
++export async function pending() {
++  return get<Plan>(taskKey);
++}
++export async function cancel() {
++  cancelled = true;
++  update({ paused: false, task: false, message: "Cancelled" });
++  await del(taskKey);
++}
++export async function background(client: QueryClient, p: Plan) {
++  if (useDesk.getState().running) throw Error("A task is already running.");
++  cancelled = false;
++  update({ running: true, paused: false, task: true, message: "Starting…" });
++  async function check() {
++    while (useDesk.getState().paused && !cancelled)
++      await new Promise((r) => setTimeout(r, 200));
++    if (cancelled) throw Error("Cancelled");
++  }
++  try {
++    await set(taskKey, p);
++    const jobs = await generate(client, p, check, (message) =>
++      update({ message }),
++    );
++    await check();
++    for (const job of jobs) await saveJob(job);
++    await del(taskKey);
++    update({ task: false, message: "PDF saved in Print Jobs" });
++  } catch (e) {
++    update({ message: String(e) });
++  } finally {
++    update({ running: false, paused: false });
++  }
++}
++const cache = new Map<string, Promise<Blob>>();
++export function thumbnail(client: QueryClient, f: ImageData) {
++  const key = "thumb49:" + faceKey(f);
++  if (!cache.has(key)) {
++    if (cache.size >= pref("memory", 64) * 2)
++      cache.delete([...cache.keys()][0]);
++    cache.set(
++      key,
++      (async () => {
++        const old = await get<Blob>(key).catch(() => undefined);
++        if (old) return old;
++        const img = await createImageBitmap(await source(client, f));
++        const g = canvas(224, 306);
++        g.drawImage(img, 0, 0, 224, 306);
++        img.close();
++        const out = await png(g.canvas);
++        const limit = pref("disk", 512);
++        if (limit > 0)
++          try {
++            const existing = (await keys()).filter(
++              (k) => typeof k === "string" && k.startsWith("thumb49:"),
++            );
++            if (existing.length >= limit) await del(existing[0]);
++            await set(key, out);
++          } catch {
++            /* A full disk still permits an in-memory preview. */
++          }
++        return out;
++      })().catch((e) => {
++        cache.delete(key);
++        throw e;
++      }),
++    );
++  }
++  return cache.get(key)!;
 +}
 diff --git a/src/utils/driver.ts b/src/utils/driver.ts
 new file mode 100644
@@ -26583,10 +29494,10 @@ index 0000000..b579151
 +}
 diff --git a/src/utils/package48.ts b/src/utils/package48.ts
 new file mode 100644
-index 0000000..cbee369
+index 0000000..1f3945d
 --- /dev/null
 +++ b/src/utils/package48.ts
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,190 @@
 +import { nanoid } from "nanoid";
 +
 +import type { ImageData, SlotInputData } from "@/context/ImagesContext";
@@ -26601,6 +29512,8 @@ index 0000000..cbee369
 +
 +export type Plan = {
 +  title: string;
++  resolution?: number;
++  selection?: boolean;
 +  project?: string;
 +  cards: SlotInputData[];
 +  paper: string;
@@ -26681,7 +29594,9 @@ index 0000000..cbee369
 +  const { stock, profile } = quickStock(p.paper, p.printer),
 +    leader =
 +      p.cards.find((s) => s.source?.leader || s.source?.commander?.length) ??
-+      p.cards[0];
++      p.cards.find(
++        (s) => s.front && !("uri" in s.front && s.front.uri === "blank:"),
++      );
 +  if (!leader?.front) throw Error("Load a deck first.");
 +  const jobs: SavedJob[] = [];
 +  for (const group of plan48(p)) {
@@ -26710,6 +29625,8 @@ index 0000000..cbee369
 +      art: (f) => art(f, foil),
 +      status,
 +      output: (b) => (file = b),
++      resolution: p.resolution,
++      selection: p.selection,
 +      compact: p.compact,
 +      mirrored: backs && p.sides === "Manual duplex",
 +    });
@@ -26732,7 +29649,14 @@ index 0000000..cbee369
 +      layout: p.compact ? "Shared edges" : "Spaced",
 +      size: stock.form,
 +      sheets: Array.from({ length: count }, (_, i) =>
-+        backs || extra ? [] : fronts[i].map(describe),
++        backs || extra
++          ? []
++          : fronts[i]
++              .filter(
++                (s) =>
++                  s.front && !("uri" in s.front && s.front.uri === "blank:"),
++              )
++              .map(describe),
 +      ),
 +      rate,
 +      when: Date.now(),
@@ -27785,10 +30709,10 @@ index 0000000..376b436
 +});
 diff --git a/src/utils/print-profile.ts b/src/utils/print-profile.ts
 new file mode 100644
-index 0000000..3de2d62
+index 0000000..2312aff
 --- /dev/null
 +++ b/src/utils/print-profile.ts
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,321 @@
 +import { create } from "zustand";
 +import { persist } from "zustand/middleware";
 +
@@ -27815,6 +30739,7 @@ index 0000000..3de2d62
 +  "Koala 250 GSM",
 +  "Astrobrights 110 lb Index",
 +  "Test Print",
++  "Standard Copy Paper",
 +] as const;
 +export type Paper = string;
 +export function paperNames(profiles: Store["profiles"]) {
@@ -27854,7 +30779,9 @@ index 0000000..3de2d62
 +    tone: neutral,
 +    feed: "Rear Paper Feeder",
 +    media:
-+      name === "Test Print" || name.startsWith("Astrobrights")
++      name === papers[6] ||
++      name === "Test Print" ||
++      name.startsWith("Astrobrights")
 +        ? "Plain Paper"
 +        : crowned
 +          ? "Premium Photo Paper Semi-Gloss"
@@ -28049,7 +30976,7 @@ index 0000000..3de2d62
 +  const recipe =
 +    paper === blue
 +      ? "blue"
-+      : paper === index
++      : paper === index || paper === papers[6]
 +        ? "index"
 +        : paper === canon || paper === koala
 +          ? "matte"
@@ -28060,11 +30987,13 @@ index 0000000..3de2d62
 +  const form = recipe === "blue" ? "A4" : "Letter";
 +  const colorMode = recipe === "blue" ? "EPSON Standard" : "EPSON Vivid";
 +  const tip =
-+    recipe === "blue"
-+      ? "Load one A4 sheet. Check Thick Paper and Envelopes in Epson Extended Settings. It may apply globally."
-+      : recipe === "index"
-+        ? "Start with plain paper to limit ink on uncoated index stock. Test one sheet."
-+        : "Use the matte coating. Compare the same image on both papers before adjusting colors.";
++    paper === papers[6]
++      ? "Plain Letter paper · 100% size · Thick Paper off. Use for proofs."
++      : recipe === "blue"
++        ? "Load one A4 sheet. Check Thick Paper and Envelopes in Epson Extended Settings. It may apply globally."
++        : recipe === "index"
++          ? "Start with plain paper to limit ink on uncoated index stock. Test one sheet."
++          : "Use the matte coating. Compare the same image on both papers before adjusting colors.";
 +  return {
 +    recipe,
 +    other,
@@ -28604,7 +31533,7 @@ index 0000000..5033325
 +});
 diff --git a/src/utils/production.ts b/src/utils/production.ts
 new file mode 100644
-index 0000000..d42e472
+index 0000000..0671fa0
 --- /dev/null
 +++ b/src/utils/production.ts
 @@ -0,0 +1,233 @@
@@ -28694,7 +31623,7 @@ index 0000000..d42e472
 +    ? [12, 249]
 +    : paper.startsWith("Koala")
 +      ? [9, 247]
-+      : paper.startsWith("Astro")
++      : paper.startsWith("Standard Copy") || paper.startsWith("Astro")
 +        ? [30, 241]
 +        : [6, 252];
 +  const srgb = (v: number) =>
@@ -28925,10 +31854,10 @@ index 0000000..1ef89f3
 +}
 diff --git a/src/utils/quick-print.test.ts b/src/utils/quick-print.test.ts
 new file mode 100644
-index 0000000..1fdd5d9
+index 0000000..75763da
 --- /dev/null
 +++ b/src/utils/quick-print.test.ts
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,83 @@
 +import { it, expect } from "vitest";
 +
 +import { factory } from "./print-profile";
@@ -28959,6 +31888,7 @@ index 0000000..1fdd5d9
 +    "8.5",
 +    "8.5",
 +    "210",
++    "8.5",
 +  ]);
 +  const p = { ...factory(canon), capture: { Name: "Epson", Token: "matte" } };
 +  const state = { profiles: { [canon]: p }, active: null };
@@ -29013,7 +31943,7 @@ index 0000000..1fdd5d9
 +});
 diff --git a/src/utils/quick-print.ts b/src/utils/quick-print.ts
 new file mode 100644
-index 0000000..51a4074
+index 0000000..0ceaa40
 --- /dev/null
 +++ b/src/utils/quick-print.ts
 @@ -0,0 +1,118 @@
@@ -29026,7 +31956,7 @@ index 0000000..51a4074
 +  useProfiles,
 +} from "./print-profile";
 +
-+export const stocks = [papers[2], papers[3], papers[4], papers[0]];
++export const stocks = [papers[2], papers[3], papers[4], papers[0], papers[6]];
 +export function initialPaper() {
 +  const last = localStorage.getItem("foil-last-stock");
 +  return (
@@ -31195,7 +34125,7 @@ index 0000000..c0fbe3f
 +] as const;
 +export type Category = (typeof categories)[number];
 diff --git a/src/utils/transfer/schema.ts b/src/utils/transfer/schema.ts
-index e15b181..a59c7f7 100644
+index e15b181..a8b003b 100644
 --- a/src/utils/transfer/schema.ts
 +++ b/src/utils/transfer/schema.ts
 @@ -2,6 +2,9 @@ import * as zod from "zod";
@@ -31208,7 +34138,7 @@ index e15b181..a59c7f7 100644
  export const FORMAT_VERSION = 1;
  
  export const BundleImageRefSchema = zod.union([
-@@ -80,20 +83,102 @@ export const BundlePresetSchema = zod.object({
+@@ -80,20 +83,103 @@ export const BundlePresetSchema = zod.object({
  export type BundlePreset = zod.infer<typeof BundlePresetSchema>;
  
  export const BundleSlotSchema = zod.object({
@@ -31244,6 +34174,7 @@ index e15b181..a59c7f7 100644
 +      original: zod.boolean(),
 +    })
 +    .optional(),
++  layoutKey: zod.string().max(100).optional(),
 +  artLocked: zod.boolean().optional(),
 +  isFoil: zod.boolean().optional(),
    front: zod.string().nullable(),

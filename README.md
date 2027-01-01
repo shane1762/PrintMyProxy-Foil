@@ -1,10 +1,24 @@
-# Print My Proxy · Foil Edition 4.8
+# Print My Proxy · Foil Edition 4.9
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Foil Edition 4.9 · Sheet Editor and workspace
+
+- In Sheet Editor, drag to swap, right-click to move between sheets, lock a card or blank, or pack unlocked cards. Choose regular or foil, then click any cards across sheets. Print selected, export or preview keeps each 63 × 88 mm position with trim guides. Empty sheets are skipped. Ctrl+P previews a selection while this grid is open. Production and normal Quick Print retain deck order.
+- Standard Copy Paper is a separate Letter preset in Sheet Editor, Quick Print and Production. It uses Plain Paper, rear feed, high quality, 100% size and Thick Paper off. Use a single sheet to check alignment.
+- Gallery searches official and MPCFill artwork. Filter by terms and estimated PPI, save favorites, compare four synchronized close-ups and apply to matching copies in selected projects.
+- Choose set priorities and a basic land set, or use themed presets. Match linked cards by Oracle identity. Optional import suggestions require approval. Locked cards stay unchanged.
+- Undo and redo project edits and layout changes with Ctrl+Z and Ctrl+Y. Versions stores up to 25 local snapshots per project for visual comparison and restoration. Save the project after editing. Unsaved projects share a temporary workspace.
+- Deck box creates six-panel tuck boxes with a folding preview, optional QR, logos, test outlines, separate score and cut lines and tiled or wide-format PDF. Measure the sleeved stack and proof the fit before using expensive paper.
+- Image editor adjusts framing, borders, bleed and tone on selected fronts. Apply creates locked local copies. Original image references are retained locally.
+- Workspace presets control sheet rendering and cache size. Build in background saves a selection to Print Jobs. Pause between cards or restart an interrupted build. One background run at a time.
+- Saved project tabs, toolbar shortcuts, density, sidebar width, simple mode and floating in-app previews are available in Workspace and Sheet Editor.
+
+Layouts, workspace preferences, templates, favorites, edit originals and versions are device-local. Existing project backups do not transfer these extras. Use separate regular and foil runs. Check paper, feed and 100% scale before printing.
 
 ## Foil Edition 4.8 · Production
 
@@ -348,7 +362,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 4.8 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 4.9 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
