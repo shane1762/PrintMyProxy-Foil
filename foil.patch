@@ -3204,12 +3204,279 @@ index 0000000..aa125d4
 +    </div>
 +  );
 +}
+diff --git a/src/components/Compare55.tsx b/src/components/Compare55.tsx
+new file mode 100644
+index 0000000..c58d9b4
+--- /dev/null
++++ b/src/components/Compare55.tsx
+@@ -0,0 +1,261 @@
++import { useContext, useState, useEffect } from "react";
++
++import {
++  ImagesContext,
++  type SlotInputData as Slot,
++} from "@/context/ImagesContext";
++import { loadDeck } from "@/hooks/useDeckLink";
++import { useSettingsStore } from "@/store/settingsStore";
++import { backupName } from "@/utils/library";
++import { inventoryPlan } from "@/utils/prepare52";
++import { comparePrints, describe } from "@/utils/print-history";
++import {
++  checkpoint,
++  readVersion,
++  revisions,
++  type Revision,
++} from "@/utils/recovery";
++import { planSync } from "@/utils/sync-deck";
++import { archive55 } from "@/utils/work55";
++import { useFlow } from "@/utils/workflow";
++
++import { Thumb } from "./Bench";
++
++export function Compare55() {
++  const ctx = useContext(ImagesContext),
++    projects = ctx.projects,
++    names = Object.keys(projects).filter((n) => !backupName(n)),
++    extras = useFlow((s) => s.extras);
++  const [name, choose] = useState(ctx.activeProjectName || names[0] || ""),
++    [from, base] = useState("physical"),
++    [history, list] = useState<Revision[]>([]),
++    [prior, previous] = useState<Slot[]>(),
++    [remote, show] = useState<Slot[]>(),
++    [note, say] = useState(""),
++    [busy, wait] = useState(false),
++    [same, toggle] = useState(false);
++  useEffect(() => {
++    void revisions()
++      .then(list)
++      .catch(() => say("History unavailable"));
++  }, []);
++  const p = projects[name];
++  if (!p)
++    return (
++      <section className="ws-page">
++        Save a deck before comparing versions.
++      </section>
++    );
++  const cards = remote ?? p.slots,
++    old =
++      prior ??
++      (from.startsWith("deck:") ? projects[from.slice(5)]?.slots : undefined);
++  const owned = p.printLog?.owned ?? [],
++    last = p.printLog?.events.find((e) => e.kind === "Printed");
++  const before =
++    from === "physical"
++      ? owned
++      : from === "last"
++        ? (last?.cards ?? [])
++        : (old?.map(describe) ?? []);
++  const diff = comparePrints(cards, before),
++    plan = inventoryPlan(cards, owned, extras),
++    missing = diff.pending.filter((r) => plan[r.index].reason === "Print"),
++    art = diff.pending.filter((r) => r.reason.includes("Artwork"));
++  const id = p.slots.find((s) => s.source)?.source?.deck;
++  function run(task: () => Promise<void> | void) {
++    wait(true);
++    say("");
++    void Promise.resolve()
++      .then(task)
++      .catch((e) => say(String(e)))
++      .finally(() => wait(false));
++  }
++  function print(rows: typeof missing) {
++    window.dispatchEvent(
++      new CustomEvent("foil-prepare55", {
++        detail: {
++          name: "",
++          cards: rows.map((r) => cards[r.index]),
++          title: name + " · upgrade",
++        },
++      }),
++    );
++  }
++  function copy(slots: Slot[]) {
++    const title = prompt("New version name", name + " · version")?.trim();
++    if (!title) return;
++    if (title in projects) throw Error("Choose an unused name");
++    useSettingsStore.getState().importProjects({ [title]: { slots } });
++    say("Saved " + title);
++  }
++  return (
++    <section className="ws-page lab">
++      <h2>Upgrade center</h2>
++      <fieldset disabled={busy}>
++        <div>
++          <label>
++            Target deck
++            <select
++              value={name}
++              onChange={(e) => {
++                choose(e.target.value);
++                previous(undefined);
++                show(undefined);
++                base("physical");
++                say("");
++              }}
++            >
++              {names.map((n) => (
++                <option key={n}>{n}</option>
++              ))}
++            </select>
++          </label>
++          <button
++            disabled={!id}
++            onClick={() =>
++              run(async () => {
++                const d = await loadDeck(id!, AbortSignal.timeout(90000));
++                if (d.missing) throw Error("Remote deck incomplete");
++                show(planSync(p.slots, d.slotItems, id!).next);
++                say("Archidekt preview only. Save as a version to keep.");
++              })
++            }
++          >
++            Compare Archidekt
++          </button>
++          {remote && (
++            <button onClick={() => show(undefined)}>Use local deck</button>
++          )}
++          <label>
++            Compare against
++            <select
++              value={from}
++              onChange={(e) => {
++                const v = e.target.value;
++                if (v.startsWith("rev:")) {
++                  run(async () => {
++                    const r = await readVersion(history[+v.slice(4)]);
++                    if (!r) throw Error("Version unavailable");
++                    previous(r.slots);
++                    base(v);
++                  });
++                } else {
++                  previous(undefined);
++                  base(v);
++                }
++              }}
++            >
++              <option value="physical">Physical assignments</option>
++              <option disabled={!last} value="last">
++                Last confirmed print batch
++              </option>
++              {names.map((n) => (
++                <option key={n} value={"deck:" + n}>
++                  {n}
++                </option>
++              ))}
++              {history.map(
++                (r, i) =>
++                  r.name === name && (
++                    <option key={i} value={"rev:" + i}>
++                      {r.kind} · {new Date(r.when).toLocaleString()}
++                    </option>
++                  ),
++              )}
++            </select>
++          </label>
++        </div>
++        <p>
++          {diff.rows.length - diff.pending.length} unchanged ·{" "}
++          {diff.removed.length} remove ·{" "}
++          {diff.pending.filter((r) => !r.before).length} add · {art.length} art
++          changes · {diff.pending.length - missing.length} available ·{" "}
++          {missing.length} to print
++        </p>
++        <div>
++          <button disabled={!missing.length} onClick={() => print(missing)}>
++            Print missing cards
++          </button>
++          <button disabled={!art.length} onClick={() => print(art)}>
++            Print artwork upgrades
++          </button>
++          <button
++            onClick={() =>
++              run(() =>
++                archive55(name + " · swaps", [
++                  ...diff.removed.map((c) => "Remove " + c.name),
++                  ...diff.pending.map(
++                    (r) =>
++                      r.reason +
++                      " · " +
++                      r.card.name +
++                      " · " +
++                      r.card.version +
++                      " · " +
++                      plan[r.index].reason,
++                  ),
++                ]),
++              )
++            }
++          >
++            Physical swap checklist
++          </button>
++          <button onClick={() => run(() => copy(cards))}>
++            Save as new deck version
++          </button>
++          <button
++            disabled={
++              !prior || (ctx.activeProjectName === name && ctx.isProjectDirty)
++            }
++            onClick={() =>
++              run(async () => {
++                if (
++                  !prior ||
++                  !confirm(
++                    "Restore this saved version after taking a checkpoint?",
++                  )
++                )
++                  return;
++                await checkpoint(name, p, "Previous");
++                useSettingsStore
++                  .getState()
++                  .importProjects({ [name]: { ...p, slots: prior } });
++                if (ctx.activeProjectName === name) ctx.loadProject(name);
++                show(undefined);
++                say("Restored saved deck. Reopen it before editing.");
++              })
++            }
++          >
++            Restore previous version
++          </button>
++          <label>
++            <input
++              type="checkbox"
++              checked={same}
++              onChange={() => toggle(!same)}
++            />
++            Show unchanged
++          </label>
++        </div>
++        <p role="status">{note}</p>
++        {diff.removed.map((r, i) => (
++          <div key={i}>
++            − Remove {r.name} · {r.version}
++          </div>
++        ))}
++        {(same ? diff.rows : diff.pending).map((r) => {
++          const s = cards[r.index],
++            f = old?.find((v) => describe(v).art === r.before?.art)?.front;
++          return (
++            <div key={"c" + r.index} className="diff49">
++              {f && <Thumb face={f} />} {r.before?.version} →{" "}
++              {s.front && <Thumb face={s.front} />} {r.card.name} · {r.reason} ·{" "}
++              {r.card.foil ? "Foil" : "Regular"} · {plan[r.index].reason}
++            </div>
++          );
++        })}
++      </fieldset>
++    </section>
++  );
++}
 diff --git a/src/components/Controls54.tsx b/src/components/Controls54.tsx
 new file mode 100644
-index 0000000..0ac8106
+index 0000000..c2f3853
 --- /dev/null
 +++ b/src/components/Controls54.tsx
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,355 @@
 +import { get, del } from "idb-keyval";
 +import { useContext, useEffect, useState, useRef } from "react";
 +
@@ -3481,12 +3748,29 @@ index 0000000..0ac8106
 +          if (name === ctx.activeProjectName) ctx.loadProject(name);
 +        }
 +      }
++      const templates = await get<unknown>("templates55");
++      if (templates !== undefined && !Array.isArray(templates))
++        issues.push("Unexpected template format");
++      const check55 = {
++        version: "5.5",
++        checked: Date.now(),
++        decks: i,
++        custom: custom.length,
++        templates: Array.isArray(templates) ? templates.length : 0,
++        previousFormat: "5.4 compatible",
++        migration: "No project conversion required",
++      };
 +      for (const j of await jobs())
 +        if (!jobSchema.safeParse(j).success || !(await isBlobReadable(j.file)))
 +          issues.push(j.title + " · check saved PDF");
++      save("upgrade55", { ...check55, findings: issues.length });
 +      say(
 +        i +
-+          " decks checked. " +
++          " decks checked. 5.5 uses the 5.4 project format. " +
++          custom.length +
++          " personal versions · " +
++          check55.templates +
++          " templates. " +
 +          (fix ? "Repair pass completed. Check again. " : "") +
 +          issues.length +
 +          " findings. " +
@@ -5224,10 +5508,10 @@ index 0000000..ecb40e5
 +}
 diff --git a/src/components/DeckWall.tsx b/src/components/DeckWall.tsx
 new file mode 100644
-index 0000000..6dc6bbe
+index 0000000..223f11d
 --- /dev/null
 +++ b/src/components/DeckWall.tsx
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,278 @@
 +import { useState, useContext } from "react";
 +
 +import { ImagesContext, type ProjectData } from "@/context/ImagesContext";
@@ -5352,6 +5636,17 @@ index 0000000..6dc6bbe
 +              onClick={() => update(name, { favorite: !meta.favorite })}
 +            >
 +              {meta.favorite ? "★" : "☆"}
++            </button>
++            <button
++              className="primary"
++              title="Check saved deck, artwork and inventory, then review the final print"
++              onClick={() =>
++                window.dispatchEvent(
++                  new CustomEvent("foil-prepare55", { detail: { name } }),
++                )
++              }
++            >
++              Prepare &amp; Print
 +            </button>
 +            <button onClick={() => open(name)}>Edit</button>
 +            <button onClick={() => open(name, true)}>Print</button>
@@ -6225,12 +6520,12 @@ index f14587c..7122b13 100644
      </VStack>
 diff --git a/src/components/Gallery.tsx b/src/components/Gallery.tsx
 new file mode 100644
-index 0000000..061d946
+index 0000000..1ea932e
 --- /dev/null
 +++ b/src/components/Gallery.tsx
-@@ -0,0 +1,473 @@
+@@ -0,0 +1,606 @@
 +import { useQueryClient } from "@tanstack/react-query";
-+import { useState, useContext, useEffect } from "react";
++import { useRef, useState, useContext, useEffect } from "react";
 +
 +import {
 +  ImagesContext,
@@ -6256,6 +6551,7 @@ index 0000000..061d946
 +  customPick,
 +  same,
 +} from "@/utils/edition";
++import { backupName } from "@/utils/library";
 +import { describe } from "@/utils/print-history";
 +import { basic } from "@/utils/studio";
 +
@@ -6269,7 +6565,10 @@ index 0000000..061d946
 +  const ctx = useContext(ImagesContext),
 +    client = useQueryClient(),
 +    cards = ctx.sortedSlots.filter((s) => s.front);
-+  const first = selected[0] ?? cards[0];
++  const first =
++    cards.find((c) => c.id === sessionStorage.getItem("gallery55")) ??
++    selected[0] ??
++    cards[0];
 +  const [id, choose] = useState(first?.id),
 +    current = cards.find((s) => s.id === id) ?? first;
 +  const [name, rename] = useState(current ? describe(current).name : ""),
@@ -6286,6 +6585,27 @@ index 0000000..061d946
 +    [float, pop] = useState(false),
 +    [decks, check] = useState<string[]>([]),
 +    [all, every] = useState(false);
++  const [style, styleSet] = useState("Any treatment"),
++    [border, borderSet] = useState("Any border"),
++    [recent, record] = useState(() => pref<string[]>("recent55", [])),
++    [offset, scroll] = useState(0),
++    [cols, columns] = useState(3);
++  const viewport = useRef<HTMLDivElement>(null);
++  useEffect(() => {
++    const el = viewport.current;
++    if (!el) return;
++    const observer = new ResizeObserver(() =>
++      columns(Math.max(1, Math.floor(el.clientWidth / 210))),
++    );
++    observer.observe(el);
++    return () => observer.disconnect();
++  }, []);
++  useEffect(() => {
++    if (sessionStorage.getItem("gallery55") === current?.id && current) {
++      sessionStorage.removeItem("gallery55");
++      queueMicrotask(() => run(find));
++    }
++  });
 +  const [theme, select] = useState<string>(() =>
 +      pref("theme", "Lord of the Rings"),
 +    ),
@@ -6434,18 +6754,31 @@ index 0000000..061d946
 +          ])]: faceKey(o.front),
 +        },
 +      });
++    const k = faceKey(o.front),
++      next = [k, ...recent.filter((v) => v !== k)].slice(0, 100);
++    record(next);
++    save("recent55", next);
 +    ctx.restoreSlots!(changes);
 +    say("Applied to matching unlocked cards. Save your current project.");
 +  }
 +  const shown = results.filter(
 +    (o) =>
 +      o.ppi >= minimum &&
++      (border === "Any border" || o.border === border) &&
++      (style === "Any treatment" ||
++        (style === "Official"
++          ? !["Personal", "MPCFill"].includes(o.set)
++          : style === "Custom uploads"
++            ? o.set === "Personal"
++            : style === "Recently used"
++              ? recent.includes(faceKey(o.front))
++              : o.frame.toLowerCase().includes(style.toLowerCase()))) &&
 +      (!only || favorites.includes(faceKey(o.front))) &&
 +      filter
 +        .toLowerCase()
 +        .split(" ")
 +        .every((t) =>
-+          [o.set, o.artist, o.frame, o.year, quality(o.ppi)]
++          [o.set, o.expansion, o.artist, o.frame, o.year, quality(o.ppi)]
 +            .join(" ")
 +            .toLowerCase()
 +            .includes(t),
@@ -6453,7 +6786,23 @@ index 0000000..061d946
 +  );
 +  return (
 +    <fieldset disabled={busy}>
-+      <Rules />
++      <button
++        disabled={!current}
++        className="primary"
++        onClick={() =>
++          window.dispatchEvent(
++            new CustomEvent("foil-custom-art", {
++              detail: { id: current?.id, face: "front" },
++            }),
++          )
++        }
++      >
++        Upload my own art
++      </button>
++      <details>
++        <summary>Selection rules</summary>
++        <Rules />
++      </details>
 +      <div>
 +        <select
 +          aria-label="Artwork target"
@@ -6480,7 +6829,7 @@ index 0000000..061d946
 +          Search both galleries
 +        </button>
 +      </div>
-+      <details open>
++      <details>
 +        <summary>Automatic theme matching · linked cards</summary>
 +        <div>
 +          <select
@@ -6575,6 +6924,38 @@ index 0000000..061d946
 +          value={filter}
 +          onChange={(e) => search(e.target.value)}
 +        />
++        <select
++          aria-label="Treatment"
++          value={style}
++          onChange={(e) => styleSet(e.target.value)}
++        >
++          {[
++            "Any treatment",
++            "Official",
++            "Borderless",
++            "Extended art",
++            "Showcase",
++            "Retro frame",
++            "Full art",
++            "Universes Beyond",
++            "Custom uploads",
++            "Recently used",
++          ].map((v) => (
++            <option key={v}>{v}</option>
++          ))}
++        </select>
++        <select
++          aria-label="Border color"
++          value={border}
++          onChange={(e) => borderSet(e.target.value)}
++        >
++          {[
++            "Any border",
++            ...new Set(results.flatMap((o) => (o.border ? [o.border] : []))),
++          ].map((v) => (
++            <option key={v}>{v}</option>
++          ))}
++        </select>
 +        <label>
 +          Minimum PPI
 +          <input
@@ -6594,6 +6975,18 @@ index 0000000..061d946
 +      </div>
 +      <details>
 +        <summary>Other saved projects to update</summary>
++        <button
++          onClick={() =>
++            check(
++              Object.keys(ctx.projects).filter(
++                (n) => !backupName(n) && n !== ctx.activeProjectName,
++              ),
++            )
++          }
++        >
++          All saved decks
++        </button>
++        <button onClick={() => check([])}>Clear decks</button>
 +        {Object.keys(ctx.projects)
 +          .filter((n) => n !== ctx.activeProjectName)
 +          .map((n) => (
@@ -6621,7 +7014,7 @@ index 0000000..061d946
 +          <input
 +            type="range"
 +            min={1}
-+            max={6}
++            max={8}
 +            value={zoom}
 +            onChange={(e) => size(+e.target.value)}
 +          />
@@ -6656,48 +7049,83 @@ index 0000000..061d946
 +        Estimated PPI uses provider metadata. Pin up to four for synchronized
 +        zoom.
 +      </p>
-+      <div className="gallery49">
-+        {shown.map((o) => {
-+          const k = faceKey(o.front),
-+            has = favorites.includes(k),
-+            pinned = compare.includes(o);
-+          return (
-+            <article key={k}>
-+              {!o.preview && "file" in o.front && <Thumb face={o.front} />}
-+              <small>{rate(o).why}</small>
-+              {o.preview && <img loading="lazy" src={o.preview} />}
-+              <small>
-+                {o.artist} · {o.set} {o.year} · {o.frame} · {o.ppi || "?"} PPI ·{" "}
-+                {quality(o.ppi)}
-+              </small>
-+              <button
-+                onClick={() => {
-+                  const next = has
-+                    ? favorites.filter((x) => x !== k)
-+                    : [...favorites, k];
-+                  star(next);
-+                  save("favorites", next);
-+                }}
-+              >
-+                {has ? "★" : "☆"}
-+              </button>
-+              <button
-+                disabled={!pinned && compare.length === 4}
-+                onClick={() =>
-+                  pin(pinned ? compare.filter((x) => x !== o) : [...compare, o])
-+                }
-+              >
-+                {pinned ? "Unpin" : "Pin"}
-+              </button>
-+              <button
-+                disabled={!current || current.artLocked}
-+                onClick={() => apply(o)}
-+              >
-+                Apply
-+              </button>
-+            </article>
-+          );
-+        })}
++      <b>
++        {shown.length} prints · {zoom * 100}% comparison
++      </b>
++      <div
++        ref={viewport}
++        style={{ height: "58vh", overflow: "auto" }}
++        onScroll={(e) => scroll(Math.floor(e.currentTarget.scrollTop / 420))}
++      >
++        <div
++          className="gallery49 grid55"
++          style={{
++            gridTemplateColumns: "repeat(" + cols + ",minmax(0,1fr))",
++            paddingTop:
++              Math.min(
++                offset,
++                Math.max(0, Math.ceil(shown.length / cols) - 1),
++              ) * 420,
++            paddingBottom:
++              Math.max(0, Math.ceil(shown.length / cols) - offset - 6) * 420,
++          }}
++        >
++          {shown
++            .slice(
++              Math.min(
++                offset,
++                Math.max(0, Math.ceil(shown.length / cols) - 1),
++              ) * cols,
++              (offset + 6) * cols,
++            )
++            .map((o) => {
++              const k = faceKey(o.front),
++                has = favorites.includes(k),
++                pinned = compare.includes(o);
++              return (
++                <article key={k}>
++                  {!o.preview && "file" in o.front && <Thumb face={o.front} />}
++                  <small title={rate(o).why}>
++                    Score {rate(o).score} · {o.expansion ?? o.set}
++                  </small>
++                  {o.preview && <img loading="lazy" src={o.preview} />}
++                  <small>
++                    {o.artist} · {o.set} {o.year} · {o.frame} · {o.ppi || "?"}{" "}
++                    PPI · {quality(o.ppi)}
++                  </small>
++                  <button
++                    onClick={() => {
++                      const next = has
++                        ? favorites.filter((x) => x !== k)
++                        : [...favorites, k];
++                      star(next);
++                      save("favorites", next);
++                    }}
++                  >
++                    {has ? "★" : "☆"}
++                  </button>
++                  <button
++                    disabled={!pinned && compare.length === 4}
++                    onClick={() =>
++                      pin(
++                        pinned
++                          ? compare.filter((x) => x !== o)
++                          : [...compare, o],
++                      )
++                    }
++                  >
++                    {pinned ? "Unpin" : "Pin"}
++                  </button>
++                  <button
++                    disabled={!current || current.artLocked}
++                    onClick={() => apply(o)}
++                  >
++                    Apply
++                  </button>
++                </article>
++              );
++            })}
++        </div>
 +      </div>
 +    </fieldset>
 +  );
@@ -15548,7 +15976,7 @@ index 0000000..4e37369
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..6a1b641 100644
+index 5484f0b..702f948 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -15591,7 +16019,7 @@ index 5484f0b..6a1b641 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 5.4 · Updates"}
++            : "Foil 5.5 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -15947,10 +16375,10 @@ index 0000000..39732a9
 +}
 diff --git a/src/components/Hub53.tsx b/src/components/Hub53.tsx
 new file mode 100644
-index 0000000..4036665
+index 0000000..441a068
 --- /dev/null
 +++ b/src/components/Hub53.tsx
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,468 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { useContext, useEffect, useRef, useState } from "react";
 +
@@ -16307,8 +16735,9 @@ index 0000000..4036665
 +                new Blob([
 +                  JSON.stringify(
 +                    {
-+                      version: "5.4",
++                      version: "5.5",
 +                      runtime: pref("diagnostics54", {}),
++                      upgrade: pref("upgrade55", {}),
 +                      mode,
 +                      stats,
 +                      cards: ctx.sortedSlots.length,
@@ -16369,6 +16798,14 @@ index 0000000..4036665
 +            say("Interrupted edits available in Recovery.");
 +            return;
 +          }
++          const prior = pref("lastRecover55", "");
++          if (prior === entry.id) {
++            say(
++              "A recovered draft was interrupted again. Open Recovery to inspect it before loading.",
++            );
++            return;
++          }
++          save("lastRecover55", entry.id);
 +          const name = uniqueCopy(ctx.projects, entry.name);
 +          useSettingsStore.getState().importProjects({ [name]: project });
 +          ctx.loadProject(name);
@@ -16395,7 +16832,10 @@ index 0000000..4036665
 +    ctx.isProjectDirty,
 +  ]);
 +  useEffect(() => {
-+    const end = () => localStorage.removeItem(resumeKey);
++    const end = () => {
++      localStorage.removeItem(resumeKey);
++      save("lastRecover55", "");
++    };
 +    window.addEventListener("pagehide", end);
 +    return () => window.removeEventListener("pagehide", end);
 +  }, []);
@@ -16406,6 +16846,240 @@ index 0000000..4036665
 +      <button onClick={() => say("")}>Dismiss</button>
 +    </div>
 +  ) : null;
++}
+diff --git a/src/components/Ink55.tsx b/src/components/Ink55.tsx
+new file mode 100644
+index 0000000..148e1d7
+--- /dev/null
++++ b/src/components/Ink55.tsx
+@@ -0,0 +1,228 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { useContext, useState, useEffect } from "react";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { needsBleed } from "@/utils/add-bleed";
++import { pref, save, source } from "@/utils/desk";
++import { ink55, costs55 } from "@/utils/ink55";
++import { sheet54, print54 } from "@/utils/paper54";
++import { describe } from "@/utils/print-history";
++import { papers } from "@/utils/print-profile";
++import { canvas } from "@/utils/production";
++import { stockResponse } from "@/utils/smart-quality";
++
++type Test = { paper: string; date: string; scores: number[] };
++export function Ink55() {
++  const ctx = useContext(ImagesContext),
++    client = useQueryClient(),
++    cards = ctx.sortedSlots.filter((s) => s.front);
++  const tests = pref<Test[]>("tests54", []),
++    materials = [...new Set([...papers, ...tests.map((s) => s.paper.trim())])];
++  const [index, pick] = useState(0),
++    [paper, stock] = useState<string>(papers[2]),
++    [contrast, set] = useState<string>(papers[6]),
++    [strength, adjust] = useState(100),
++    [sample, show] = useState<HTMLCanvasElement>(),
++    [note, say] = useState(""),
++    [prices, price] = useState(() =>
++      pref<Record<string, number[]>>("price55", {}),
++    );
++  const f = cards[index]?.front;
++  useEffect(() => {
++    let done = false;
++    if (f)
++      void source(client, f)
++        .then(async (blob) => {
++          const b = await createImageBitmap(blob);
++          try {
++            if (done) return;
++            const g = canvas(756, 1056),
++              pad = needsBleed(b.width, b.height, 63, 88) ? 0 : 3.048;
++            const w = b.width / (63 + 2 * pad),
++              h = b.height / (88 + 2 * pad);
++            g.drawImage(b, w * pad, h * pad, w * 63, h * 88, 0, 0, 756, 1056);
++            show(g.canvas);
++            say("");
++          } finally {
++            b.close();
++          }
++        })
++        .catch((e) => {
++          if (!done) say(String(e));
++        });
++    return () => {
++      done = true;
++    };
++  }, [client, f]);
++  function scores(p: string) {
++    return (
++      tests.find((t) => t.paper.trim() === p)?.scores ??
++      tests.find((t) => t.paper.startsWith(p + " "))?.scores ??
++      []
++    );
++  }
++  function proof(p: string, n: number, full = false) {
++    const g = canvas(full ? 756 : 252, full ? 1056 : 352);
++    if (sample) g.drawImage(sample, 0, 0, g.canvas.width, g.canvas.height);
++    const scan = scores(p),
++      model = stockResponse(p);
++    const baseline =
++      p === papers[6]
++        ? [75, 76]
++        : [100 - model.loss * 100, 100 - (model.floor * 100) / 115];
++    const im = g.getImageData(0, 0, g.canvas.width, g.canvas.height),
++      stats = ink55(im.data, !p ? [] : scan.length ? scan : baseline, n);
++    g.putImageData(im, 0, 0);
++    return { stats, c: g.canvas };
++  }
++  function strip() {
++    const g = sheet54(215.9, 279.4);
++    g.font = "bold 4px sans-serif";
++    g.fillText("Print comparison · " + paper + " · 100% scale", 10, 17, 195);
++    [strength - 10, strength, strength + 10].forEach((v, i) => {
++      g.drawImage(proof("", v, true).c, 10 + i * 66, 24, 63, 88);
++      g.fillText(v + "% ink", 10 + i * 66, 121);
++    });
++    g.font = "3px sans-serif";
++    g.fillText(
++      "Use the same driver settings for all samples. Paper simulation is screen-only.",
++      10,
++      134,
++    );
++    return print54([g], "comparison-strip");
++  }
++  const foil = cards.filter((s) => s.isFoil).length;
++  return (
++    <section className="ws-page lab">
++      <h2>Print simulation</h2>
++      <p>
++        Estimates use the selected card as a sample for all fronts. Each column
++        models the entire run on one stock. Material tests supply RGB and black
++        scores. Unmeasured stocks use approximate paper profiles. Foil
++        reflections are not simulated.
++      </p>
++      <fieldset>
++        <div>
++          <select
++            aria-label="Simulation card"
++            value={index}
++            onChange={(e) => {
++              pick(+e.target.value);
++              show(undefined);
++            }}
++          >
++            {cards.map((s, i) => (
++              <option key={s.id} value={i}>
++                {describe(s).name}
++              </option>
++            ))}
++          </select>
++          <label>
++            Ink {strength}%
++            <input
++              type="range"
++              min={65}
++              max={120}
++              value={strength}
++              onChange={(e) => adjust(+e.target.value)}
++            />
++          </label>
++          <button
++            disabled={!f || !sample}
++            onClick={() => void strip().catch((e) => say(String(e)))}
++          >
++            Print comparison strip · PDF
++          </button>
++        </div>
++        {!f && <p>Open a deck to load a sample.</p>}
++        <div className="lab-grid">
++          {[paper, contrast].map((p, i) => {
++            const { stats, c } = proof(p, strength),
++              cost = prices[p] ?? [0.3, 0.3],
++              total = costs55(
++                cards.length - foil,
++                foil,
++                cost[0],
++                cost[1],
++                stats.coverage,
++              ),
++              score = scores(p);
++            return (
++              <fieldset key={i}>
++                <select
++                  aria-label={"Material " + (i + 1)}
++                  value={p}
++                  onChange={(e) => (i ? set : stock)(e.target.value)}
++                >
++                  {materials.map((m) => (
++                    <option key={m}>{m}</option>
++                  ))}
++                </select>
++                {f && sample && (
++                  <img
++                    alt={"Simulation " + (i + 1)}
++                    style={{ maxWidth: "100%", width: 252 }}
++                    src={c.toDataURL()}
++                  />
++                )}
++                <p>
++                  {score.length
++                    ? "Measured text contrast " +
++                      score[3] +
++                      "/100 · detail " +
++                      score[2] +
++                      "/100 · black " +
++                      score[1] +
++                      "/100"
++                    : "Estimated stock response · no matching scan"}
++                </p>
++                <div>
++                  {Object.entries(stats).map(([k, v]) => (
++                    <span key={k}>
++                      {k} {(100 * v).toFixed(1)}%{" "}
++                    </span>
++                  ))}
++                </div>
++                {["Paper $ per sheet", "Ink $ per solid sheet"].map(
++                  (title, j) => (
++                    <label key={j}>
++                      {title}
++                      <input
++                        min={0}
++                        step=".01"
++                        type="number"
++                        value={cost[j]}
++                        onChange={(e) => {
++                          const next = {
++                            ...prices,
++                            [p]: cost.map((n, k) =>
++                              k === j ? Math.max(0, +e.target.value) : n,
++                            ),
++                          };
++                          price(next);
++                          save("price55", next);
++                        }}
++                      />
++                    </label>
++                  ),
++                )}
++                <b>
++                  {total.sheets} sheets · paper ${total.paperCost.toFixed(2)} ·
++                  ink ${total.inkCost.toFixed(2)} · total $
++                  {total.total.toFixed(2)} · $
++                  {(total.total / Math.max(1, cards.length)).toFixed(3)}/card
++                </b>
++              </fieldset>
++            );
++          })}
++        </div>
++        <small>
++          Prices are editable examples. Shadows and highlights show near-clipped
++          pixels. Saturation counts extreme channel differences. Range is the
++          tonal span.
++        </small>
++        {note}
++      </fieldset>
++    </section>
++  );
 +}
 diff --git a/src/components/Inspector.tsx b/src/components/Inspector.tsx
 new file mode 100644
@@ -18767,15 +19441,16 @@ index 0000000..e34906c
 +}
 diff --git a/src/components/Optimizer.tsx b/src/components/Optimizer.tsx
 new file mode 100644
-index 0000000..6dcffcc
+index 0000000..c880afb
 --- /dev/null
 +++ b/src/components/Optimizer.tsx
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,392 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { useState, useContext, useEffect } from "react";
 +
 +import { ImagesContext } from "@/context/ImagesContext";
 +import { useUpscaleImage } from "@/hooks/useUpscaleImage";
++import type { Board } from "@/utils/bench";
 +import { generate, pref, save } from "@/utils/desk";
 +import { driver } from "@/utils/driver";
 +import { saveJob } from "@/utils/jobs";
@@ -18783,8 +19458,13 @@ index 0000000..6dcffcc
 +import { priced, useMaterials } from "@/utils/materials";
 +import { schedule, type Choice } from "@/utils/plan51";
 +import { rates } from "@/utils/preflight";
++import { describe } from "@/utils/print-history";
++import { queueDecks } from "@/utils/print-queue";
 +import { printerFor, stocks, initialPaper } from "@/utils/quick-print";
++import { basic } from "@/utils/studio";
++import { archive55 } from "@/utils/work55";
 +
++import { saved as queued } from "./Header/PrintQueue.shared";
 +import { sendSaved } from "./Jobs.shared";
 +
 +export function Optimizer() {
@@ -18811,9 +19491,62 @@ index 0000000..6dcffcc
 +      !ctx.projects[n].library?.archived &&
 +      !(ctx.isProjectDirty && ctx.activeProjectName === n),
 +  );
++  const [borders, split] = useState(() => pref("borders55", true)),
++    [duplex, both] = useState(false),
++    [fill, offer] = useState(false),
++    [additions, add] = useState<Choice[]>([]);
++  const boards = Object.fromEntries(
++    decks.map((n) => [n, pref<Board[]>("layout:" + JSON.stringify(n), [])]),
++  );
 +  const choices = saved.filter((c) => decks.includes(c.name)),
-+    groups = schedule(choices, ctx.projects);
++    active = [
++      ...choices,
++      ...additions.filter(
++        (a) =>
++          decks.includes(a.name) && !choices.some((c) => c.name === a.name),
++      ),
++    ],
++    groups = schedule(active, ctx.projects, boards, borders),
++    queue = new Set(queued());
++  const candidates = fill
++    ? queueDecks(
++        ctx.projects,
++        ctx.isProjectDirty ? ctx.activeProjectName : null,
++      ).flatMap((d) => {
++        if (choices.some((c) => c.name === d.name)) return [];
++        return d.rows.flatMap((r) => {
++          const slot = d.project.slots[r.index];
++          if (
++            !slot.front ||
++            boards[d.name]?.[+r.card.foil]?.locks.length ||
++            active.some(
++              (a) => a.name === d.name && a.indices?.includes(r.index),
++            )
++          )
++            return [];
++          const label = queue.has(r.key)
++            ? "Queued"
++            : d.project.library?.folder === "Tokens"
++              ? "Token"
++              : basic(r.card.name)
++                ? "Basic land"
++                : r.reason !== "Printed"
++                  ? "Replacement"
++                  : "";
++          if (!label) return [];
++          return groups.flatMap((g, i) =>
++            !g.locked &&
++            g.items.length % 9 &&
++            g.foil === r.card.foil &&
++            (!borders || (g.border ?? "") === (slot.borderGroup ?? ""))
++              ? [{ g, i, label, r }]
++              : [],
++          );
++        });
++      })
++    : [];
 +  function set(next: Choice[]) {
++    add([]);
 +    select(next);
 +    save("batch51", next);
 +  }
@@ -18833,15 +19566,18 @@ index 0000000..6dcffcc
 +  async function build(print: boolean) {
 +    const passes = [];
 +    for (const g of groups) {
-+      const [job] = await generate(
++      const jobs = await generate(
 +        client,
 +        {
-+          title: "Optimized · " + g.items.length + " cards",
-+          cards: g.items.map((r) => r.slot),
++          title:
++            "Optimized · " +
++            g.items.filter((r) => r.index >= 0).length +
++            " cards",
++          cards: g.items.map((r) => ({ ...r.slot, borderGroup: undefined })),
 +          paper: g.paper,
 +          printer,
 +          compact: true,
-+          sides: "Fronts only",
++          sides: duplex ? "Manual duplex" : "Fronts only",
 +          parts: [],
 +          notes: "",
 +          rows: [],
@@ -18850,9 +19586,11 @@ index 0000000..6dcffcc
 +        say,
 +        (b) => upscaleImage(b, "anime-fast"),
 +      );
-+      job.owners = g.owners;
-+      await saveJob(job);
-+      passes.push(job);
++      for (const [i, job] of jobs.entries()) {
++        if (!i) job.owners = g.owners;
++        await saveJob(job);
++        passes.push(job);
++      }
 +    }
 +    if (print)
 +      for (const j of passes) {
@@ -18883,7 +19621,8 @@ index 0000000..6dcffcc
 +      <h2>Multi-deck optimizer</h2>
 +      <p>
 +        Saved decks only · Save open edits first. Include token and replacement
-+        projects to fill free positions. Fronts only. Your selection is saved
++        projects to fill free positions. Locked sheets keep their own layout.
++        Other decks share standard 63 × 88 mm slots. Your selection is saved
 +        automatically.
 +      </p>
 +      <fieldset disabled={busy}>
@@ -18958,14 +19697,104 @@ index 0000000..6dcffcc
 +            </div>
 +          );
 +        })}
-+        <h3>
-+          {totals.separate} separate → {totals.sheets} combined sheets · $
-+          {totals.cost.toFixed(2)} estimated · save ${totals.saved.toFixed(2)}
-+        </h3>
-+        {groups.map((g) => (
-+          <details key={g.paper + String(g.foil)}>
++        <div>
++          <label>
++            <input
++              type="checkbox"
++              checked={borders}
++              onChange={() => {
++                add([]);
++                save("borders55", !borders);
++                split(!borders);
++              }}
++            />
++            Separate border groups
++          </label>
++          <label>
++            <input
++              type="checkbox"
++              checked={duplex}
++              onChange={() => both(!duplex)}
++            />
++            Include mirrored backs
++          </label>
++          <button disabled={!groups.length} onClick={() => offer(!fill)}>
++            Fill empty spaces
++          </button>
++          <button
++            disabled={!groups.length}
++            onClick={() =>
++              void archive55(
++                "Assembly reference",
++                groups.flatMap((g) =>
++                  g.items.flatMap((r, i) =>
++                    r.index < 0
++                      ? []
++                      : [
++                          g.paper +
++                            " · " +
++                            (g.foil ? "Foil" : "Regular") +
++                            " · " +
++                            (g.border ?? "") +
++                            " · sheet " +
++                            (1 + Math.floor(i / 9)) +
++                            " slot " +
++                            ((i % 9) + 1) +
++                            " · " +
++                            r.name +
++                            " · " +
++                            describe(r.slot).name,
++                        ],
++                  ),
++                ),
++              ).catch((e) => say(String(e)))
++            }
++          >
++            Assembly PDF
++          </button>
++          {!!additions.length && (
++            <button onClick={() => add([])}>Remove fillers</button>
++          )}
++        </div>
++        {fill && (
++          <details open>
 +            <summary>
-+              {g.paper} · {g.foil ? "Foil" : "Regular"} · {g.items.length} cards
++              {candidates.length} compatible filler choices · confirm the paper
++              shown
++            </summary>
++            {candidates.slice(0, 80).map(({ r, g, i, label }) => (
++              <button
++                key={r.key + i}
++                onClick={() =>
++                  add([
++                    ...additions,
++                    {
++                      name: r.name,
++                      indices: [r.index],
++                      paper: g.paper,
++                      foilPaper: g.paper,
++                      pending: false,
++                    },
++                  ])
++                }
++              >
++                + {label} · {r.card.name} · {r.name} · {g.paper}{" "}
++                {g.foil ? "foil" : "regular"}
++              </button>
++            ))}
++          </details>
++        )}
++        <h3>
++          Fronts · {totals.separate} separate → {totals.sheets} combined sheets
++          · ${totals.cost.toFixed(2)} estimated · save $
++          {totals.saved.toFixed(2)}
++        </h3>
++        {groups.map((g, i) => (
++          <details key={i}>
++            <summary>
++              {g.paper} · {g.foil ? "Foil" : "Regular"} ·{" "}
++              {g.items.filter((r) => r.index >= 0).length} cards{" "}
++              {g.locked ? "· locked" : ""} {borders && g.border}
 +              on {g.sheets} sheets
 +            </summary>
 +            {g.owners.map((a, i) => (
@@ -19010,10 +19839,10 @@ index 0000000..6dcffcc
 +}
 diff --git a/src/components/Organizer.tsx b/src/components/Organizer.tsx
 new file mode 100644
-index 0000000..79d8dc0
+index 0000000..8be8287
 --- /dev/null
 +++ b/src/components/Organizer.tsx
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,410 @@
 +import { hashKey, useQueryClient } from "@tanstack/react-query";
 +import { useState, useContext, useRef, useEffect } from "react";
 +import { LuGripVertical, LuEllipsis, LuLock } from "react-icons/lu";
@@ -19178,6 +20007,22 @@ index 0000000..79d8dc0
 +  function menuItems(v: CardSlot, i: number) {
 +    return (
 +      <div className="org-menu" onClick={() => more("")}>
++        <button
++          onClick={() => {
++            sessionStorage.setItem("gallery55", v.id);
++            window.dispatchEvent(new Event("foil-gallery55"));
++          }}
++        >
++          Browse print gallery
++        </button>
++        <button
++          onClick={() => {
++            sessionStorage.setItem("face54", v.id);
++            window.dispatchEvent(new Event("foil-press54"));
++          }}
++        >
++          Repair image
++        </button>
 +        <button onClick={() => show(v.id)}>View full size</button>
 +        {v.front && (
 +          <button
@@ -21210,13 +22055,13 @@ index 0000000..c5b1bbe
 +}
 diff --git a/src/components/Prepare.tsx b/src/components/Prepare.tsx
 new file mode 100644
-index 0000000..e049d5b
+index 0000000..b413bf2
 --- /dev/null
 +++ b/src/components/Prepare.tsx
-@@ -0,0 +1,1458 @@
+@@ -0,0 +1,1660 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { get, set, del } from "idb-keyval";
-+import { useContext, useEffect, useRef, useState } from "react";
++import { useEffectEvent, useContext, useEffect, useRef, useState } from "react";
 +
 +import {
 +  ImagesContext,
@@ -21229,6 +22074,7 @@ index 0000000..e049d5b
 +import { acquire, common54, type Review52 } from "@/utils/acquire52";
 +import { archidektID, type Deck } from "@/utils/archidekt";
 +import { changeArt, faceKey } from "@/utils/bench";
++import { suggest, makeExtras } from "@/utils/designer";
 +import { generate, pref, save } from "@/utils/desk";
 +import { downloadBlob } from "@/utils/download-blob";
 +import { finishFor } from "@/utils/finishes";
@@ -21267,6 +22113,7 @@ index 0000000..e049d5b
 +
 +type Decision = ReturnType<typeof planSync>["decisions"][number];
 +type Draft = {
++  fast?: boolean;
 +  preset?: string;
 +  title: string;
 +  cards: Slot[];
@@ -21348,6 +22195,83 @@ index 0000000..e049d5b
 +    [removed, omit] = useState<number[]>([]),
 +    [focus, inspect] = useState(0),
 +    [revision, show] = useState<Draft>();
++  const [mode, modeSet] = useState(() => pref("flow55", "Assisted")),
++    [fill, fillSet] = useState(() => pref("tokens55", false)),
++    [request, begin] = useState<{
++      name: string;
++      cards?: Slot[];
++      title?: string;
++    }>();
++  const quick = useEffectEvent((r: NonNullable<typeof request>) => {
++    begin(undefined);
++    if (r.cards) {
++      const data = {
++        cards: r.cards,
++        title: r.title || "Upgrade selection",
++        fast: true,
++        preset,
++      };
++      run(async (signal) => {
++        update(data);
++        preview([]);
++        await render(data, [], signal, true);
++      });
++      return;
++    }
++    if (mode !== "Manual") run(start);
++    else say("Review the settings and choose Prepare Deck to start.");
++  });
++  useEffect(() => {
++    if (request && active && !busy) quick(request);
++  }, [request, active, busy]);
++  useEffect(() => {
++    function receive(e: Event) {
++      const r = (
++        e as CustomEvent<{ name: string; cards?: Slot[]; title?: string }>
++      ).detail;
++      if (ctrl.current || !r) return;
++      select(r.name);
++      link("");
++      if (
++        !r.cards &&
++        pref<{ locks: number[] }[]>(
++          "layout:" + JSON.stringify(r.name),
++          [],
++        ).some((b) => b.locks.length)
++      ) {
++        say(
++          "This deck has locked sheet positions. Use Sheet Editor or Optimizer to keep them.",
++        );
++        return;
++      }
++      if (!r.cards && ctx.isProjectDirty && ctx.activeProjectName === r.name) {
++        say("Save open edits before preparing this deck.");
++        return;
++      }
++      choose("Standard Deck");
++      stock(lastStock());
++      film(lastStock(true));
++      aim("High");
++      refresh(true);
++      look(!r.cards);
++      spares(!r.cards);
++      open("Deck");
++      reject([]);
++      pair([]);
++      setIncludedAdds([]);
++      omit([]);
++      hide([]);
++      accept([]);
++      report([]);
++      accessories([]);
++      review(undefined);
++      update(undefined);
++      preview([]);
++      begin(r);
++    }
++    window.addEventListener("foil-prepare55", receive);
++    return () => window.removeEventListener("foil-prepare55", receive);
++  }, [ctx.activeProjectName, ctx.isProjectDirty]);
 +  const ctrl = useRef<AbortController | null>(null);
 +  const cards = draft?.cards ?? [],
 +    projects = ctx.projects;
@@ -21370,6 +22294,7 @@ index 0000000..e049d5b
 +      profiles.foil,
 +      fresh ? [] : removed,
 +      fresh ? [] : hidden,
++      fill,
 +      rows.map((t) => t.qty),
 +      extras,
 +      d?.project ? projects[d.project]?.printLog?.owned : undefined,
@@ -21444,6 +22369,10 @@ index 0000000..e049d5b
 +          (preset !== "Deck Upgrade" || !data.added || data.added.includes(i)),
 +      );
 +    if (preset === "Quick Test") items = items.slice(0, 1);
++    if (data.fast && preset !== "Quick Test")
++      items = items.sort((a, b) =>
++        (a.s.borderGroup ?? "").localeCompare(b.s.borderGroup ?? ""),
++      );
 +    if (preset === "Complete Package" && rows.some((r) => r.qty && r.front))
 +      items.push(
 +        ...makeSlots(rows.filter((r) => r.front && r.qty)).map((s) => ({
@@ -21521,7 +22450,33 @@ index 0000000..e049d5b
 +    for (const { plan, indices } of plans(data, rows, fresh)) {
 +      signal.throwIfAborted();
 +      const shiny = !!plan.cards[0]?.isFoil && indices.length > 0;
-+      const profile = profile52(plan.paper, shiny);
++      if (
++        fill &&
++        preset === "Standard Deck" &&
++        rows.length &&
++        !plan.cards.some((s) => s.borderGroup)
++      ) {
++        let free = (9 - (plan.cards.length % 9)) % 9;
++        const approved = rows
++          .filter((r) => !!r.foil === shiny)
++          .map((r) => {
++            const qty = Math.min(free, r.qty);
++            free -= qty;
++            return { ...r, qty };
++          });
++        if (approved.some((r) => r.qty)) {
++          const helpers = await makeExtras(approved);
++          plan.cards.push(...helpers);
++          indices.push(...helpers.map(() => -1));
++          signal.throwIfAborted();
++        }
++      }
++      const profile = { ...profile52(plan.paper, shiny) };
++      if (
++        data.fast &&
++        (!profile.restoration || profile.restoration === "Original")
++      )
++        profile.restoration = "Automatic";
 +      const groups = plan48(plan);
 +      const batch = await generate(
 +        client,
@@ -21660,7 +22615,7 @@ index 0000000..e049d5b
 +      try {
 +        say("Checking tokens and emblems…");
 +        const found = await scan(data.cards, signal);
-+        rows = found.rows;
++        rows = suggest(found.cards, found.rows, data.cards);
 +        if (found.skipped)
 +          warning = found.skipped + " token sources unresolved.";
 +      } catch {
@@ -21668,6 +22623,61 @@ index 0000000..e049d5b
 +      }
 +    }
 +    signal.throwIfAborted();
++    if (!rows.length) rows = suggest([], [], data.cards);
++    if (data.fast && preset === "Standard Deck" && mode !== "Manual") {
++      const chosen = new Set(approved);
++      reviews.forEach((r, i) => {
++        const slot = data.cards[i];
++        if (
++          r.option &&
++          !slot.artLocked &&
++          slot.front &&
++          !("file" in slot.front) &&
++          !r.warning &&
++          (r.match ||
++            (mode === "Automatic" &&
++              slot.source?.oracle &&
++              r.option.oracle === slot.source.oracle))
++        )
++          chosen.add(i);
++      });
++      const next = data.cards.map((s, i) => {
++        const o = reviews[i]?.option;
++        return chosen.has(i) &&
++          o &&
++          !s.artLocked &&
++          s.front &&
++          !("file" in s.front)
++          ? changeArt(s, o)
++          : s;
++      });
++      if (
++        mode === "Automatic" ||
++        (!warning &&
++          !reviews.some((r, i) => r.warning || (r.option && !chosen.has(i))) &&
++          (!next.some((s) => s.source?.leader) || next.length === 100))
++      ) {
++        data = { ...data, cards: next };
++        signal.throwIfAborted();
++        update(data);
++        await set(key, data);
++        report([]);
++        accept([]);
++        accessories(rows);
++        await render(data, rows, signal, true);
++        say(
++          "Preview ready · " +
++            chosen.size +
++            " artwork choices · " +
++            reviews.filter((r) => r.warning).length +
++            " warnings. " +
++            warning +
++            " Confirm paper, card count and finish before printing.",
++        );
++        return;
++      }
++      accept([...chosen]);
++    }
 +    accessories(rows);
 +    const issues = reviews.filter((r) => r.warning).length;
 +    if (
@@ -21708,6 +22718,7 @@ index 0000000..e049d5b
 +      ? deck || ctx.activeProjectName || undefined
 +      : undefined;
 +    const base: Draft = {
++      fast: mode !== "Manual",
 +      cards: old,
 +      project,
 +      title: project || "Current deck",
@@ -21766,9 +22777,18 @@ index 0000000..e049d5b
 +        title: project || remote.Title || "Archidekt " + id,
 +      };
 +      if (
-+        linked.some((d: Decision) => d.label) ||
-+        side?.slotItems.length ||
-+        maybe.length
++        mode === "Automatic" && preset === "Standard Deck"
++          ? linked.some(
++              (d: Decision) =>
++                d.label &&
++                d.before &&
++                (protectedSlot(d.before) ||
++                  d.before.artLocked ||
++                  (d.before.front && "file" in d.before.front)),
++            )
++          : linked.some((d: Decision) => d.label) ||
++            side?.slotItems.length ||
++            maybe.length
 +      ) {
 +        review({
 +          base: info,
@@ -21933,6 +22953,33 @@ index 0000000..e049d5b
 +    >
 +      <div className="ws-title">
 +        <h2>Prepare deck</h2>
++        <label>
++          Operation
++          <select
++            disabled={busy}
++            value={mode}
++            onChange={(e) => {
++              modeSet(e.target.value);
++              save("flow55", e.target.value);
++            }}
++          >
++            {["Automatic", "Assisted", "Manual"].map((v) => (
++              <option key={v}>{v}</option>
++            ))}
++          </select>
++        </label>
++        <label title="Approve suggested quantities up to the remaining space in each finish. Standard Deck only.">
++          <input
++            type="checkbox"
++            checked={fill}
++            disabled={busy}
++            onChange={(e) => {
++              fillSet(e.target.checked);
++              save("tokens55", e.target.checked);
++            }}
++          />
++          Fill gaps with suggested helpers
++        </label>
 +        {!busy && draft && (
 +          <button
 +            onClick={() => {
@@ -22517,7 +23564,7 @@ index 0000000..e049d5b
 +          </p>
 +          {tokens.map((t) => (
 +            <label key={t.key}>
-+              {t.name}
++              {t.name} · {t.kind} · {t.sources.join(", ")}
 +              <input
 +                type="number"
 +                min={0}
@@ -22674,10 +23721,10 @@ index 0000000..e049d5b
 +}
 diff --git a/src/components/Press54.tsx b/src/components/Press54.tsx
 new file mode 100644
-index 0000000..09e08b6
+index 0000000..2a9eda7
 --- /dev/null
 +++ b/src/components/Press54.tsx
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,536 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { get, set, del, update } from "idb-keyval";
 +import { useContext, useEffect, useRef, useState } from "react";
@@ -22707,31 +23754,39 @@ index 0000000..09e08b6
 +    bleed = !needsBleed(b.width, b.height, 63, 88);
 +  b.close();
 +  signal.throwIfAborted();
-+  return new Promise<{ blob: Blob; bleed: boolean }>((resolve, reject) => {
-+    const worker = new Worker(
-+      new URL("../utils/press54.worker.ts", import.meta.url),
-+      { type: "module" },
-+    );
-+    function done() {
-+      worker.terminate();
-+      signal.removeEventListener("abort", stop);
-+    }
-+    function stop() {
-+      done();
-+      reject(Error("Canceled"));
-+    }
-+    signal.addEventListener("abort", stop);
-+    worker.onmessage = (e: MessageEvent<{ blob: Blob; error?: string }>) => {
-+      done();
-+      if (e.data.error) reject(Error(e.data.error));
-+      else resolve({ blob: e.data.blob, bleed });
-+    };
-+    worker.onerror = () => {
-+      done();
-+      reject(Error("Image processing failed"));
-+    };
-+    worker.postMessage({ blob, p, bleed });
-+  });
++  return new Promise<{ blob: Blob; bleed: boolean; flags: string[] }>(
++    (resolve, reject) => {
++      const worker = new Worker(
++        new URL("../utils/press54.worker.ts", import.meta.url),
++        { type: "module" },
++      );
++      function done() {
++        worker.terminate();
++        signal.removeEventListener("abort", stop);
++      }
++      function stop() {
++        done();
++        reject(Error("Canceled"));
++      }
++      signal.addEventListener("abort", stop);
++      worker.onmessage = (
++        e: MessageEvent<{ blob: Blob; error?: string; flags: string[] }>,
++      ) => {
++        done();
++        if (e.data.error) reject(Error(e.data.error));
++        else resolve({ blob: e.data.blob, bleed, flags: e.data.flags });
++      };
++      worker.onerror = () => {
++        done();
++        reject(Error("Image processing failed"));
++      };
++      worker.postMessage({
++        blob,
++        p: { ...p, budget: pref("budget55", 256) },
++        bleed,
++      });
++    },
++  );
 +}
 +function originalKey(s: CardSlot, side: string, f: ImageData) {
 +  return JSON.stringify([s.layoutKey ?? s.id, side, faceKey(f)]);
@@ -22793,7 +23848,12 @@ index 0000000..09e08b6
 +          urls.push(URL.createObjectURL(blob), URL.createObjectURL(out.blob));
 +          show(urls);
 +          report(
-+            out.bleed ? "Loaded image includes bleed" : "Normalized bare card",
++            [
++              out.bleed
++                ? "Loaded image includes bleed"
++                : "Normalized bare card",
++              ...out.flags,
++            ].join(" · "),
 +          );
 +        })().catch((e) => {
 +          if (!work.signal.aborted) report(String(e));
@@ -22806,7 +23866,23 @@ index 0000000..09e08b6
 +      urls.forEach((s) => URL.revokeObjectURL(s));
 +    };
 +  }, [client, face, p, card, side]);
-+  useEffect(() => () => ctrl.current?.abort(), []);
++  useEffect(() => {
++    let live = true;
++    void get<Record54[]>("press54pending")
++      .then((rows) => {
++        if (live && rows?.length)
++          say(
++            "Interrupted batch · " +
++              rows.length +
++              " staged images. Repeat the same selection and settings to resume.",
++          );
++      })
++      .catch(() => {});
++    return () => {
++      live = false;
++      ctrl.current?.abort();
++    };
++  }, []);
 +  async function apply(restore = false) {
 +    if (
 +      !targets.length ||
@@ -22841,7 +23917,13 @@ index 0000000..09e08b6
 +        const old = s[side]!,
 +          base = originals[originalKey(s, side, old)] ?? old,
 +          name = describe(s).name.replace(/\.png$/i, "");
-+        const k = JSON.stringify([faceKey(base), p, name, side]);
++        const k = JSON.stringify([
++          faceKey(base),
++          p,
++          name,
++          side,
++          pref("budget55", 256),
++        ]);
 +        if (restore) continue;
 +        let image = records.find((x) => x.key === k)?.image;
 +        if (!image) {
@@ -22852,7 +23934,7 @@ index 0000000..09e08b6
 +          );
 +          image = await local(result.blob, name);
 +          records.push({ key: k, image });
-+          if (records.length % 5 === 1) await set(key, records);
++          if (records.length % 3 === 1) await set(key, records);
 +        }
 +        out.set(s, image);
 +        originals[originalKey(s, side, image)] = base;
@@ -22923,6 +24005,62 @@ index 0000000..09e08b6
 +              ))}
 +            </select>
 +          </div>
++          <label>
++            Repair image
++            <select
++              value={p.repair ?? "Off"}
++              onChange={(e) => {
++                const repair = e.target.value;
++                edit(
++                  repair === "Off"
++                    ? { ...defaults54, repair }
++                    : {
++                        repair,
++                        clean: true,
++                        border: "Mirror",
++                        width:
++                          repair === "Conservative"
++                            ? 0
++                            : repair === "Balanced"
++                              ? 0.45
++                              : 1.15,
++                        ...treatment(
++                          repair === "Conservative"
++                            ? "Original"
++                            : repair === "Balanced"
++                              ? "Natural"
++                              : "Text Clarity",
++                        ),
++                      },
++                );
++              }}
++            >
++              {["Off", "Conservative", "Balanced", "Aggressive"].map((n) => (
++                <option key={n}>{n}</option>
++              ))}
++            </select>
++          </label>
++          <small>
++            Detect margins, skew, compression and contrast from a sample. Check
++            light frames and cropped corners before applying. Repair never
++            generates missing text.
++          </small>
++          <label>
++            Worker image budget
++            <select
++              defaultValue={pref("budget55", 256)}
++              onChange={(e) => {
++                save("budget55", +e.target.value);
++                edit({});
++              }}
++            >
++              {[64, 128, 256, 512].map((v) => (
++                <option key={v} value={v}>
++                  {v} MB
++                </option>
++              ))}
++            </select>
++          </label>
 +          <label>
 +            Border
 +            <select
@@ -23364,7 +24502,7 @@ index 96472cc..b7212f6 100644
                value="change-print"
                onSelect={() => openChangePrint(slotId, face)}
 diff --git a/src/components/Preview/Card/ChangePrintDialog.tsx b/src/components/Preview/Card/ChangePrintDialog.tsx
-index e0e7075..6ed9d14 100644
+index e0e7075..d32d4f7 100644
 --- a/src/components/Preview/Card/ChangePrintDialog.tsx
 +++ b/src/components/Preview/Card/ChangePrintDialog.tsx
 @@ -15,8 +15,9 @@ import {
@@ -23487,10 +24625,23 @@ index e0e7075..6ed9d14 100644
        scrollBehavior="inside"
      >
        <DialogContent>
-@@ -130,6 +178,30 @@ export const ChangePrintDialog = ({
+@@ -130,6 +178,43 @@ export const ChangePrintDialog = ({
              <DialogTitle paddingEnd="8">
                Change print: {getImageName(card.image)}
              </DialogTitle>
++            {FOIL_DESKTOP && face === "front" && (
++              <Button
++                alignSelf="start"
++                disabled={isReplacing}
++                onClick={() => {
++                  onOpenChange({ open: false });
++                  sessionStorage.setItem("gallery55", slot.id);
++                  window.dispatchEvent(new Event("foil-gallery55"));
++                }}
++              >
++                Browse print gallery
++              </Button>
++            )}
 +            {FOIL_DESKTOP && (
 +              <Button
 +                alignSelf="start"
@@ -23518,7 +24669,7 @@ index e0e7075..6ed9d14 100644
              {canPickSource || copies.length > 1 ? (
                <HStack gap="4" flexWrap="wrap">
                  {canPickSource ? (
-@@ -137,14 +209,14 @@ export const ChangePrintDialog = ({
+@@ -137,14 +222,14 @@ export const ChangePrintDialog = ({
                      aria-label="Source"
                      size="sm"
                      items={PRINT_SOURCES}
@@ -23539,7 +24690,7 @@ index e0e7075..6ed9d14 100644
                    <Checkbox
                      checked={changeCopiesTogether}
                      disabled={isReplacing}
-@@ -157,11 +229,68 @@ export const ChangePrintDialog = ({
+@@ -157,11 +242,68 @@ export const ChangePrintDialog = ({
                  ) : null}
                </HStack>
              ) : null}
@@ -23609,7 +24760,7 @@ index e0e7075..6ed9d14 100644
              <Suspense
                fallback={
                  <HStack justifyContent="center" paddingY="8">
-@@ -170,6 +299,7 @@ export const ChangePrintDialog = ({
+@@ -170,6 +312,7 @@ export const ChangePrintDialog = ({
                }
              >
                <MpcFillPrintings
@@ -23617,7 +24768,7 @@ index e0e7075..6ed9d14 100644
                  initialQuery={getMpcFillSearchTerm(card.image)}
                  image={card.image}
                  targets={targetImages}
-@@ -177,20 +307,27 @@ export const ChangePrintDialog = ({
+@@ -177,20 +320,27 @@ export const ChangePrintDialog = ({
                  onFiltersChange={setMpcFillFilters}
                  onSelect={(data) =>
                    trackReplacing(
@@ -29440,12 +30591,463 @@ index 0000000..6746443
 +    </div>
 +  );
 +}
+diff --git a/src/components/Template55.tsx b/src/components/Template55.tsx
+new file mode 100644
+index 0000000..41a1e8d
+--- /dev/null
++++ b/src/components/Template55.tsx
+@@ -0,0 +1,445 @@
++import { get, update } from "idb-keyval";
++import { useState, useRef, useEffect } from "react";
++
++import { upload, type Custom } from "@/utils/edition";
++import {
++  draw55,
++  face55,
++  csv55,
++  fields55,
++  positions,
++  type Face55,
++} from "@/utils/template55";
++
++type Draft = { front: Face55; back: Face55; both: boolean };
++type Template = { title: string; data: Draft };
++export function Template55() {
++  const [doc, set] = useState<Draft>(() => ({
++      front: face55(),
++      back: face55(),
++      both: false,
++    })),
++    [side, flip] = useState<"front" | "back">("front"),
++    [index, select] = useState(1),
++    [snap, toggle] = useState(true),
++    [url, show] = useState(""),
++    [note, say] = useState(""),
++    [busy, wait] = useState(false),
++    [saved, list] = useState<Template[]>([]),
++    [error, report] = useState("");
++  const undo = useRef<Draft[]>([]),
++    redo = useRef<Draft[]>([]),
++    drag = useRef<{ x: number; y: number; i: number } | null>(null);
++  const face = doc[side],
++    layer = face.layers[index];
++  function remember() {
++    undo.current = [...undo.current.slice(-49), doc];
++    redo.current = [];
++  }
++  function edit(next: Draft) {
++    remember();
++    set(next);
++  }
++  function change(v: Partial<Face55>) {
++    edit({ ...doc, [side]: { ...face, ...v } });
++  }
++  function patch(v: Partial<typeof layer>) {
++    change({
++      layers: face.layers.map((l) => (l === layer ? { ...l, ...v } : l)),
++    });
++  }
++  useEffect(() => {
++    void get<Template[]>("templates55").then((v) => list(v ?? []));
++  }, []);
++  useEffect(() => {
++    let done = false,
++      src = "";
++    const t = setTimeout(
++      () =>
++        void draw55(face)
++          .then((b) => {
++            if (!done) {
++              src = URL.createObjectURL(b);
++              show(src);
++              report("");
++            }
++          })
++          .catch((e) => {
++            if (!done) report(String(e));
++          }),
++      80,
++    );
++    return () => {
++      done = true;
++      clearTimeout(t);
++      URL.revokeObjectURL(src);
++    };
++  }, [face]);
++  function run(task: () => Promise<void>) {
++    wait(true);
++    say("");
++    void task()
++      .catch((e) => say(String(e)))
++      .finally(() => wait(false));
++  }
++  async function build(rows: Record<string, string>[]) {
++    if (!rows.length || rows.length > 200)
++      throw Error("Choose 1–200 cards per batch.");
++    const versions: Custom[] = [];
++    async function render(f: Face55, name: string) {
++      return (
++        await upload(
++          new File([await draw55(f)], name + ".png", { type: "image/png" }),
++          false,
++        )
++      ).data;
++    }
++    const back = doc.both ? await render(doc.back, "Back") : undefined;
++    for (const row of rows) {
++      const f = {
++          ...doc.front,
++          layers: doc.front.layers.map((l) => ({
++            ...l,
++            value: row[l.k] ?? l.value,
++          })),
++        },
++        text = (k: string) => f.layers.find((l) => l.k === k)!.value,
++        name = text("name").trim();
++      if (!name) throw Error("Enter a card name");
++      say("Rendering " + (versions.length + 1) + " / " + rows.length);
++      versions.push({
++        name,
++        version: "Template",
++        ppi: 508,
++        id: crypto.randomUUID(),
++        oracle: "",
++        artist: text("artist"),
++        front: await render(f, name),
++        back,
++      });
++    }
++    await update<Custom[]>("foil50-art", (old) => [
++      ...versions,
++      ...(old ?? []),
++    ]);
++    say("Saved " + versions.length + " in My card versions.");
++  }
++  return (
++    <section className="ws-page lab">
++      <h2>Card templates</h2>
++      <fieldset disabled={busy}>
++        <div>
++          {(["front", "back"] as const).map((k) => (
++            <button key={k} aria-pressed={side === k} onClick={() => flip(k)}>
++              {k}
++            </button>
++          ))}
++          <label>
++            <input
++              type="checkbox"
++              checked={doc.both}
++              onChange={() => edit({ ...doc, both: !doc.both })}
++            />
++            Include back
++          </label>
++          <button
++            onClick={() => {
++              const v = undo.current.pop();
++              if (v) {
++                redo.current.push(doc);
++                set(v);
++              }
++            }}
++          >
++            Undo edit
++          </button>
++          <button
++            onClick={() => {
++              const v = redo.current.pop();
++              if (v) {
++                undo.current.push(doc);
++                set(v);
++              }
++            }}
++          >
++            Redo edit
++          </button>
++          <button
++            onClick={() =>
++              run(async () => {
++                const title = prompt("Template name")?.trim();
++                if (!title) return;
++                if (
++                  saved.some((t) => t.title === title) &&
++                  !confirm("Replace template?")
++                )
++                  return;
++                const next = [
++                  { title, data: doc },
++                  ...saved.filter((t) => t.title !== title),
++                ];
++                await update("templates55", () => next);
++                list(next);
++              })
++            }
++          >
++            Save template
++          </button>
++          <select
++            value=""
++            aria-label="Load template"
++            onChange={(e) => edit(saved[+e.target.value].data)}
++          >
++            <option disabled value="">
++              Load template
++            </option>
++            {saved.map((t, i) => (
++              <option key={i} value={i}>
++                {t.title}
++              </option>
++            ))}
++          </select>
++          <button className="primary" onClick={() => run(() => build([{}]))}>
++            Save to card database
++          </button>
++        </div>
++        <div className="lab-grid">
++          <div
++            style={{
++              position: "relative",
++              width: "min(100%,425px)",
++              aspectRatio: "63/88",
++              touchAction: "none",
++              margin: "auto",
++            }}
++            onPointerMove={(e) => {
++              const d = drag.current;
++              if (!d) return;
++              const r = e.currentTarget.getBoundingClientRect(),
++                x = ((e.clientX - r.left) * 504) / r.width - d.x,
++                y = ((e.clientY - r.top) * 704) / r.height - d.y;
++              set((prev) => ({
++                ...prev,
++                [side]: {
++                  ...prev[side],
++                  layers: prev[side].layers.map((l, i) => {
++                    const [, , w, h] = positions[l.k];
++                    const align = (v: number, m: number) =>
++                      Math.max(
++                        0,
++                        Math.min(
++                          m,
++                          snap ? Math.round(v / 4) * 4 : Math.round(v),
++                        ),
++                      );
++                    return i === d.i
++                      ? { ...l, x: align(x, 504 - w), y: align(y, 704 - h) }
++                      : l;
++                  }),
++                },
++              }));
++            }}
++            onLostPointerCapture={() => (drag.current = null)}
++          >
++            {url && (
++              <img
++                draggable={false}
++                src={url}
++                alt="Template preview"
++                style={{
++                  position: "absolute",
++                  inset: 0,
++                  width: "100%",
++                  height: "100%",
++                }}
++              />
++            )}
++            {snap && (
++              <div
++                style={{
++                  position: "absolute",
++                  inset: "3%",
++                  border: "1px dashed #64bcdc99",
++                  pointerEvents: "none",
++                }}
++              />
++            )}
++            {face.layers.map(
++              (l, i) =>
++                !l.hidden && (
++                  <span
++                    key={l.k}
++                    title={l.k}
++                    style={{
++                      position: "absolute",
++                      left: l.x / 5.04 + "%",
++                      top: l.y / 7.04 + "%",
++                      width: positions[l.k][2] / 5.04 + "%",
++                      height: positions[l.k][3] / 7.04 + "%",
++                      outline: i === index ? "2px dashed #37d9ee" : "",
++                      cursor: l.locked ? "default" : "move",
++                    }}
++                    onPointerDown={(e) => {
++                      select(i);
++                      if (l.locked) return;
++                      remember();
++                      const r =
++                        e.currentTarget.parentElement!.getBoundingClientRect();
++                      drag.current = {
++                        i,
++                        x: ((e.clientX - r.left) * 504) / r.width - l.x,
++                        y: ((e.clientY - r.top) * 704) / r.height - l.y,
++                      };
++                      e.currentTarget.setPointerCapture(e.pointerId);
++                    }}
++                  />
++                ),
++            )}
++          </div>
++          <fieldset>
++            <div>
++              <label>
++                Layer
++                <select value={index} onChange={(e) => select(+e.target.value)}>
++                  {face.layers.map((l, i) => (
++                    <option value={i} key={l.k}>
++                      {l.k}
++                    </option>
++                  ))}
++                </select>
++              </label>
++              {(["locked", "hidden"] as const).map((k) => (
++                <label key={k}>
++                  <input
++                    type="checkbox"
++                    checked={layer[k]}
++                    onChange={() => patch({ [k]: !layer[k] })}
++                  />
++                  {k}
++                </label>
++              ))}
++              <label>
++                <input
++                  type="checkbox"
++                  checked={snap}
++                  onChange={() => toggle(!snap)}
++                />
++                Snap and guides
++              </label>
++            </div>
++            {layer.k === "art" ? (
++              <>
++                <input
++                  type="file"
++                  disabled={layer.locked}
++                  accept="image/png,image/jpeg,image/webp"
++                  onChange={(e) => {
++                    const file = e.target.files?.[0];
++                    if (!file) return;
++                    run(async () => {
++                      await upload(file, false);
++                      const reader = new FileReader();
++                      const value = await new Promise<string>(
++                        (resolve, reject) => {
++                          reader.onload = () =>
++                            resolve(
++                              typeof reader.result === "string"
++                                ? reader.result
++                                : "",
++                            );
++                          reader.onerror = () => reject(Error("Read failed"));
++                          reader.readAsDataURL(file);
++                        },
++                      );
++                      patch({ value });
++                    });
++                  }}
++                />
++                {(["zoom", "focusX", "focusY"] as const).map((k) => (
++                  <label key={k}>
++                    {k}
++                    <input
++                      disabled={layer.locked}
++                      type="range"
++                      min={k === "zoom" ? 1 : 0}
++                      max={k === "zoom" ? 5 : 100}
++                      step={0.05}
++                      value={face[k]}
++                      onChange={(e) => change({ [k]: +e.target.value })}
++                    />
++                  </label>
++                ))}
++              </>
++            ) : (
++              <textarea
++                aria-label="Layer text"
++                rows={5}
++                disabled={layer.locked}
++                value={layer.value}
++                onChange={(e) => patch({ value: e.target.value })}
++              />
++            )}
++            {layer.k === "mana" && (
++              <div>
++                {["W", "U", "B", "R", "G", "C", "X"].map((v) => (
++                  <button
++                    key={v}
++                    disabled={layer.locked}
++                    onClick={() =>
++                      patch({ value: layer.value + "{" + v + "}" })
++                    }
++                  >
++                    {v}
++                  </button>
++                ))}
++              </div>
++            )}
++            <div>
++              {(["frame", "border", "paper"] as const).map((k) => (
++                <label key={k}>
++                  {k}
++                  <input
++                    type="color"
++                    value={face[k]}
++                    onChange={(e) => change({ [k]: e.target.value })}
++                  />
++                </label>
++              ))}
++            </div>
++            <p>
++              Drag layers on the card. Stats accepts power/toughness, loyalty or
++              defense. Guides stay off the printed image.
++            </p>
++            <label>
++              Generate from CSV
++              <input
++                type="file"
++                accept=".csv"
++                onChange={(e) => {
++                  const f = e.target.files?.[0];
++                  if (f)
++                    run(async () => {
++                      const rows = csv55(await f.text());
++                      if (
++                        confirm(
++                          "Save " +
++                            rows.length +
++                            " versions using this artwork?",
++                        )
++                      )
++                        await build(rows);
++                    });
++                }}
++              />
++            </label>
++            <small>
++              Headers · {fields55.slice(1).join(", ")}. Include name. Other
++              columns inherit the front template.
++            </small>
++          </fieldset>
++        </div>
++      </fieldset>
++      <p role="status">{error || note}</p>
++    </section>
++  );
++}
 diff --git a/src/components/Tokens.tsx b/src/components/Tokens.tsx
 new file mode 100644
-index 0000000..ff63886
+index 0000000..d67a656
 --- /dev/null
 +++ b/src/components/Tokens.tsx
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,276 @@
 +import { useState, useContext } from "react";
 +
 +import { ImagesContext } from "@/context/ImagesContext";
@@ -29460,6 +31062,7 @@ index 0000000..ff63886
 +
 +export function Tokens() {
 +  const ctx = useContext(ImagesContext),
++    [kind, filter] = useState("All helpers"),
 +    [rows, show] = useState<Accessory[]>([]),
 +    [choices, list] = useState<Accessory[]>([]),
 +    [target, choose] = useState(""),
@@ -29540,6 +31143,7 @@ index 0000000..ff63886
 +                  "Offline or lookup failed. Showing saved token hints only.",
 +                );
 +              }
++              filter("All helpers");
 +              show(suggest(result?.cards ?? [], result?.rows ?? [], cards));
 +              list([]);
 +              if (result)
@@ -29582,79 +31186,116 @@ index 0000000..ff63886
 +              </article>
 +            ))}
 +        </div>
-+        {rows.map((r) => {
-+          const shared = decks
-+            .filter(([, p]) =>
-+              p.slots.some(
-+                (s) => describe(s).name.replace(/\.png$/i, "") === r.name,
-+              ),
-+            )
-+            .map(([n]) => n);
-+          const owned = decks
-+            .flatMap(([, p]) => p.printLog?.owned ?? [])
-+            .filter((c) => c.name.replace(/\.png$/i, "") === r.name).length;
-+          return (
-+            <div className="pane50" key={r.key}>
-+              <div className="row50">
-+                {r.front && (
-+                  <span className="mini51">
-+                    <Thumb face={r.front} />
-+                  </span>
-+                )}
-+                <strong>{r.name}</strong>
-+                {r.description}
-+                <label>
-+                  Approved quantity
-+                  <input
-+                    type="number"
-+                    min={0}
-+                    max={99}
-+                    value={r.qty}
-+                    onChange={(e) => change(r, { qty: +e.target.value })}
-+                  />
-+                </label>
-+                <button onClick={() => find(r.name, r.key)}>
-+                  Choose artwork
-+                </button>
-+                <label>
-+                  <input
-+                    type="checkbox"
-+                    checked={r.foil}
-+                    onChange={() => change(r, { foil: !r.foil })}
-+                  />
-+                  Foil
-+                </label>
-+                <select
-+                  aria-label={"Back for " + r.name}
-+                  value={r.back?.uri ?? ""}
-+                  onChange={(e) =>
-+                    change(r, {
-+                      back: rows.find((x) => x.front?.uri === e.target.value)
-+                        ?.front,
-+                    })
-+                  }
-+                >
-+                  <option value="">Single-sided</option>
-+                  {r.back && <option value={r.back.uri}>{r.back.name}</option>}
-+                  {rows
-+                    .filter(
-+                      (x) => x !== r && x.front && x.front.uri !== r.back?.uri,
-+                    )
-+                    .map((x) => (
-+                      <option key={x.key} value={x.front!.uri}>
-+                        {x.name}
-+                      </option>
-+                    ))}
-+                </select>
++        {!!rows.length && (
++          <div>
++            <select
++              value={kind}
++              aria-label="Helper type"
++              onChange={(e) => filter(e.target.value)}
++            >
++              {["All helpers", ...new Set(rows.map((r) => r.kind))].map((k) => (
++                <option key={k}>{k}</option>
++              ))}
++            </select>
++            <button
++              onClick={() =>
++                show(
++                  rows.map((r) => ({
++                    ...r,
++                    qty: kind === "All helpers" || r.kind === kind ? 1 : 0,
++                  })),
++                )
++              }
++            >
++              One of each shown
++            </button>
++            <button onClick={() => show(rows.map((r) => ({ ...r, qty: 0 })))}>
++              Clear quantities
++            </button>
++            <span>
++              {rows.reduce((s, v) => s + v.qty, 0)} copies · all types · filter
++              only changes visibility
++            </span>
++          </div>
++        )}
++        {rows
++          .filter((r) => kind === "All helpers" || r.kind === kind)
++          .map((r) => {
++            const shared = decks
++              .filter(([, p]) =>
++                p.slots.some(
++                  (s) => describe(s).name.replace(/\.png$/i, "") === r.name,
++                ),
++              )
++              .map(([n]) => n);
++            const owned = decks
++              .flatMap(([, p]) => p.printLog?.owned ?? [])
++              .filter((c) => c.name.replace(/\.png$/i, "") === r.name).length;
++            return (
++              <div className="pane50" key={r.key}>
++                <div className="row50">
++                  {r.front && (
++                    <span className="mini51">
++                      <Thumb face={r.front} />
++                    </span>
++                  )}
++                  <strong>{r.name}</strong>
++                  {r.description}
++                  <label>
++                    Approved quantity
++                    <input
++                      type="number"
++                      min={0}
++                      max={99}
++                      value={r.qty}
++                      onChange={(e) => change(r, { qty: +e.target.value })}
++                    />
++                  </label>
++                  <button onClick={() => find(r.name, r.key)}>
++                    Choose artwork
++                  </button>
++                  <label>
++                    <input
++                      type="checkbox"
++                      checked={r.foil}
++                      onChange={() => change(r, { foil: !r.foil })}
++                    />
++                    Foil
++                  </label>
++                  <select
++                    aria-label={"Back for " + r.name}
++                    value={r.back?.uri ?? ""}
++                    onChange={(e) =>
++                      change(r, {
++                        back: rows.find((x) => x.front?.uri === e.target.value)
++                          ?.front,
++                      })
++                    }
++                  >
++                    <option value="">Single-sided</option>
++                    {r.back && (
++                      <option value={r.back.uri}>{r.back.name}</option>
++                    )}
++                    {rows
++                      .filter(
++                        (x) =>
++                          x !== r && x.front && x.front.uri !== r.back?.uri,
++                      )
++                      .map((x) => (
++                        <option key={x.key} value={x.front!.uri}>
++                          {x.name}
++                        </option>
++                      ))}
++                  </select>
++                </div>
++                <p>
++                  Created by {r.sources.join(", ") || "manual choice"} · {owned}{" "}
++                  printed by name · Shared with{" "}
++                  {shared.join(", ") || "no saved decks"}
++                </p>
 +              </div>
-+              <p>
-+                Created by {r.sources.join(", ") || "manual choice"} · {owned}{" "}
-+                printed by name · Shared with{" "}
-+                {shared.join(", ") || "no saved decks"}
-+              </p>
-+            </div>
-+          );
-+        })}
++            );
++          })}
 +        {!!rows.length && (
 +          <>
 +            <p>
@@ -30662,10 +32303,10 @@ index 0000000..64d068f
 +}
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..6755966
+index 0000000..175ebc4
 --- /dev/null
 +++ b/src/components/Workspace.tsx
-@@ -0,0 +1,1078 @@
+@@ -0,0 +1,1143 @@
 +import { useQuery } from "@tanstack/react-query";
 +import {
 +  useContext,
@@ -30722,10 +32363,12 @@ index 0000000..6755966
 +
 +import { Bench, Workbar } from "./Bench";
 +import { Carton } from "./Carton";
++import { Compare55 } from "./Compare55";
 +import { Controls54 } from "./Controls54";
 +import { Database53 } from "./Database53";
 +import { DeckWall } from "./DeckWall";
 +import { Designer } from "./Designer";
++import { Gallery } from "./Gallery";
 +import { Guide54 } from "./Guide54";
 +import { Accessories } from "./Header/Accessories";
 +import { Artwork } from "./Header/Artwork";
@@ -30737,6 +32380,7 @@ index 0000000..6755966
 +import { SocialLinks } from "./Header/SocialLinks";
 +import { UpdateButton } from "./Header/UpdateButton";
 +import { Hub53, Physical53, Resume53 } from "./Hub53";
++import { Ink55 } from "./Ink55";
 +import { Inspector } from "./Inspector";
 +import { Jobs } from "./Jobs";
 +import { Live54 } from "./Live54";
@@ -30748,6 +32392,7 @@ index 0000000..6755966
 +import { Press54 } from "./Press54";
 +import { Production } from "./Production";
 +import { Dashboard, Runs } from "./Runs";
++import { Template55 } from "./Template55";
 +import { Tokens } from "./Tokens";
 +import { Verify53 } from "./Verify53";
 +import { Inventory } from "./Workflow";
@@ -30770,6 +32415,7 @@ index 0000000..6755966
 +const groups: Record<string, [string, string][]> = {
 +  collection: [
 +    ["collection", "My decks"],
++    ["compare55", "Upgrade center"],
 +    ["live54", "Archidekt live"],
 +    ["copies", "Physical collection"],
 +    ["physical", "Physical deck"],
@@ -30780,6 +32426,7 @@ index 0000000..6755966
 +  ],
 +  bench: [
 +    ["bench", "Sheet Editor"],
++    ["gallery55", "Change print gallery"],
 +    ["press54", "Borders & quality"],
 +    ["quality", "Quality inspector"],
 +    ["studio", "Print Studio"],
@@ -30788,6 +32435,7 @@ index 0000000..6755966
 +  ],
 +  design: [
 +    ["design", "Card designer"],
++    ["template55", "Card templates"],
 +    ["carton", "Deck boxes"],
 +    ["guide54", "Commander companion"],
 +    ["accessories", "Accessories"],
@@ -30796,6 +32444,7 @@ index 0000000..6755966
 +    ["prepare", "Prepare deck"],
 +    ["runs", "Print runs"],
 +    ["verify", "Verify sheet"],
++    ["ink55", "Print simulation"],
 +    ["material54", "Material tests"],
 +    ["optimize", "Optimizer"],
 +    ["tokens", "Tokens"],
@@ -30810,6 +32459,10 @@ index 0000000..6755966
 +};
 +const labels = Object.fromEntries(Object.values(groups).flat());
 +const pages = [
++  "compare55",
++  "gallery55",
++  "ink55",
++  "template55",
 +  "live54",
 +  "guide54",
 +  "material54",
@@ -31074,6 +32727,12 @@ index 0000000..6755966
 +  useEffect(() => {
 +    if (current) write("recent", history);
 +  }, [current, history]);
++  const [simple, simplify] = useState(() => read53("simple55", false)),
++    [tools, pinTools] = useState(() =>
++      read53<string[]>("tools55", ["prepare", "gallery55", "optimize"]),
++    );
++  useLaunch("gallery55", () => set("gallery55"));
++  useLaunch("prepare55", () => set("prepare"));
 +  useLaunch("press54", () => set("press54"));
 +  useLaunch("studio", () => set("studio"));
 +  useLaunch("auto-theme", () => set("bench"));
@@ -31242,7 +32901,7 @@ index 0000000..6755966
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 5.4</small>
++            Print My Proxy<small>FOIL EDITION 5.5</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -31382,7 +33041,7 @@ index 0000000..6755966
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 5.4</b>
++                      <b>Foil Edition 5.5</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -31416,7 +33075,43 @@ index 0000000..6755966
 +            </div>
 +          </>
 +        )}
-+        {groups[group] && (
++        <div className="tabs50 quick55">
++          <button
++            title="Toggle compact navigation. All tools remain in Ctrl+Shift+P."
++            aria-pressed={simple}
++            onClick={() => {
++              simplify(!simple);
++              save53("simple55", !simple);
++            }}
++          >
++            {simple ? "All tools" : "Simple view"}
++          </button>
++          {tools.map((k) => (
++            <button
++              key={k}
++              title={"Open " + labels[k]}
++              aria-pressed={page === k}
++              onClick={() => go(k)}
++            >
++              ★ {labels[k]}
++            </button>
++          ))}
++          {labels[page] && (
++            <button
++              title="Add or remove this tool from the favorites bar"
++              onClick={() => {
++                const next = tools.includes(page)
++                  ? tools.filter((k) => k !== page)
++                  : [...tools, page];
++                pinTools(next);
++                save53("tools55", next);
++              }}
++            >
++              {tools.includes(page) ? "Unpin" : "Pin tool"}
++            </button>
++          )}
++        </div>
++        {groups[group] && !simple && (
 +          <div className="tabs50">
 +            {groups[group].map(([id, label]) => (
 +              <button
@@ -31431,11 +33126,13 @@ index 0000000..6755966
 +          </div>
 +        )}
 +        <Resume53 go={go} />
-+        <Workbar
-+          hiddenTools={groups[group]?.map((v) => v[1]) ?? []}
-+          open={open}
-+          go={go}
-+        />
++        {!simple && (
++          <Workbar
++            hiddenTools={groups[group]?.map((v) => v[1]) ?? []}
++            open={open}
++            go={go}
++          />
++        )}
 +        <div className="ws-body">
 +          <div
 +            className="ws-editor"
@@ -31662,6 +33359,15 @@ index 0000000..6755966
 +          )}
 +          {page === "material54" && <Material54 />}
 +          {page === "guide54" && <Guide54 key={name ?? "draft"} />}
++          {page === "gallery55" && (
++            <section className="ws-page lab">
++              <h2>Change print gallery</h2>
++              <Gallery selected={[]} />
++            </section>
++          )}
++          {page === "template55" && <Template55 />}
++          {page === "compare55" && <Compare55 />}
++          {page === "ink55" && <Ink55 />}
 +          <Prepare active={page === "prepare"} go={go} />
 +          {page === "runs" && <Runs />}
 +          {page === "changes" && <Runs updates />}
@@ -32615,10 +34321,10 @@ index 4338ab9..b005296 100644
 +export { ToggleIndicator };
 diff --git a/src/components/workspace.css b/src/components/workspace.css
 new file mode 100644
-index 0000000..20cc4dd
+index 0000000..9b03cfb
 --- /dev/null
 +++ b/src/components/workspace.css
-@@ -0,0 +1,1366 @@
+@@ -0,0 +1,1423 @@
 +.ws {
 +  --surface: #fff;
 +  --base: #f4f5fa;
@@ -33984,6 +35690,63 @@ index 0000000..20cc4dd
 +}
 +.commands54 button:hover {
 +  background: var(--tint);
++}
++.ws .lab .gallery49.grid55 {
++  gap: 12px;
++  grid-auto-rows: 408px;
++  align-items: start;
++}
++.grid55 article {
++  height: 408px;
++  overflow: auto;
++}
++.grid55 article img {
++  height: 255px;
++  object-fit: contain;
++}
++.grid55 small {
++  display: block;
++  line-height: 1.35;
++  max-height: 2.7em;
++  overflow: auto;
++}
++.ws .quick55 {
++  padding-block: 3px;
++  flex-wrap: nowrap;
++  overflow: auto;
++  flex-shrink: 0;
++}
++.ws .quick55 button {
++  white-space: nowrap;
++  font-size: 0.91em;
++  padding-block: 3px;
++}
++.ws .lab .diff49 {
++  content-visibility: auto;
++  contain-intrinsic-size: auto 125px;
++}
++.ws .lab .diff49 > span {
++  max-width: 92px;
++}
++@media (min-width: 2100px) {
++  .ws .ws-page.lab {
++    max-width: 2080px;
++    margin-inline: auto;
++    width: 100%;
++  }
++}
++@media (max-width: 1050px) {
++  .ws .lab .lab-grid {
++    grid-template-columns: minmax(0, 1fr);
++  }
++  .ws .tabs50 {
++    flex-wrap: nowrap;
++    overflow: auto;
++    flex-shrink: 0;
++  }
++  .ws .tabs50 button {
++    white-space: nowrap;
++  }
 +}
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
 index c6be4ba..8629707 100644
@@ -37090,17 +38853,17 @@ index 0000000..585b6c1
 +}
 diff --git a/src/utils/archive50.ts b/src/utils/archive50.ts
 new file mode 100644
-index 0000000..61d1522
+index 0000000..cdb712c
 --- /dev/null
 +++ b/src/utils/archive50.ts
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,227 @@
 +import { get, keys, setMany } from "idb-keyval";
 +import { z } from "zod";
 +
 +import { useEdition, configSchema } from "./edition";
 +
 +const entry =
-+  /^(press54originals|target54|preferred53|foil50-art|foil-design48|boxes49|versions49:layout:.+|edit49:.+)$/;
++  /^(templates55|press54originals|target54|preferred53|foil50-art|foil-design48|boxes49|versions49:layout:.+|edit49:.+)$/;
 +const pref =
 +  /^(desk49:([a-zA-Z0-9_-]+|layout:.+|guide54:.+|physical53:.+|arrange53:.+)|foil-theme48-.+)$/;
 +const schema = z.object({
@@ -37203,6 +38966,44 @@ index 0000000..61d1522
 +          z.object({ id: z.string(), name: z.string() }),
 +        ]),
 +      ).parse(value);
++    if (k === "templates55") {
++      const layer = z
++        .object({
++          k: z.enum([
++            "art",
++            "name",
++            "mana",
++            "rules",
++            "flavor",
++            "symbol",
++            "stats",
++            "type",
++            "artist",
++            "proxy",
++          ]),
++          value: z.string(),
++          x: z.number(),
++          y: z.number(),
++          hidden: z.boolean(),
++          locked: z.boolean(),
++        })
++        .refine((v) => v.k !== "art" || image.safeParse(v.value).success);
++      const face = z.object({
++        frame: z.string(),
++        border: z.string(),
++        paper: z.string(),
++        focusX: z.number(),
++        focusY: z.number(),
++        zoom: z.number(),
++        layers: z.array(layer).length(10),
++      });
++      z.array(
++        z.object({
++          title: z.string(),
++          data: z.object({ front: face, back: face, both: z.boolean() }),
++        }),
++      ).parse(value);
++    }
 +    if (k === "foil50-art") versions.parse(value);
 +    if (k === "foil-design48")
 +      z.array(z.object({ name: z.string(), logo: image, art: image })).parse(
@@ -37285,10 +39086,10 @@ index 0000000..61d1522
 +}
 diff --git a/src/utils/art-sources.ts b/src/utils/art-sources.ts
 new file mode 100644
-index 0000000..e1616be
+index 0000000..f1bff08
 --- /dev/null
 +++ b/src/utils/art-sources.ts
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,104 @@
 +import type { ScryfallCard } from "@scryfall/api-types";
 +
 +import { getPrintingImages } from "@/components/Preview/Card/ScryfallPrintings.shared";
@@ -37340,9 +39141,15 @@ index 0000000..e1616be
 +        marked: "watermark" in c && !!c.watermark,
 +        printing: c.id,
 +        set: c.set,
++        border: c.border_color,
++        expansion: c.set_name,
 +        year: c.released_at.slice(0, 4),
 +        frame: [
 +          officialInfo(c).frame,
++          c.border_color === "borderless" ? "Borderless" : "",
++          c.frame_effects?.includes("extendedart") ? "Extended art" : "",
++          c.frame_effects?.includes("showcase") ? "Showcase" : "",
++          c.security_stamp === "triangle" ? "Universes Beyond" : "",
 +          c.frame === "1997" ? "Retro Frame" : "",
 +          c.full_art ? "Full Art" : "",
 +        ]
@@ -38039,10 +39846,10 @@ index 0000000..13946bb
 +});
 diff --git a/src/utils/bench.ts b/src/utils/bench.ts
 new file mode 100644
-index 0000000..a83b59a
+index 0000000..a96e941
 --- /dev/null
 +++ b/src/utils/bench.ts
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,236 @@
 +import type {
 +  CardSlot,
 +  SlotInputData,
@@ -38057,7 +39864,7 @@ index 0000000..a83b59a
 +export const gap = { name: "Blank", uri: "blank:" };
 +export type Board = { cells: string[]; locks: number[] };
 +export const empty: Board = { cells: [], locks: [] };
-+export function identify(cards: CardSlot[]) {
++export function identify<T extends SlotInputData>(cards: T[]) {
 +  const counts = new Map<string, number>();
 +  return new Map(
 +    cards
@@ -38226,6 +40033,8 @@ index 0000000..a83b59a
 +  Custom: "",
 +};
 +export type PickArt = {
++  border?: string;
++  expansion?: string;
 +  marked?: boolean;
 +  type?: string;
 +  printing?: string;
@@ -40481,10 +42290,10 @@ index 0000000..fd3b062
 +}
 diff --git a/src/utils/designer.ts b/src/utils/designer.ts
 new file mode 100644
-index 0000000..61b73e5
+index 0000000..c086e10
 --- /dev/null
 +++ b/src/utils/designer.ts
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,345 @@
 +import type { SlotInputData } from "@/context/ImagesContext";
 +
 +import type { Accessory, Print } from "./accessories";
@@ -40738,6 +42547,14 @@ index 0000000..61b73e5
 +      ...(c.card_faces?.map((f) => f.oracle_text) ?? []),
 +    ].join(" ");
 +    const rules: [RegExp, string][] = [
++      [/amass orcs/i, "Orc Army"],
++      [/amass zombies/i, "Zombie Army"],
++      [/create.{0,120}emblem/i, "Emblem"],
++      [/suspect(ed)? (it|that|target)/i, "Suspected"],
++      [/the ring tempts/i, "Ring-bearer"],
++      [/venture into undercity|take the initiative/i, "Undercity"],
++      [/incubate \d/i, "Incubator"],
++      [/cloak |manifest /i, "Face-down reminder"],
 +      [/the monarch/i, "The Monarch"],
 +      [/the initiative/i, "The Initiative"],
 +      [/daybound|nightbound|becomes day/i, "Day // Night"],
@@ -40761,6 +42578,19 @@ index 0000000..61b73e5
 +      add(m[1] + " counter", c.name, "Counter");
 +  }
 +  return out.map((r) => {
++    if (!r.front) {
++      const info: Record<string, string> = {
++        "The Ring":
++          "Track each temptation and mark a Ring-bearer. Check the full Ring reference before play.",
++        Copy: "Record the copied permanent and any exceptions.",
++        "Ring-bearer": "Place this marker on your current Ring-bearer.",
++        "Day // Night":
++          "Track day and night. Check the previous active player’s spells as a turn begins.",
++        "The Initiative":
++          "Mark the player with the initiative. Keep an Undercity reference nearby.",
++      };
++      r.description = info[r.name] ?? r.description;
++    }
 +    const repeat = cards.some(
 +      (c) =>
 +        r.sources.includes(c.name) &&
@@ -40811,10 +42641,10 @@ index 0000000..61b73e5
 +}
 diff --git a/src/utils/desk.ts b/src/utils/desk.ts
 new file mode 100644
-index 0000000..669f96b
+index 0000000..81fcd6d
 --- /dev/null
 +++ b/src/utils/desk.ts
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,221 @@
 +import type { QueryClient } from "@tanstack/react-query";
 +import { get, set, del, keys } from "idb-keyval";
 +import { create } from "zustand";
@@ -40897,7 +42727,13 @@ index 0000000..669f96b
 +      const face = { ...f, uuid: "print" },
 +        settings = useSettingsStore.getState().settings,
 +        base = await loadFace(client, face, settings);
-+      const mode = profile.restoration ?? "Original";
++      const protectedFace =
++        "file" in f ||
++        p.cards.some((s) => s.artLocked && (s.front === f || s.back === f));
++      const mode =
++        protectedFace && profile.restoration === "Automatic"
++          ? "Original"
++          : (profile.restoration ?? "Original");
 +      const raw =
 +        mode !== "Original" &&
 +        ("uri" in f || ("id" in f && profile.smart?.upgrade))
@@ -40979,6 +42815,12 @@ index 0000000..669f96b
 +  }
 +}
 +const cache = new Map<string, Promise<Blob>>();
++if (typeof window !== "undefined") {
++  window.addEventListener("pagehide", () => cache.clear());
++  document.addEventListener("visibilitychange", () => {
++    if (document.hidden) cache.clear();
++  });
++}
 +export function thumbnail(client: QueryClient, f: ImageData) {
 +  const key = "thumb49:" + faceKey(f);
 +  if (!cache.has(key)) {
@@ -41005,7 +42847,12 @@ index 0000000..669f96b
 +            const existing = (await keys()).filter(
 +              (k) => typeof k === "string" && k.startsWith("thumb49:"),
 +            );
-+            if (existing.length >= limit) await del(existing[0]);
++            if (existing.length >= limit)
++              await Promise.all(
++                existing
++                  .slice(0, Math.max(1, Math.ceil(limit * 0.05)))
++                  .map((k) => del(k)),
++              );
 +            await set(key, out);
 +          } catch {
 +            /* A full disk still permits an in-memory preview. */
@@ -42511,6 +44358,67 @@ index 0000000..54a8a3d
 +      say("Loaded " + file.name);
 +    },
 +  };
++}
+diff --git a/src/utils/ink55.ts b/src/utils/ink55.ts
+new file mode 100644
+index 0000000..0d93720
+--- /dev/null
++++ b/src/utils/ink55.ts
+@@ -0,0 +1,55 @@
++export function ink55(
++  data: Uint8ClampedArray,
++  scores: number[],
++  intensity: number,
++) {
++  const fidelity = (scores[0] ?? 100) / 100,
++    density = (scores[1] ?? 100) / 100;
++  let ink = 0,
++    dark = 0,
++    light = 0,
++    saturated = 0,
++    min = 255,
++    max = 0;
++  for (let i = 0; i < data.length; i += 4) {
++    const avg = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
++    for (let k = 0; k < 3; k++) {
++      const desired = 255 - ((255 - data[i + k]) * intensity) / 100;
++      ink += 1 - Math.max(0, desired) / 255;
++      data[i + k] =
++        255 -
++        (255 -
++          (255 -
++            ((255 - avg) * intensity) / 100 +
++            ((data[i + k] - avg) * fidelity * intensity) / 100)) *
++          (0.55 + 0.45 * density);
++    }
++    const top = Math.max(data[i], data[i + 1], data[i + 2]),
++      bottom = Math.min(data[i], data[i + 1], data[i + 2]);
++    if (top < 9) dark++;
++    if (bottom > 247) light++;
++    if (top - bottom > 236) saturated++;
++    min = Math.min(min, bottom);
++    max = Math.max(max, top);
++  }
++  const n = Math.max(1, data.length / 4);
++  return {
++    coverage: ink / (n * 3),
++    shadows: dark / n,
++    highlights: light / n,
++    saturation: saturated / n,
++    range: (max - min) / 255,
++  };
++}
++export function costs55(
++  regular: number,
++  foil: number,
++  paper: number,
++  ink: number,
++  coverage: number,
++) {
++  const sheets = Math.ceil(regular / 9) + Math.ceil(foil / 9),
++    paperCost = sheets * paper,
++    inkCost = ((regular + foil) / 9) * ink * coverage;
++  return { sheets, paperCost, inkCost, total: paperCost + inkCost };
 +}
 diff --git a/src/utils/jobs.ts b/src/utils/jobs.ts
 new file mode 100644
@@ -44319,12 +46227,13 @@ index a38c122..03a3daf 100644
        category: "pdf",
 diff --git a/src/utils/plan51.ts b/src/utils/plan51.ts
 new file mode 100644
-index 0000000..75ffdbd
+index 0000000..e3d0534
 --- /dev/null
 +++ b/src/utils/plan51.ts
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,146 @@
 +import type { ProjectsMap, SlotInputData } from "@/context/ImagesContext";
 +
++import { identify, reconcile, gap, type Board } from "./bench";
 +import type { SavedJob } from "./jobs";
 +import { comparePrints, physicalKey, record, describe } from "./print-history";
 +
@@ -44333,8 +46242,14 @@ index 0000000..75ffdbd
 +  paper: string;
 +  foilPaper: string;
 +  pending: boolean;
++  indices?: number[];
 +};
-+export function schedule(choices: Choice[], projects: ProjectsMap) {
++export function schedule(
++  choices: Choice[],
++  projects: ProjectsMap,
++  boards: Record<string, Board[]> = {},
++  borders = false,
++) {
 +  const groups = new Map<
 +    string,
 +    {
@@ -44351,26 +46266,68 @@ index 0000000..75ffdbd
 +    for (const foil of [false, true]) {
 +      const paper = foil ? choice.foilPaper : choice.paper;
 +      const items = (choice.pending ? rows.pending : rows.rows)
-+        .filter((r) => r.card.foil === foil && p.slots[r.index].front)
++        .filter(
++          (r) =>
++            r.card.foil === foil &&
++            p.slots[r.index].front &&
++            (!choice.indices || choice.indices.includes(r.index)),
++        )
 +        .map((r) => ({
 +          name: choice.name,
 +          index: r.index,
 +          slot: p.slots[r.index],
 +        }));
 +      if (!items.length) continue;
-+      const key = JSON.stringify([paper, foil]),
-+        g = groups.get(key) ?? { paper, foil, items: [], separate: 0 };
-+      g.items.push(...items);
-+      g.separate += Math.ceil(items.length / 9);
-+      groups.set(key, g);
++      const board = boards[choice.name]?.[+foil];
++      if (board?.locks.length) {
++        const ids = identify(
++            p.slots
++              .map((s, index) => ({ ...s, index }))
++              .filter((s) => !!s.isFoil === foil),
++          ),
++          b = reconcile(board, [...ids.keys()]);
++        const match = new Map(items.map((r) => [r.index, r]));
++        const placed = b.cells.map((k) => {
++          const slot = ids.get(k);
++          return (
++            (slot && match.get(slot.index)) || {
++              name: choice.name,
++              index: -1,
++              slot: { front: gap, back: null, isFoil: foil },
++            }
++          );
++        });
++        groups.set(JSON.stringify([choice.name, foil, "locked"]), {
++          paper,
++          foil,
++          items: placed,
++          separate: placed.length / 9,
++        });
++        continue;
++      }
++      for (const border of new Set(
++        items.map((r) => (borders ? (r.slot.borderGroup ?? "") : "")),
++      )) {
++        const selected = items.filter(
++          (r) => !borders || (r.slot.borderGroup ?? "") === border,
++        );
++        const key = JSON.stringify([paper, foil, border]),
++          g = groups.get(key) ?? { paper, foil, items: [], separate: 0 };
++        g.items.push(...selected);
++        g.separate += Math.ceil(selected.length / 9);
++        groups.set(key, g);
++      }
 +    }
 +  }
 +  return [...groups.values()].map((g) => ({
 +    ...g,
++    locked: g.items.some((r) => boards[r.name]?.[+g.foil]?.locks.length),
++    border: g.items.find((r) => r.index >= 0)?.slot.borderGroup,
 +    sheets: Math.ceil(g.items.length / 9),
 +    owners: Array.from({ length: Math.ceil(g.items.length / 9) }, (_, i) =>
 +      g.items
 +        .slice(i * 9, i * 9 + 9)
++        .filter((r) => r.index >= 0)
 +        .map(({ name, index }) => ({ name, index })),
 +    ),
 +  }));
@@ -45455,7 +47412,7 @@ index 0000000..ce392f8
 +}
 diff --git a/src/utils/press54.ts b/src/utils/press54.ts
 new file mode 100644
-index 0000000..783b130
+index 0000000..91dfc5f
 --- /dev/null
 +++ b/src/utils/press54.ts
 @@ -0,0 +1,140 @@
@@ -45491,7 +47448,7 @@ index 0000000..783b130
 +  saturation: 5,
 +  lift: 0,
 +};
-+export type Press = typeof defaults54;
++export type Press = typeof defaults54 & { repair?: string; budget?: number };
 +export function treatment(name: string) {
 +  const [art, text, black, saturation, lift] = [
 +    [0, 0, 0, 0, 0],
@@ -45601,11 +47558,12 @@ index 0000000..783b130
 +}
 diff --git a/src/utils/press54.worker.ts b/src/utils/press54.worker.ts
 new file mode 100644
-index 0000000..da0279d
+index 0000000..b70d5b2
 --- /dev/null
 +++ b/src/utils/press54.worker.ts
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,97 @@
 +import { enhance54, type Press } from "./press54";
++import { detect55 } from "./repair55";
 +
 +self.onmessage = async (
 +  e: MessageEvent<{ blob: Blob; p: Press; bleed: boolean }>,
@@ -45614,8 +47572,33 @@ index 0000000..da0279d
 +    const { blob, p, bleed } = e.data,
 +      b = await createImageBitmap(blob);
 +    try {
++      const active = p.repair && p.repair !== "Off";
++      let crop = [0, 0, 0, 0],
++        angle = 0;
++      const flags: string[] = [];
++      if (active) {
++        const probe = new OffscreenCanvas(
++            320,
++            Math.max(64, Math.min(720, Math.round((320 * b.height) / b.width))),
++          ),
++          ctx = probe.getContext("2d")!;
++        ctx.drawImage(b, 0, 0, 320, probe.height);
++        const check = detect55(
++          ctx.getImageData(0, 0, 320, probe.height).data,
++          320,
++          probe.height,
++          p.repair!,
++        );
++        crop = check.crop;
++        angle = check.angle;
++        flags.push(...check.flags);
++      }
++      const [l, r, t, bottom] = crop,
++        sw = b.width * (1 - l - r),
++        sh = b.height * (1 - t - bottom);
++      const hasBleed = active ? sw / sh > 0.725 : bleed;
 +      const unit = Math.min(
-+          42,
++          Math.min(42, Math.sqrt(((p.budget ?? 256) * 1048576) / 160000)),
 +          Math.max(
 +            4,
 +            Math.round((b.width / (bleed ? 69.096 : 63)) * 100) / 100,
@@ -45625,20 +47608,50 @@ index 0000000..da0279d
 +        h = Math.round(unit * 94.096);
 +      const c = new OffscreenCanvas(w, h),
 +        g = c.getContext("2d")!,
-+        pad = bleed ? 0 : Math.round(unit * 3.048);
-+      g.drawImage(b, pad, pad, w - pad * 2, h - pad * 2);
++        pad = hasBleed ? 0 : Math.round(unit * 3.048);
++      g.save();
++      g.translate(w / 2, h / 2);
++      g.rotate(angle);
++      g.scale(1 + Math.abs(angle) * 1.45, 1 + Math.abs(angle) * 1.45);
++      if (active && p.repair !== "Conservative")
++        g.filter =
++          p.repair === "Aggressive"
++            ? "blur(0.5px) contrast(108%)"
++            : "contrast(103%)";
++      g.drawImage(
++        b,
++        l * b.width,
++        t * b.height,
++        sw,
++        sh,
++        pad - w / 2,
++        pad - h / 2,
++        w - 2 * pad,
++        h - 2 * pad,
++      );
++      g.restore();
 +      const im = g.getImageData(0, 0, w, h);
 +      enhance54(
 +        im.data,
 +        w,
 +        h,
-+        !bleed && p.border === "Original"
++        !hasBleed && p.border === "Original"
 +          ? { ...p, border: "Mirror", width: 0 }
 +          : p,
 +        unit,
 +      );
++      if (active) {
++        for (let i = 3; i < im.data.length; i += 4)
++          if (im.data[i] < 128) {
++            im.data.fill(18, i - 3, i);
++            im.data[i] = 255;
++          }
++      }
 +      g.putImageData(im, 0, 0);
-+      self.postMessage({ blob: await c.convertToBlob({ type: "image/png" }) });
++      self.postMessage({
++        flags,
++        blob: await c.convertToBlob({ type: "image/png" }),
++      });
 +    } finally {
 +      b.close();
 +    }
@@ -47940,6 +49953,231 @@ index 0000000..fac5994
 +  expect(rate("ltr", true).blocked).toBe(true);
 +  expect(rate("ltr").score).toBeGreaterThan(rate("other").score);
 +});
+diff --git a/src/utils/release55.test.ts b/src/utils/release55.test.ts
+new file mode 100644
+index 0000000..d36aec4
+--- /dev/null
++++ b/src/utils/release55.test.ts
+@@ -0,0 +1,133 @@
++import { expect, it } from "vitest";
++
++import type { SlotInputData as Slot } from "@/context/ImagesContext";
++
++import { suggest } from "./designer";
++import { costs55, ink55 } from "./ink55";
++import { plan48 } from "./package48";
++import { schedule } from "./plan51";
++import { comparePrints, describe } from "./print-history";
++import { detect55 } from "./repair55";
++import { csv55 } from "./template55";
++
++const choice = (name: string) => ({
++  name,
++  paper: "Standard Copy Paper",
++  foilPaper: "Crowned Holographic",
++  pending: false,
++});
++const deck = (n: number) => ({
++  slots: Array.from(
++    { length: n },
++    (_, i): Slot => ({
++      layoutKey: String(i),
++      front: { uri: "local" + i, name: "Card " + i },
++      back: { uri: "back" + i, name: "Back" },
++    }),
++  ),
++});
++it.each([1, 9, 100, 250, 500, 1000])(
++  "preserves owners and partial duplex pages at %i",
++  (n) => {
++    const a = deck(n),
++      b = deck(n);
++    const [g] = schedule([choice("a"), choice("b")], { a, b });
++    expect(g.owners.flat()).toHaveLength(2 * n);
++    expect(g.sheets).toBe(Math.ceil((2 * n) / 9));
++    const pages = plan48({
++      paper: g.paper,
++      title: "test",
++      cards: g.items.map((r) => r.slot),
++      printer: "",
++      sides: "Manual duplex",
++      compact: true,
++      notes: "",
++      parts: [],
++      rows: [],
++    });
++    expect(pages.map((v) => v.count)).toEqual([g.sheets, g.sheets]);
++    expect(pages[1].backs).toBe(true);
++  },
++);
++it("fits three Commander decks on 34 sheets", () => {
++  const [g] = schedule(["a", "b", "c"].map(choice), {
++    a: deck(100),
++    b: deck(100),
++    c: deck(100),
++  });
++  expect([g.separate, g.sheets]).toEqual([36, 34]);
++});
++it("reserves locked blanks and separates finishes, border groups and stocks", () => {
++  const a = deck(2),
++    b = deck(3),
++    c = deck(1);
++  b.slots[0].isFoil = true;
++  b.slots[1].borderGroup = "White";
++  const groups = schedule(
++    [choice("a"), choice("b"), { ...choice("c"), paper: "Other" }],
++    { a, b, c },
++    { a: [{ cells: ["", "1#0", "0#0"], locks: [0, 1] }] },
++    true,
++  );
++  expect(groups).toHaveLength(5);
++  expect(groups[0].items.map((v) => v.index).slice(0, 3)).toEqual([-1, 1, 0]);
++  expect(groups[0].owners[0].map((o) => o.index)).toEqual([1, 0]);
++  expect(groups[0].locked).toBe(true);
++});
++it("includes only approved filler indices", () => {
++  const [g] = schedule([choice("a"), { ...choice("b"), indices: [2] }], {
++    a: deck(8),
++    b: deck(4),
++  });
++  expect(g.sheets).toBe(1);
++  expect(g.owners[0][8]).toEqual({ name: "b", index: 2 });
++});
++it("detects scanned margins and protects the interior", () => {
++  const pixels = new Uint8ClampedArray(320 * 450 * 4).fill(255);
++  for (let y = 8; y < 440; y++)
++    for (let x = 8; x < 310; x++) {
++      pixels[(y * 320 + x) * 4] = 0;
++    }
++  const result = detect55(pixels, 320, 450, "Balanced");
++  expect(result.crop[0]).toBe(0.025);
++  expect(result.flags).toContain("light or transparent margins");
++  expect(detect55(pixels, 320, 450, "Conservative").crop[0]).toBeLessThan(0.02);
++});
++it("uses editable costs and separates foils", () => {
++  expect(costs55(100, 0, 0.3, 0.3, 0.54).total).toBeCloseTo(5.4);
++  expect(costs55(4, 5, 0.3, 0.3, 0).sheets).toBe(2);
++  expect(
++    ink55(new Uint8ClampedArray([255, 255, 255, 255]), [], 100).coverage,
++  ).toBe(0);
++});
++it("parses quoted and multiline custom cards", () => {
++  expect(csv55('name,rules\n"One, two","First\nSecond"')[0]).toEqual({
++    name: "One, two",
++    rules: "First\nSecond",
++  });
++  expect(() => csv55("name,art\nOne,x")).toThrow();
++});
++it("collects contextual token prompts", () => {
++  const rows = suggest(
++    [
++      {
++        id: "1",
++        name: "Test",
++        oracle_text:
++          "Whenever you investigate, create a Treasure token. Amass Orcs 2. The Ring tempts you.",
++      },
++    ],
++    [],
++    [],
++  );
++  expect(rows.map((r) => r.name)).toEqual(
++    expect.arrayContaining(["Clue", "Treasure", "Orc Army", "Ring-bearer"]),
++  );
++  expect(rows.every((r) => r.sources.includes("Test"))).toBe(true);
++});
++it("consumes a physical copy only once", () => {
++  const cards = deck(1).slots;
++  expect(
++    comparePrints([...cards, ...cards], cards.map(describe)).pending,
++  ).toHaveLength(1);
++});
+diff --git a/src/utils/repair55.ts b/src/utils/repair55.ts
+new file mode 100644
+index 0000000..fe5878c
+--- /dev/null
++++ b/src/utils/repair55.ts
+@@ -0,0 +1,80 @@
++export function detect55(
++  a: Uint8ClampedArray,
++  w: number,
++  h: number,
++  level: string,
++) {
++  const blank = (x: number, y: number) => {
++    const i = (y * w + x) * 4;
++    return a[i + 3] < 60 || Math.min(a[i], a[i + 1], a[i + 2]) > 246;
++  };
++  function edge(horizontal: boolean, reverse: boolean, t: number) {
++    const n = horizontal ? w : h;
++    for (let i = 0; i < n * 0.13; i++) {
++      const v = reverse ? n - 1 - i : i;
++      if (
++        !(horizontal
++          ? blank(v, Math.floor(t * h))
++          : blank(Math.floor(t * w), v))
++      )
++        return i;
++    }
++    return 0;
++  }
++  const median = (x: number[]) =>
++    x.sort((l, r) => l - r)[Math.floor(x.length / 2)];
++  const margin = (horizontal: boolean, reverse: boolean, center = 0.5) =>
++    median(
++      Array.from({ length: 13 }, (_, i) =>
++        edge(horizontal, reverse, center + (i - 6) * 0.021),
++      ),
++    );
++  const [l, r, t, b] = [
++    margin(true, false),
++    margin(true, true),
++    margin(false, false),
++    margin(false, true),
++  ];
++  const left = margin(true, false, 0.75) - margin(true, false, 0.25),
++    right = margin(true, true, 0.25) - margin(true, true, 0.75);
++  const angle =
++    level !== "Conservative" &&
++    Math.abs(left - right) <= 2 &&
++    Math.abs(left + right) <= 0.055 * h
++      ? (left + right) / h
++      : 0;
++  const flags: string[] = [];
++  if (l + r + t + b) flags.push("light or transparent margins");
++  if (Math.abs(l - r) + Math.abs(t - b) > 2) flags.push("off center");
++  if (angle) flags.push("skew " + (angle * 57.3).toFixed(1) + "°");
++  if (blank(0, 0) && !blank(0, h >> 1)) flags.push("rounded corner");
++  const ratio = (w - l - r) / (h - t - b);
++  if (
++    Math.min(Math.abs(ratio - 63 / 88), Math.abs(ratio - 69.096 / 94.096)) >
++    0.012
++  )
++    flags.push("aspect mismatch");
++  let low = 255,
++    high = 0,
++    grid = 0,
++    other = 0;
++  for (let y = Math.floor(h * 0.6); y < h * 0.9; y++)
++    for (let x = Math.floor(w * 0.12); x < w * 0.88; x++) {
++      const i = (y * w + x) * 4,
++        v = a[i + 1];
++      low = Math.min(low, v);
++      high = Math.max(high, v);
++      const d = Math.abs(v - a[i - 3]);
++      if (x % 8 === 0) grid += d;
++      else other += d;
++    }
++  if (high - low < 95) flags.push("low rules-area contrast");
++  if (grid > other * 0.23 && grid > 100) flags.push("possible block artifacts");
++  const cap =
++    level === "Conservative" ? 0.018 : level === "Balanced" ? 0.055 : 0.105;
++  return {
++    crop: [l / w, r / w, t / h, b / h].map((x) => Math.min(cap, x)),
++    angle,
++    flags,
++  };
++}
 diff --git a/src/utils/report-picked-file-error.ts b/src/utils/report-picked-file-error.ts
 index ccfb366..2d18fd5 100644
 --- a/src/utils/report-picked-file-error.ts
@@ -49363,6 +51601,201 @@ index 0000000..6be0e29
 +    changed: !!(updated || removed || pending.size),
 +  };
 +}
+diff --git a/src/utils/template55.ts b/src/utils/template55.ts
+new file mode 100644
+index 0000000..80bf10a
+--- /dev/null
++++ b/src/utils/template55.ts
+@@ -0,0 +1,189 @@
++import { canvas, png } from "./production";
++
++export const positions: Record<string, number[]> = {
++  art: [26, 59, 452, 309],
++  name: [30, 22, 315, 34],
++  mana: [353, 22, 117, 34],
++  type: [30, 377, 378, 30],
++  symbol: [412, 377, 57, 30],
++  rules: [36, 426, 429, 118],
++  flavor: [36, 551, 427, 51],
++  stats: [368, 607, 101, 40],
++  artist: [30, 614, 322, 22],
++  proxy: [30, 656, 439, 19],
++};
++export const fields55 = Object.keys(positions);
++export function face55() {
++  return {
++    frame: "#234947",
++    border: "#10191d",
++    paper: "#f5edda",
++    zoom: 1,
++    focusX: 50,
++    focusY: 50,
++    layers: fields55.map((k) => ({
++      k,
++      x: positions[k][0],
++      y: positions[k][1],
++      locked: false,
++      hidden: false,
++      value:
++        (
++          {
++            name: "Untitled",
++            type: "Creature",
++            proxy: "PLAYTEST PROXY · NOT FOR SALE",
++          } as Record<string, string>
++        )[k] ?? "",
++    })),
++  };
++}
++export type Face55 = ReturnType<typeof face55>;
++export function csv55(text: string) {
++  const rows: string[][] = [];
++  let row: string[] = [],
++    cell = "",
++    quote = false;
++  for (let i = 0; i < text.length; i++) {
++    const c = text[i];
++    if (c === '"') {
++      if (quote && text[i + 1] === '"') {
++        cell += '"';
++        i++;
++      } else quote = !quote;
++    } else if (!quote && (c === "," || c === "\n")) {
++      row.push(cell.trim());
++      cell = "";
++      if (c === "\n") {
++        rows.push(row);
++        row = [];
++      }
++    } else cell += c;
++  }
++  if (quote) throw Error("Unclosed CSV quotation");
++  row.push(cell.trim());
++  rows.push(row);
++  const header = rows.shift()!.map((s) => s.toLowerCase());
++  if (
++    !header.includes("name") ||
++    header.some((k) => !fields55.includes(k) || k === "art") ||
++    new Set(header).size !== header.length
++  )
++    throw Error(
++      "Use unique layer names as headers, including name. Artwork comes from the template.",
++    );
++  return rows
++    .filter((r) => r.some(Boolean))
++    .map((r) => {
++      if (r.length !== header.length || !r[header.indexOf("name")])
++        throw Error("Check column counts and names");
++      return Object.fromEntries(header.map((k, i) => [k, r[i]]));
++    });
++}
++export async function draw55(face: Face55) {
++  const g = canvas(1260, 1760);
++  g.scale(2.5, 2.5);
++  function box(x: number, y: number, w: number, h: number, color: string) {
++    g.fillStyle = color;
++    g.beginPath();
++    g.roundRect(x, y, w, h, 8);
++    g.fill();
++  }
++  g.fillStyle = face.border;
++  g.fillRect(0, 0, 504, 704);
++  box(15, 14, 474, 670, face.frame);
++  box(23, 19, 458, 37, face.paper);
++  box(23, 374, 458, 36, face.paper);
++  box(23, 414, 458, 193, face.paper);
++  for (const { k, x, y, value, hidden } of face.layers) {
++    if (hidden) continue;
++    const [, , w, h] = positions[k];
++    g.save();
++    g.beginPath();
++    g.rect(x, y, w, h);
++    g.clip();
++    if (k === "art") {
++      if (value.startsWith("data:image/")) {
++        const img = new Image();
++        img.src = value;
++        await img.decode();
++        const s = Math.max(w / img.width, h / img.height) * face.zoom;
++        g.drawImage(
++          img,
++          x + ((w - img.width * s) * face.focusX) / 100,
++          y + ((h - img.height * s) * face.focusY) / 100,
++          img.width * s,
++          img.height * s,
++        );
++      } else {
++        const gradient = g.createLinearGradient(x, y, x + w, y + h);
++        gradient.addColorStop(0, face.frame);
++        gradient.addColorStop(1, face.border);
++        g.fillStyle = gradient;
++        g.fillRect(x, y, w, h);
++      }
++    } else if (k === "mana") {
++      const parts = value.match(/\{[^}]+\}|[0-9]+|[A-Za-z]/g) ?? [],
++        size = Math.min(29, w / Math.max(1, parts.length));
++      parts.forEach((p, i) => {
++        const label = p.replace(/[{}]/g, "").toUpperCase(),
++          cx = x + w - size * (parts.length - i - 0.5);
++        g.fillStyle =
++          (
++            {
++              W: "#fff8db",
++              U: "#91cfeb",
++              B: "#b49caf",
++              R: "#f19979",
++              G: "#94c69d",
++            } as Record<string, string>
++          )[label] ?? "#c7c9ca";
++        g.beginPath();
++        g.arc(cx, y + h / 2, size * 0.46, 0, Math.PI * 2);
++        g.fill();
++        g.fillStyle = "#15191c";
++        g.font = "bold " + size * 0.61 + "px Georgia";
++        g.textAlign = "center";
++        g.textBaseline = "middle";
++        g.fillText(label, cx, y + h / 2, size * 0.85);
++      });
++    } else {
++      if (k === "stats" && value) box(x, y, w, h, face.paper);
++      g.fillStyle = ["proxy", "artist"].includes(k) ? "white" : "#15191c";
++      g.textBaseline = "middle";
++      let lines: string[] = [],
++        size = Math.min(26, h * 0.77);
++      for (; size >= 6; size--) {
++        g.font =
++          (k === "flavor" ? "italic " : k === "rules" ? "" : "bold ") +
++          size +
++          "px Georgia";
++        lines = [];
++        for (const line of value.split("\n")) {
++          let current = "";
++          for (const word of line.split(" ")) {
++            const next = current ? current + " " + word : word;
++            if (current && g.measureText(next).width > w) {
++              lines.push(current);
++              current = word;
++            } else current = next;
++          }
++          lines.push(current);
++        }
++        if (lines.length * size * 1.13 <= h) break;
++      }
++      if (size < 6) throw Error("Shorten " + k + " to fit");
++      if (["symbol", "stats", "proxy"].includes(k)) g.textAlign = "center";
++      lines.forEach((s, i) =>
++        g.fillText(
++          s,
++          x + (g.textAlign === "center" ? w / 2 : 0),
++          y + h / 2 + (i - (lines.length - 1) / 2) * size * 1.13,
++          w,
++        ),
++      );
++    }
++    g.restore();
++  }
++  return png(g.canvas);
++}
 diff --git a/src/utils/transfer/build-bundle.ts b/src/utils/transfer/build-bundle.ts
 index cc31678..3b1a5a8 100644
 --- a/src/utils/transfer/build-bundle.ts
@@ -50135,6 +52568,29 @@ index 0000000..81e569d
 +  if (v.trim > 0.12) issues.push("Check edge clipping");
 +  if (ppi < 300) issues.push("Below 300 PPI");
 +  return { issues, ppi, bare, bleed, w, h, sharp: Math.round(v.detail) };
++}
+diff --git a/src/utils/work55.ts b/src/utils/work55.ts
+new file mode 100644
+index 0000000..d8ab169
+--- /dev/null
++++ b/src/utils/work55.ts
+@@ -0,0 +1,17 @@
++import { pack54, print54, sheet54 } from "./paper54";
++
++export async function archive55(title: string, lines: string[]) {
++  const pages = pack54(
++    lines.map((s) => "□ " + s).join("\n") || "No changes",
++    80,
++    37,
++  ).map((rows, i) => {
++    const g = sheet54(215.9, 279.4);
++    g.font = "bold 5px sans-serif";
++    g.fillText(title + " · " + (i + 1), 12, 15, 190);
++    g.font = "3.5px sans-serif";
++    rows.forEach((s, j) => g.fillText(s, 12, 26 + j * 6.4, 190));
++    return g;
++  });
++  await print54(pages, "assembly-guide");
 +}
 diff --git a/src/utils/workflow.test.ts b/src/utils/workflow.test.ts
 new file mode 100644
