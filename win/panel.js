@@ -81,7 +81,7 @@
     el('#restart').disabled=true;
     set('msg','Saving a local backup before updating…');
     try {
-      if(!await window.foilBeforeUpdate?.()&&!confirm('Could not save a backup. Restart without a fresh backup?'))return;
+      if(!await window.foilBeforeUpdate?.()){alert('Backup pending or unverified. Wait for backup to finish or check Recovery before restarting.');return;}
       await refresh('restart');
     }finally{el('#restart').disabled=false}
   };

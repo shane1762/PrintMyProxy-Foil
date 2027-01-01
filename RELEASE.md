@@ -1,14 +1,14 @@
-## Foil Edition 5.2 · Prepare Deck
+## Foil Edition 5.3 · Precision and automation
 
-Open Home → Prepare deck or Production → Prepare deck. Choose your current project, a saved deck or an Archidekt link. Pick Quick Test for a sample or choose Standard Deck, Premium Deck, Foil Deck, Deck Upgrade, Complete Package or Custom. Preparing a deck stops for review before printing.
+Start in Dashboard or use Deck tools above the workspace. Save open edits before updating. The previous executable is retained for rollback.
 
-- Review Archidekt changes individually, accept both sides of a suggested swap or choose additions and removals separately. Check optional boards separately, export a checklist and revisit saved revisions.
-- Choose a resolution target, review cached art and search Scryfall and MPCFill for replacements. Locked and custom images stay protected. Provider availability and image quality vary. Retry missing sources when connected.
-- Choose a theme or frame style and refine set and artist preferences by card role. Compare candidates and review outliers before applying changes.
-- Review the generated PDF with zoom, rulers, trim guides and back alignment. Select a card to compare, replace, remove or change its cut marks, then regenerate the proof. Shared lines can remain for adjacent cards. Print what you see opens a separate confirmation.
-- Use Paper Lab to keep printer, paper and finish settings together and restore previous settings. Check the Windows driver for unsupported options, especially on holographic and custom stock.
-- Check physical copies before printing. Track condition, location and deck assignments in Library → Physical collection. Review available spares before committing to a print batch.
-- Compare regular and foil color estimates with an optional scan and save corrections per profile. Check one physical sample at 100% scale before a full run. Screen color, physical zoom, guides and costs are estimates.
-- Review grouped sheets, select partial runs and save jobs. Complete Package includes companion jobs for tokens when available, a deck box, dividers and references.
+- Library → Organize adds six 3 × 3 layout modes. Compare layout reports page counts and estimated color mismatch between adjacent edges. Lock an optimizer position within its finish, prioritize leaders and basic lands, and review before applying. Applying a compact proposal clears earlier color breaks. Save the deck to keep its order.
+- Production → Verify sheet compares a saved job or PDF with a Windows WIA scan or imported image. Use an upright Letter or A4 sheet cropped to the paper edges. Inspect displacement, pitch, skew, color drift, suspected streaks or clipping. Keep a front to compare a long-edge back. Measurements are estimates. Confirm paper, printer and scanner alignment before correcting offsets and print another proof.
+- Designer → Upload my own art now suggests whole card or illustration, estimates a frame window and focuses on image detail. Adjust placement, extend the background, try extended art or borderless top, save a template per face or apply to matching copies. Review name and rules text before committing, especially on unusual frames.
+- Card database searches exact names across the library, Scryfall and MPCFill. Check owned copies, history, cached faces and deck usage. Choose a front for one copy, selected saved decks or selected decks and future Archidekt imports. Backs and locked cards stay protected. Review unlocked personal versions before replacing them.
+- Library → Physical deck shows available authentic cards, printed assignments, spare suggestions and possible loans. Track storage, export assembly instructions and record verification history. Confirm actual transfers in Physical collection.
+- Ctrl+P → Cutting adds a Swingline Ingento simulator on supported standard fronts. Select a smart cutting mode to play through strokes, calibrate the screen ruler, check guide positions and compare blade error with the smallest gutter. Confirm dimensions on a sample sheet.
+- Dashboard groups deck actions, pins and recent tools. Ctrl+K also searches commands. Undo and redo include changes to sheet grouping. Paper preferences are remembered separately by finish.
+- Dashboard → Performance and diagnostics adds three preview profiles, local diagnostic export and cache checks. Production generates PDFs page by page. On reopening after an interrupted session, an available draft can load as a recovered copy in an empty editor. Review Recovery for remaining drafts. Print completion always needs confirmation.
 
-Artwork work runs in the background with progress, cancellation and working-copy recovery. The workspace remembers the last view and limits offscreen thumbnail rendering. Review cache limits in Settings. Keep a backup before updating.
+The existing project format is retained. From 5.3 onward, the Windows launcher defers a pending update if the app has not confirmed a verified local backup. Allow time and free disk space for large collections. Keep a separate backup of valuable files.

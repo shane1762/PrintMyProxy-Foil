@@ -98,4 +98,4 @@ jobs:
           cat RELEASE.md > notes.txt
           echo >> notes.txt
           echo "Built from alex-taxiera/proxy-print@$REV and Foil Edition $GITHUB_SHA." >> notes.txt
-          gh release create "$tag" out/PrintMyProxy-Foil.exe out/modified-source.tar.gz out/foil.json win/channel.json --target "$GITHUB_SHA" --latest --title "Foil Edition 5.2 · $BASE · build $GITHUB_RUN_ID" --notes-file notes.txt
+          gh release create "$tag" out/PrintMyProxy-Foil.exe out/modified-source.tar.gz out/foil.json win/channel.json --target "$GITHUB_SHA" --latest --title "Foil Edition 5.3 · $BASE · build $GITHUB_RUN_ID" --notes-file notes.txt

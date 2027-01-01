@@ -140,3 +140,23 @@ func TestActions(t *testing.T) {
 		t.Fatal("restart")
 	}
 }
+
+func TestBackupReceipt(t *testing.T) {
+	old := updates
+	defer func() { updates = old }()
+	updates = &manager{ready: manifest{Build: 42}}
+	updates.Phase = "ready"
+	for _, origin := range []string{"", "http://" + addr} {
+		r := httptest.NewRequest("POST", "http://"+addr+"/native/backup-verified", nil)
+		r.Header.Set("Origin", origin)
+		r.Header.Set("X-Foil-Action", "1")
+		w := httptest.NewRecorder()
+		handler().ServeHTTP(w, r)
+		if origin == "" && (w.Code != 403 || updates.verifiedBackup != 0) {
+			t.Fatal("Unexpected acknowledgment")
+		}
+		if origin != "" && (w.Code != 204 || updates.verifiedBackup != 42) {
+			t.Fatal("Missing receipt")
+		}
+	}
+}

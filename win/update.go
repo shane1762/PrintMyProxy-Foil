@@ -71,7 +71,7 @@ var original string
 //go:embed notes.txt
 var notes string
 
-const version = "5.2"
+const version = "5.3"
 const limit = 300 << 20
 
 type view struct {
@@ -83,11 +83,12 @@ type view struct {
 type manager struct {
 	sync.Mutex
 	view
-	exe     string
-	source  channel
-	ready   manifest
-	exit    func(string)
-	closing bool
+	exe            string
+	source         channel
+	ready          manifest
+	exit           func(string)
+	closing        bool
+	verifiedBackup int
 }
 
 var updates *manager

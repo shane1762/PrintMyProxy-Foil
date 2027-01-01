@@ -90,6 +90,17 @@ func handler() http.Handler {
 			archidekt(w, r)
 		case strings.HasPrefix(r.URL.Path, "/native/mpcfill/"):
 			bridge(w, r)
+		case r.URL.Path == "/native/backup-verified":
+			if r.Method != "POST" || r.Header.Get("Origin") != "http://"+addr || r.Header.Get("X-Foil-Action") != "1" {
+				http.Error(w, "Forbidden", 403)
+				return
+			}
+			updates.Lock()
+			if updates.Phase == "ready" {
+				updates.verifiedBackup = updates.ready.Build
+			}
+			updates.Unlock()
+			w.WriteHeader(204)
 		case r.URL.Path == "/native/status":
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "application/json")
