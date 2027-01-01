@@ -1,10 +1,18 @@
-# Print My Proxy · Foil Edition 4.5
+# Print My Proxy · Foil Edition 4.6
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Foil Edition 4.6 · Smart Cutting
+
+Open Ctrl+P → Cutting on a standard portrait 3 × 3 fronts-only Letter or A4 batch. Original preserves existing output. The four optional modes target 63 × 88 mm. Smart Cutting applies to Quick Print, its preview and Save cutting PDF. Advanced / PDF keeps the project layout.
+
+- Speed shares edges. Balanced and Precision add 1 and 2 mm gutters. Adaptive chooses 0, 0.5, 1 or 2 mm per continuous boundary after Analyze artwork edges. Unknown neighbors use 2 mm. Preview and apply or undo the suggested order within each sheet. Deck order, selected artwork, paired backs and finish groups are unchanged.
+- Check the calibration PDF at actual size with borderless off. Enter both red bar measurements, offsets and finished card sizes. Measured loss sets a minimum gap. Settings are local per paper. Verify the full-length fence and spacer on your cutter. The suggested 88 and 25 mm dimensions are adjustable. Leave stacking off unless verified for your stock and cutter.
+- Customize exterior marks and follow the cutting assistant or save a guide for each sheet. Four outer trims plus separate strip cuts take 12 strokes on a shared-edge sheet, or eight with three strips stacked. Gutters require additional cuts. Blank positions remain in the grid. Compare selected sheets by time, turns, stop changes, material cost and edge risk. Estimates depend on your measurements.
 
 ## Foil Edition 4.5 · Materials and costs
 
@@ -316,7 +324,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 4.5 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 4.6 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
@@ -325,7 +333,3 @@ Only the publish job can write releases. It runs independently of the upstream b
 ## Reproduce
 
 Use the repository revision and upstream revision listed in a release. Clone upstream into original, check out that upstream SHA and run bash tools/build.sh from this repository on Linux with Node 24, Go 1.25+, Git, npm and GITHUB_RUN_ID set to the decimal build number. For local tests, copy RELEASE.md to win/notes.txt and put the upstream package version in win/upstream.txt. The result is in out. Releases also provide modified application source. The Go host and automation are in this repository. License notices are included under notices.
-
-## Development milestone
-
-After publishing 4.5, prepare a development handoff covering changes through 4.5, the upstream patch and release workflow, verification results, hardware tests still needed and the remaining roadmap.

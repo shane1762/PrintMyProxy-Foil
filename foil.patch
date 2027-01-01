@@ -335,6 +335,584 @@ index 0c6926f..e979770 100644
            </Box>
          </Button>
        </Tooltip>
+diff --git a/src/components/Cutting.tsx b/src/components/Cutting.tsx
+new file mode 100644
+index 0000000..6d74f25
+--- /dev/null
++++ b/src/components/Cutting.tsx
+@@ -0,0 +1,572 @@
++import { Button, Stack, Text } from "@chakra-ui/react";
++import { useState } from "react";
++
++import { getIsEmptyImage } from "@/context/ImagesContext";
++import type { useCutting } from "@/hooks/useCutting";
++import { getImageName } from "@/utils/change-print-queue";
++import { referencePDF } from "@/utils/cut-pdf";
++import {
++  estimate,
++  sequence,
++  modes,
++  mm,
++  type Options,
++  type Step,
++} from "@/utils/cutting";
++import { downloadBlob } from "@/utils/download-blob";
++
++function Diagram({ s }: { s: Step }) {
++  return (
++    <svg
++      viewBox={[-14, -5, s.w + 20, s.h + 10].join(" ")}
++      style={{ width: "100%", height: 205 }}
++      role="img"
++      aria-label={s.action}
++    >
++      <rect width={s.w} height={s.h} fill="#ccd3d9" />
++      {s.boxes.map((b, i) => (
++        <g key={i}>
++          <rect
++            {...{ x: b.x, y: b.y, width: b.w, height: b.h }}
++            fill={["#117971", "#436594", "#805386"][i % 3]}
++            stroke="white"
++            strokeWidth=".4"
++          />
++          <text
++            x={b.x + b.w / 2}
++            y={b.y + b.h / 2}
++            fill="white"
++            fontSize="8"
++            textAnchor="middle"
++          >
++            {b.label}
++          </text>
++        </g>
++      ))}
++      {s.stop.startsWith("Fence") || s.stop.startsWith("Spacer") ? (
++        <rect
++          x="-8"
++          width="8"
++          height={s.h}
++          fill={s.stop.startsWith("Fence") ? "#3880cb" : "#e79724"}
++        />
++      ) : null}
++      <line
++        x1={s.cut}
++        x2={s.cut}
++        y1="-4"
++        y2={s.h + 4}
++        stroke="#ed234b"
++        strokeWidth="1.2"
++      />
++    </svg>
++  );
++}
++const input = {
++  border: "1px solid #8888",
++  borderRadius: 5,
++  padding: "4px 6px",
++  width: "100%",
++  minWidth: 0,
++};
++export function Cutting({
++  job,
++  locked,
++  selected,
++  cost,
++  save,
++}: {
++  job: ReturnType<typeof useCutting>;
++  locked: boolean;
++  selected: number[];
++  cost: number;
++  save: () => Promise<void>;
++}) {
++  const { o, update, active, match } = job;
++  const [sheet, choose] = useState(0),
++    [step, go] = useState(0);
++  const [error, report] = useState("");
++  if (!job.supported)
++    return (
++      <Text fontSize="xs">
++        Original layout · Smart Cutting needs portrait Letter or A4, 3 × 3
++        standard fronts, no base PDF and zero rotation.
++      </Text>
++    );
++  const index = Math.min(sheet, job.pages.length - 1);
++  const rows = (active ? modes : [modes[0]]).map((mode) => {
++    const plans = job.make(mode);
++    const batch = selected.map((i) => plans[i - 1]).filter(Boolean);
++    const stats = estimate(active ? batch : [], o);
++    const weight =
++      o.priority === "Fastest" ? 0 : o.priority === "Best quality" ? 1000 : 14;
++    return {
++      mode,
++      plans,
++      ...stats,
++      rank: plans.every((a) => a.safe)
++        ? stats.seconds + weight * stats.risk
++        : Infinity,
++    };
++  });
++  const best = rows.reduce((a, b) => (a.rank <= b.rank ? a : b));
++  const a = (job.cuts ?? rows[0].plans)[index];
++  const steps = sequence(a, o);
++  const n = Math.min(step, steps.length - 1),
++    s = steps[n];
++  const changed = match?.sorted[index]?.items.filter(
++    (it, i) => it.slotId !== job.pages[index].items[i].slotId,
++  ).length;
++  function num(
++    k: keyof Options,
++    label: string,
++    min: number,
++    max: number,
++    step = 0.05,
++  ) {
++    return (
++      <label>
++        {label}
++        <input
++          type="number"
++          style={input}
++          min={min}
++          max={max}
++          step={step}
++          key={String(o[k]) + k}
++          defaultValue={String(o[k])}
++          onKeyDown={(e) => {
++            if (e.key === "Enter") e.currentTarget.blur();
++          }}
++          onBlur={(e) => {
++            const v = e.target.valueAsNumber;
++            if (!(v >= min && v <= max)) e.target.value = String(o[k]);
++            if (v >= min && v <= max) update({ [k]: v });
++          }}
++        />
++      </label>
++    );
++  }
++  function toggle(k: keyof Options, label: string) {
++    return (
++      <label>
++        <input
++          type="checkbox"
++          checked={!!o[k]}
++          onChange={(e) => update({ [k]: e.target.checked })}
++        />{" "}
++        {label}
++      </label>
++    );
++  }
++  function select(k: keyof Options, label: string, choices: readonly string[]) {
++    return (
++      <label>
++        {label}
++        <select
++          style={input}
++          value={String(o[k])}
++          onChange={(e) => {
++            update({ [k]: e.target.value });
++            go(0);
++          }}
++        >
++          {choices.map((x) => (
++            <option key={x}>{x}</option>
++          ))}
++        </select>
++      </label>
++    );
++  }
++  async function output(fn: () => Promise<unknown>) {
++    report("");
++    try {
++      await fn();
++    } catch (e) {
++      report(String(e));
++    }
++  }
++  const grid = {
++    display: "grid",
++    gridTemplateColumns: "repeat(2,minmax(0,1fr))",
++    gap: 8,
++  };
++  const readings = [0, 1].map((axis) =>
++    o.readings.filter((v, i) => i % 2 === axis && +v > 0).map(Number),
++  );
++  return (
++    <details>
++      <summary style={{ cursor: "pointer" }}>
++        Cutting · {o.mode}
++        {match?.apply && active ? " · arranged" : ""}
++      </summary>
++      <fieldset disabled={job.loading} style={{ minWidth: 0 }}>
++        <Stack gap="3" fontSize="sm" py="3">
++          <fieldset disabled={locked}>
++            {select("mode", "Layout for this paper", ["Original", ...modes])}
++          </fieldset>
++          <Text>
++            Original keeps your existing guides. Smart modes print 63 × 88 mm.
++            Speed shares edges, Balanced adds 1 mm and Precision adds 2 mm.
++            Adaptive uses the widest clearance needed along each boundary.
++          </Text>
++          {active && (
++            <>
++              <label>
++                Guide sheet{" "}
++                <select
++                  style={input}
++                  value={index}
++                  onChange={(e) => {
++                    choose(+e.target.value);
++                    go(0);
++                  }}
++                >
++                  {job.pages.map((_, i) => (
++                    <option key={i} value={i}>
++                      Sheet {i + 1}
++                    </option>
++                  ))}
++                </select>
++              </label>
++              <fieldset disabled={locked}>
++                <Stack gap="3">
++                  <Button
++                    size="sm"
++                    variant="outline"
++                    onClick={() => void job.scan()}
++                  >
++                    Analyze artwork edges
++                  </Button>
++                  {job.status && <Text role="status">{job.status}</Text>}
++                  {!match ? (
++                    <Text>
++                      Unscanned neighbors use 2 mm in Adaptive. Analysis keeps
++                      copies on their original sheets.
++                    </Text>
++                  ) : (
++                    <>
++                      <Text>
++                        Edge match {a.edge.score}/100 · {changed} positions
++                        differ on this sheet. Proposed order across the sheet
++                      </Text>
++                      <div
++                        style={{
++                          ...grid,
++                          gridTemplateColumns: "repeat(3,minmax(0,1fr))",
++                        }}
++                      >
++                        {match.sorted[index].items.map((it, i) => (
++                          <div
++                            key={i}
++                            style={{
++                              border: "1px solid #8886",
++                              padding: 5,
++                              overflowWrap: "anywhere",
++                            }}
++                          >
++                            {it.slotId && !getIsEmptyImage(it.image)
++                              ? getImageName(it.image)
++                              : "—"}
++                          </div>
++                        ))}
++                      </div>
++                      <Button size="sm" onClick={job.apply}>
++                        {match.apply ? "Undo arrangement" : "Apply to batch"}
++                      </Button>
++                    </>
++                  )}
++                  <Text>
++                    Gaps in mm · columns {a.gaps.slice(0, 2).join(" / ")} · rows{" "}
++                    {a.gaps.slice(2).join(" / ")}
++                  </Text>
++                  <details>
++                    <summary>Compare cutting time &amp; cost</summary>
++                    <Stack gap="2">
++                      {select("priority", "Priority", [
++                        "Fastest",
++                        "Balanced",
++                        "Best quality",
++                      ])}
++                      {num("seconds", "Seconds per stroke", 1, 60, 1)}
++                      <Text>
++                        {selected.length} sheets ·{" "}
++                        {selected.reduce(
++                          (v, i) =>
++                            v +
++                            job.layout[i - 1].items.filter((it) => !it.slotId)
++                              .length,
++                          0,
++                        )}{" "}
++                        unused slots · ${(cost * selected.length).toFixed(2)}{" "}
++                        for any mode
++                      </Text>
++                      <div style={{ overflowX: "auto" }}>
++                        <table
++                          style={{
++                            width: "100%",
++                            textAlign: "left",
++                            fontSize: 12,
++                          }}
++                        >
++                          <thead>
++                            <tr>
++                              {[
++                                "Mode",
++                                "Lines",
++                                "Cuts",
++                                "Turns",
++                                "Stops",
++                                "Min",
++                              ].map((x) => (
++                                <th key={x}>{x}</th>
++                              ))}
++                            </tr>
++                          </thead>
++                          <tbody>
++                            {rows.map((r) => (
++                              <tr
++                                key={r.mode}
++                                style={{
++                                  fontWeight: r.mode === o.mode ? 700 : 400,
++                                }}
++                              >
++                                <td>{r.mode}</td>
++                                <td>{r.lines}</td>
++                                <td>{r.strokes}</td>
++                                <td>{r.turns}</td>
++                                <td>{r.changes}</td>
++                                <td>{mm(r.seconds / 60)}</td>
++                              </tr>
++                            ))}
++                          </tbody>
++                        </table>
++                      </div>
++                      <Text>
++                        Estimates include 2 s per turn and 3 s per stop change.
++                        Quality favors lower edge contrast across narrow gaps.
++                        Up to{" "}
++                        {mm(
++                          (Math.max(...rows.map((r) => r.seconds)) -
++                            best.seconds) /
++                            60,
++                        )}{" "}
++                        min saved versus slowest.
++                      </Text>
++                      <Button
++                        size="xs"
++                        disabled={!isFinite(best.rank) || !selected.length}
++                        onClick={() => update({ mode: best.mode })}
++                      >
++                        Use recommendation · {best.mode}
++                      </Button>
++                    </Stack>
++                  </details>
++                  <details>
++                    <summary>Fence, spacer &amp; crop marks</summary>
++                    <Stack gap="2">
++                      {select("cutter", "Cutter", [
++                        "Swingline",
++                        "Hello Hobby",
++                        "Manual",
++                      ])}
++                      <div style={grid}>
++                        {num("fence", "Fence distance (mm)", 60, 120)}
++                        {num("spacer", "Spacer (mm)", 0, 60)}
++                      </div>
++                      <Text>
++                        Full-length reference edge · spacer down{" "}
++                        {mm(o.fence - o.spacer)} mm / up {o.fence} mm.
++                        Nonmatching positions require manual measurement. Verify
++                        clearance and squareness before use.
++                      </Text>
++                      {toggle(
++                        "stack",
++                        "I verified aligned three-strip cutting on this stock",
++                      )}
++                      {select("marks", "Exterior guides", [
++                        "Extended",
++                        "Short",
++                        "Corners",
++                      ])}
++                      <div style={grid}>
++                        {num("width", "Line width (mm)", 0.05, 0.5)}
++                        {num("opacity", "Opacity (%)", 10, 100, 5)}
++                      </div>
++                      {toggle("numbers", "Number waste margins")}
++                      {toggle(
++                        "colors",
++                        "Color first cut red and other guides blue",
++                      )}
++                      {toggle("drift", "Add registration crosses")}
++                    </Stack>
++                  </details>
++                  <details>
++                    <summary>Calibrate printer &amp; cutter</summary>
++                    <Stack gap="2">
++                      <Text>
++                        Print at 100% with borderless off. Measure red bars
++                        before trimming. Enter raw bar lengths to correct scale.
++                        Positive shifts move right and down. Loss sets a minimum
++                        gutter only.
++                      </Text>
++                      <Button
++                        size="sm"
++                        variant="outline"
++                        disabled={!a.safe}
++                        onClick={() =>
++                          void output(async () =>
++                            downloadBlob(
++                              await referencePDF(a, o, true),
++                              "cut-proof.pdf",
++                            ),
++                          )
++                        }
++                      >
++                        Save calibration PDF
++                      </Button>
++                      <div style={grid}>
++                        {num("barX", "X bar (mm)", 98, 102, 0.01)}
++                        {num("barY", "Y bar (mm)", 98, 102, 0.01)}
++                        {num("dx", "Shift X (mm)", -5, 5)}
++                        {num("dy", "Shift Y (mm)", -5, 5)}
++                        {num("loss", "Measured loss (mm)", 0, 2)}
++                      </div>
++                      <Text>
++                        Record each finished card in mm, width then height.
++                        Compare opposite edges for skew.
++                      </Text>
++                      <div
++                        style={{
++                          display: "grid",
++                          gridTemplateColumns: "repeat(3, minmax(0,1fr))",
++                          gap: 6,
++                        }}
++                      >
++                        {Array.from({ length: 9 }, (_, i) => (
++                          <div key={i}>
++                            #{i + 1}
++                            {[2 * i, 2 * i + 1].map((j) => (
++                              <input
++                                key={j}
++                                aria-label={
++                                  "Card " +
++                                  (i + 1) +
++                                  (j % 2 ? " height" : " width")
++                                }
++                                style={input}
++                                type="number"
++                                step=".01"
++                                placeholder={j % 2 ? "88" : "63"}
++                                value={o.readings[j]}
++                                onChange={(e) => {
++                                  const readings = [...o.readings];
++                                  readings[j] = e.target.value;
++                                  update({ readings });
++                                }}
++                              />
++                            ))}
++                          </div>
++                        ))}
++                      </div>
++                      {readings.map(
++                        (r, i) =>
++                          r.length > 0 && (
++                            <Text key={i}>
++                              {i ? "Height" : "Width"} · mean error{" "}
++                              {mm(
++                                r.reduce((a, b) => a + b, 0) / r.length -
++                                  (i ? 88 : 63),
++                              )}{" "}
++                              mm · spread {mm(Math.max(...r) - Math.min(...r))}{" "}
++                              mm
++                              {Math.max(...r) - Math.min(...r) > 0.3
++                                ? " · Check fence alignment and drift before correcting scale."
++                                : ""}
++                            </Text>
++                          ),
++                      )}
++                    </Stack>
++                  </details>
++                </Stack>
++              </fieldset>
++              <details>
++                <summary>Cutting assistant · {steps.length} strokes</summary>
++                <Stack gap="2">
++                  <Text>
++                    X trim positions (mm) ·{" "}
++                    {a.x.flatMap((x) => [mm(x), mm(x + a.w)]).join(" / ")}
++                    <br />Y ·{" "}
++                    {a.y.flatMap((y) => [mm(y), mm(y + a.h)]).join(" / ")}
++                  </Text>
++                  <Text fontWeight="bold">
++                    {n + 1} of {steps.length} ·{" "}
++                    {s.turn === 270
++                      ? "Turn 90° counterclockwise"
++                      : s.turn
++                        ? "Turn " + s.turn + "° clockwise"
++                        : "Align"}{" "}
++                    · {s.layer} layer(s)
++                    {s.layer === 3 && s.turn
++                      ? " · Stack A, B and C upright before turning"
++                      : ""}
++                  </Text>
++                  <Diagram s={s} />
++                  <Text>
++                    {s.action} · Keep {s.keep}. {s.stop}
++                  </Text>
++                  <Text>
++                    Red blade · grey waste. Align the left edge against the
++                    indicated stop when engaged. After the first two trims, use
++                    dimensions if marks are gone. Start each strip upright
++                    before its first turn.
++                  </Text>
++                  <div style={grid}>
++                    <Button
++                      size="xs"
++                      variant="outline"
++                      disabled={!n}
++                      onClick={() => go(n - 1)}
++                    >
++                      Previous
++                    </Button>
++                    <Button
++                      size="xs"
++                      disabled={n === steps.length - 1}
++                      onClick={() => go(n + 1)}
++                    >
++                      Next cut
++                    </Button>
++                  </div>
++                  <Button
++                    size="sm"
++                    variant="outline"
++                    disabled={!a.safe}
++                    onClick={() =>
++                      void output(async () =>
++                        downloadBlob(
++                          await referencePDF(a, o, false),
++                          "cut-guide-" + (index + 1) + ".pdf",
++                        ),
++                      )
++                    }
++                  >
++                    Save this guide
++                  </Button>
++                </Stack>
++              </details>
++              <Button
++                size="sm"
++                disabled={locked || !!job.error}
++                onClick={() => void output(save)}
++              >
++                Save cutting PDF · entire batch
++              </Button>
++              {error && <Text role="alert">{error}</Text>}
++            </>
++          )}
++        </Stack>
++      </fieldset>
++    </details>
++  );
++}
 diff --git a/src/components/DecklistDialog.tsx b/src/components/DecklistDialog.tsx
 index fd0cf75..d67c26e 100644
 --- a/src/components/DecklistDialog.tsx
@@ -6346,7 +6924,7 @@ index 0000000..656acb8
 +}
 diff --git a/src/components/Header/Quality.tsx b/src/components/Header/Quality.tsx
 new file mode 100644
-index 0000000..de79627
+index 0000000..de79627d
 --- /dev/null
 +++ b/src/components/Header/Quality.tsx
 @@ -0,0 +1,309 @@
@@ -8871,7 +9449,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..54cd57f 100644
+index 5484f0b..9f3f68b 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -8913,7 +9491,7 @@ index 5484f0b..54cd57f 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 4.5 · Updates"}
++            : "Foil 4.6 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -12742,10 +13320,10 @@ index d24ae9a..e24307a 100644
          setTotalProgressAmount(100);
 diff --git a/src/components/QuickPrint.tsx b/src/components/QuickPrint.tsx
 new file mode 100644
-index 0000000..c416a40
+index 0000000..9ee8145
 --- /dev/null
 +++ b/src/components/QuickPrint.tsx
-@@ -0,0 +1,1002 @@
+@@ -0,0 +1,1034 @@
 +import { Button, Stack, Text, HStack, Box } from "@chakra-ui/react";
 +import { useContext, useEffect, useState, useRef } from "react";
 +
@@ -12759,9 +13337,11 @@ index 0000000..c416a40
 +} from "@/components/ui/dialog";
 +
 +import { ImagesContext, type CardSlot } from "@/context/ImagesContext";
++import { useCutting } from "@/hooks/useCutting";
 +import { usePreviewData, type PreviewPage } from "@/hooks/usePreviewData";
 +import { useSettingsStore } from "@/store/settingsStore";
 +import { getImageName } from "@/utils/change-print-queue";
++import { downloadBlob } from "@/utils/download-blob";
 +import { driver, health, type Health } from "@/utils/driver";
 +import { backupName } from "@/utils/library";
 +import { loss, priced, useMaterials } from "@/utils/materials";
@@ -12792,6 +13372,7 @@ index 0000000..c416a40
 +import { reminder } from "@/utils/scanner";
 +import { automatic, off } from "@/utils/smart-quality";
 +
++import { Cutting } from "./Cutting";
 +import { Materials } from "./Materials";
 +import { SheetProof } from "./SheetProof";
 +
@@ -12890,7 +13471,12 @@ index 0000000..c416a40
 +  const [filter, search] = useState("");
 +  const selection = cards.filter((s) => picked.includes(s.id));
 +  const { pages: repacked } = usePreviewData(selection);
-+  const layout = picked.length ? repacked : indices.map((i) => pages[i]);
++  const job = useCutting(
++    paper,
++    picked.length ? repacked : indices.map((i) => pages[i]),
++    invalidate,
++  );
++  const layout = job.layout;
 +  const count = layout.length;
 +  const [proof, save] = useState<Proof>();
 +  const [view, show] = useState(false);
@@ -12918,6 +13504,7 @@ index 0000000..c416a40
 +  const [confirmed, mark] = useState(false);
 +  const [used, adjust] = useState("0");
 +  const materials = useMaterials();
++  const rates = priced(base, materials, paper, paper);
 +  const film = foilBatch && materials.laminate;
 +  const [wasted, waste] = useState("0"),
 +    [laminated, laminate] = useState("0"),
@@ -12931,7 +13518,8 @@ index 0000000..c416a40
 +    (film &&
 +      (+laminated > +used || +badFilm > +laminated || +badFilm > +wasted));
 +  const locked = busy || !!sent.length;
-+  const blocked = !!blocker || !ready || !!critical || !count;
++  const blocked =
++    !!job.error || job.loading || !!blocker || !ready || !!critical || !count;
 +  function invalidate() {
 +    save(undefined);
 +    show(false);
@@ -12987,6 +13575,7 @@ index 0000000..c416a40
 +      quick: { paper, profile: { ...profile, smart } },
 +      enhance,
 +      quickPages: layout,
++      cuts: job.cuts,
 +      sourcePages: picked.length ? undefined : indices,
 +      show: (p) => output.push(p),
 +    });
@@ -13260,6 +13849,27 @@ index 0000000..c416a40
 +                  ))}
 +                </select>
 +              </label>
++              <Cutting
++                job={job}
++                selected={selected}
++                cost={
++                  rates.ink +
++                  (foilBatch ? rates.foil + rates.laminate : rates.regular)
++                }
++                locked={locked}
++                save={async () => {
++                  if (blocked) throw Error("Resolve print warnings first.");
++                  wait(true);
++                  try {
++                    const result = await build();
++                    await downloadBlob(result.file, "smart-cutting.pdf");
++                    say("");
++                  } finally {
++                    wait(false);
++                  }
++                }}
++              />
++              {job.error && <Text color="red.fg">{job.error}</Text>}
 +              <Text fontWeight="bold">
 +                {stock.form} · {count} {count === 1 ? "sheet" : "sheets"} · Rear
 +                Paper Feeder
@@ -14173,7 +14783,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..7a542da
+index 0000000..e282c03
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -14619,7 +15229,7 @@ index 0000000..7a542da
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 4.5</small>
++            Print My Proxy<small>FOIL EDITION 4.6</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -14733,7 +15343,7 @@ index 0000000..7a542da
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 4.5</b>
++                      <b>Foil Edition 4.6</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -16166,6 +16776,179 @@ index ebaf1bf..4f51f42 100644
  
  /** The element id of the header row that doubles as the window's title bar. */
  export const TITLE_BAR_ID = "app-title-bar";
+diff --git a/src/hooks/useCutting.ts b/src/hooks/useCutting.ts
+new file mode 100644
+index 0000000..f16659b
+--- /dev/null
++++ b/src/hooks/useCutting.ts
+@@ -0,0 +1,167 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { useState } from "react";
++
++import { getIsEmptyImage } from "@/context/ImagesContext";
++import type { PreviewPage } from "@/hooks/usePreviewData";
++import {
++  getQueryDataForImage,
++  getQueryKeyForImage,
++  type ImageQueryData,
++} from "@/queries/images";
++import { selectActiveBasePdf, useSettingsStore } from "@/store/settingsStore";
++import {
++  defaults,
++  arrange,
++  plan,
++  sample,
++  type Mode,
++  type Options,
++  type Samples,
++} from "@/utils/cutting";
++import { dimensions } from "@/utils/finishing";
++import { coveringWidthMm } from "@/utils/print-margin";
++
++function read(key: string) {
++  try {
++    return {
++      ...defaults,
++      ...JSON.parse(localStorage.getItem(key) || "{}"),
++    } as Options;
++  } catch {
++    return defaults;
++  }
++}
++export function useCutting(
++  paper: string,
++  pages: PreviewPage[],
++  invalidate: () => void,
++) {
++  const settings = useSettingsStore((s) => s.settings);
++  const base = useSettingsStore(selectActiveBasePdf);
++  const client = useQueryClient();
++  const key = "foil-cut-v1-" + paper;
++  const [prefs, set] = useState<Record<string, Options>>({});
++  const o = prefs[key] ?? read(key);
++  function update(delta: Partial<Options>) {
++    const next = { ...o, ...delta };
++    set({ ...prefs, [key]: next });
++    invalidate();
++    localStorage.setItem(key, JSON.stringify(next));
++  }
++  const p = {
++    ...dimensions(settings),
++    x: +settings.offsetX,
++    y: +settings.offsetY,
++  };
++  const supported =
++    !base &&
++    settings.printMode === "fronts-only" &&
++    !+settings.pageRotation &&
++    Math.abs(+settings.cardWidth - 63) < 0.2 &&
++    Math.abs(+settings.cardHeight - 88) < 0.2 &&
++    pages.length > 0 &&
++    pages.every((a) => a.gridColumns === 3 && a.items.length === 9) &&
++    ((Math.abs(p.w - 215.9) < 0.1 && Math.abs(p.h - 279.4) < 0.1) ||
++      (Math.abs(p.w - 210) < 0.1 && Math.abs(p.h - 297) < 0.1));
++  const id =
++    key +
++    JSON.stringify(
++      pages.map((a) =>
++        a.items.map((i) => i.slotId && [i.slotId, i.image.uuid]),
++      ),
++    );
++  const [result, store] = useState<{
++    id: string;
++    samples: Samples;
++    sorted: PreviewPage[];
++    apply: boolean;
++  }>();
++  const [status, say] = useState("");
++  const [loading, load] = useState(false);
++  async function scan() {
++    load(true);
++    const samples: Samples = {};
++    try {
++      const canvas = document.createElement("canvas");
++      canvas.width = 126;
++      canvas.height = 176;
++      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
++      for (const [n, page] of pages.entries()) {
++        say("Reading edges · sheet " + (n + 1) + " of " + pages.length);
++        for (const { slotId, image } of page.items) {
++          if (!slotId || getIsEmptyImage(image)) continue;
++          const q =
++            client.getQueryData<ImageQueryData>(getQueryKeyForImage(image)) ??
++            (await client.fetchQuery(getQueryDataForImage(image, settings)));
++          const bmp = await createImageBitmap(q.data);
++          try {
++            const unit =
++              bmp.width / coveringWidthMm(63, 88, bmp.width / bmp.height);
++            ctx.fillStyle = "white";
++            ctx.fillRect(0, 0, 126, 176);
++            ctx.drawImage(
++              bmp,
++              (bmp.width - 63 * unit) / 2,
++              (bmp.height - 88 * unit) / 2,
++              63 * unit,
++              88 * unit,
++              0,
++              0,
++              126,
++              176,
++            );
++            samples[slotId] = sample(
++              ctx.getImageData(0, 0, 126, 176).data,
++              126,
++              176,
++            );
++          } finally {
++            bmp.close();
++          }
++        }
++      }
++      store({
++        id,
++        samples,
++        sorted: pages.map((a) => arrange(a, samples)),
++        apply: false,
++      });
++      invalidate();
++      say("");
++    } catch {
++      say("Could not read all edges. Check the artwork and retry.");
++    } finally {
++      load(false);
++    }
++  }
++  const active = supported && o.mode !== "Original";
++  const match = result?.id === id ? result : undefined;
++  const samples = match?.samples ?? {};
++  const layout = active && match?.apply ? match.sorted : pages;
++  const make = (mode: Mode) => layout.map((a) => plan(a, p, o, mode, samples));
++  const cuts = active ? make(o.mode as Mode) : undefined;
++  const error = cuts?.some((a) => !a.safe)
++    ? "Less than 4 mm clearance. Reduce offsets or spacing."
++    : undefined;
++  return {
++    supported,
++    active,
++    layout,
++    pages,
++    make,
++    cuts,
++    o,
++    update,
++    scan,
++    status,
++    loading,
++    match,
++    error,
++    apply: () => {
++      if (match) {
++        store({ ...match, apply: !match.apply });
++        invalidate();
++      }
++    },
++  };
++}
 diff --git a/src/hooks/useDeckLink.ts b/src/hooks/useDeckLink.ts
 new file mode 100644
 index 0000000..41cd498
@@ -16318,7 +17101,7 @@ index 0000000..41cd498
 +  return { paste, submit, busy, cancel };
 +}
 diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
-index 101ddfe..0a0bb91 100644
+index 101ddfe..105dc08 100644
 --- a/src/hooks/useGeneratePdf.ts
 +++ b/src/hooks/useGeneratePdf.ts
 @@ -18,15 +18,29 @@ import {
@@ -16389,7 +17172,7 @@ index 101ddfe..0a0bb91 100644
        const liveWorkers = new Set<Worker>();
        // Whether any worker in this export has loaded its script, which
        // proves the worker script loads here (see `workerStartError`).
-@@ -160,6 +189,17 @@ export const useGeneratePdf = (
+@@ -160,21 +189,37 @@ export const useGeneratePdf = (
        };
  
        // read settings
@@ -16406,8 +17189,18 @@ index 101ddfe..0a0bb91 100644
 +      const foilFronts = new WeakMap<Worker, boolean[]>();
        const pageHeight = Number(settings.pageHeight);
        const pageWidth = Number(settings.pageWidth);
-       const guideBorderWidth = Number(settings.guidesThickness);
-@@ -170,7 +210,7 @@ export const useGeneratePdf = (
+-      const guideBorderWidth = Number(settings.guidesThickness);
+-      const bleedEdgeWidth = Number(settings.bleedEdge);
++      const cuts = request?.cuts;
++      const cutWorkers = new WeakMap<
++        Worker,
++        NonNullable<typeof cuts>[number]
++      >();
++      const guideBorderWidth = cuts ? 0 : Number(settings.guidesThickness);
++      const bleedEdgeWidth = cuts ? 1 : Number(settings.bleedEdge);
+       const guideColor = settings.guidesColor;
+       const invertedGuideColor = invertHexColor(settings.guidesColor);
+       const unit = settings.unit;
        const guidesThickness = guideBorderWidth;
        const guidesAtBleedEdge = settings.guidesAtBleedEdge;
        const guideLength = Number(settings.guideLength);
@@ -16415,8 +17208,14 @@ index 101ddfe..0a0bb91 100644
 +      const pdfName = `${settings.filename}${finishName ? "-" + finishName : queueSaved ? "-queue" : selection ? "-selected" : ""}.pdf`;
        const extendedGuidesOnly = settings.extendedGuidesOnly;
        const backPagesShowGuides = settings.backPagesShowGuides;
-       const cardHeight = Number(settings.cardHeight);
-@@ -262,6 +302,10 @@ export const useGeneratePdf = (
+-      const cardHeight = Number(settings.cardHeight);
+-      const cardWidth = Number(settings.cardWidth);
++      const cardHeight = cuts ? 88 : Number(settings.cardHeight);
++      const cardWidth = cuts ? 63 : Number(settings.cardWidth);
+       const maxDpi = Number(settings.maxDpi);
+       const convertToJpg = settings.convertToJpg;
+       const jpgQuality = Number(settings.jpgQuality);
+@@ -262,6 +307,10 @@ export const useGeneratePdf = (
  
        const loadImageData = async (image: ImageType) => {
          const queryKey = getQueryKeyForImage(image);
@@ -16427,7 +17226,7 @@ index 101ddfe..0a0bb91 100644
          return (
            queryClient.getQueryData<ImageQueryData>(queryKey) ??
            // Not loaded yet, or its download failed earlier: try once more.
-@@ -270,10 +314,18 @@ export const useGeneratePdf = (
+@@ -270,10 +319,18 @@ export const useGeneratePdf = (
        };
  
        const processCard = async ({
@@ -16446,7 +17245,7 @@ index 101ddfe..0a0bb91 100644
          image: PossiblyEmptyImage;
          relativeIndex: number;
          effectiveBleedEdgeWidth: number;
-@@ -303,6 +355,14 @@ export const useGeneratePdf = (
+@@ -303,6 +360,14 @@ export const useGeneratePdf = (
          if (typedImage) {
            try {
              downloadableImageData = await loadImageData(typedImage);
@@ -16461,7 +17260,7 @@ index 101ddfe..0a0bb91 100644
            } catch (error) {
              // A local image is made from its file, so one that won't load
              // is a file the browser can't read or decode: say which card.
-@@ -387,7 +447,11 @@ export const useGeneratePdf = (
+@@ -387,7 +452,11 @@ export const useGeneratePdf = (
  
              console.debug("cardDpi", cardDpi);
              // Calculate scale factor based on DPI limit
@@ -16474,7 +17273,7 @@ index 101ddfe..0a0bb91 100644
  
              // Apply scaling to target dimensions
              const targetWidth = Math.round(sourceWidth * dpiScale);
-@@ -407,6 +471,7 @@ export const useGeneratePdf = (
+@@ -407,6 +476,7 @@ export const useGeneratePdf = (
                cropCanvas.width = targetWidth;
                cropCanvas.height = targetHeight;
  
@@ -16482,7 +17281,7 @@ index 101ddfe..0a0bb91 100644
                cropCtx.drawImage(
                  tempImg,
                  sourceX,
-@@ -420,6 +485,26 @@ export const useGeneratePdf = (
+@@ -420,6 +490,26 @@ export const useGeneratePdf = (
                );
  
                try {
@@ -16509,7 +17308,7 @@ index 101ddfe..0a0bb91 100644
                  imageBytes = await encodeCanvas(
                    cropCanvas,
                    mimeType,
-@@ -506,6 +591,16 @@ export const useGeneratePdf = (
+@@ -506,6 +596,16 @@ export const useGeneratePdf = (
          });
  
          processCard({
@@ -16526,7 +17325,24 @@ index 101ddfe..0a0bb91 100644
            image,
            relativeIndex,
            effectiveBleedEdgeWidth,
-@@ -572,7 +667,7 @@ export const useGeneratePdf = (
+@@ -532,7 +632,15 @@ export const useGeneratePdf = (
+               {
+                 type: "addImage",
+                 data: {
+-                  card: cardData,
++                  card: cutWorkers.has(worker)
++                    ? {
++                        ...cardData,
++                        cut: {
++                          plan: cutWorkers.get(worker),
++                          index: relativeIndex,
++                        },
++                      }
++                    : cardData,
+                   init: {
+                     pageHeight: Number(settings.pageHeight),
+                     pageWidth: Number(settings.pageWidth),
+@@ -572,7 +680,7 @@ export const useGeneratePdf = (
          progressEvents.emit("progress", {
            progress: null,
            totalProgressAmount,
@@ -16535,7 +17351,7 @@ index 101ddfe..0a0bb91 100644
          });
  
          const manifest = buildPdfManifest({
-@@ -592,7 +687,7 @@ export const useGeneratePdf = (
+@@ -592,7 +700,7 @@ export const useGeneratePdf = (
                progressEvents.emit("progress", {
                  progress: written,
                  totalProgressAmount: total,
@@ -16544,7 +17360,7 @@ index 101ddfe..0a0bb91 100644
                });
              },
            });
-@@ -606,6 +701,29 @@ export const useGeneratePdf = (
+@@ -606,6 +714,29 @@ export const useGeneratePdf = (
            settled = true;
            finish();
            resolve();
@@ -16574,7 +17390,7 @@ index 101ddfe..0a0bb91 100644
          } catch (error) {
            console.error("Error merging PDFs", error);
            fail(error);
-@@ -819,9 +937,23 @@ export const useGeneratePdf = (
+@@ -819,18 +950,35 @@ export const useGeneratePdf = (
  
          // start the worker
          const basePdfPageIndex = basePdfBytes
@@ -16596,10 +17412,29 @@ index 101ddfe..0a0bb91 100644
 +            pages[workerIndex - 1].items.map((i) => i.face === "front"),
 +          );
 +        }
++        if (cuts) cutWorkers.set(worker, cuts[workerIndex - 1]);
          const pageType = pages[workerIndex - 1]?.pageType;
          const isBack = pageType === "back";
-         const pageTransformData = {
-@@ -862,7 +994,15 @@ export const useGeneratePdf = (
+-        const pageTransformData = {
+-          offsetX: Number(isBack ? settings.backOffsetX : settings.offsetX),
+-          offsetY: Number(isBack ? settings.backOffsetY : settings.offsetY),
+-          pageRotation: Number(
+-            isBack ? settings.backPageRotation : settings.pageRotation,
+-          ),
+-        };
++        const pageTransformData = cuts
++          ? { offsetX: 0, offsetY: 0, pageRotation: 0 }
++          : {
++              offsetX: Number(isBack ? settings.backOffsetX : settings.offsetX),
++              offsetY: Number(isBack ? settings.backOffsetY : settings.offsetY),
++              pageRotation: Number(
++                isBack ? settings.backPageRotation : settings.pageRotation,
++              ),
++            };
+         const showGuides = isBack ? backPagesShowGuides : true;
+         const pageBleedEdgeWidth =
+           isBack && settings.useBackBleedEdge
+@@ -862,7 +1010,15 @@ export const useGeneratePdf = (
        try {
          // Still in the click: on the web this opens the save picker, which
          // the browser only allows while the click counts as user activation.
@@ -16616,7 +17451,7 @@ index 101ddfe..0a0bb91 100644
          sink = pdfSink;
          void pdfSink.opened?.then((opened) => {
            if (!opened) stop();
-@@ -875,17 +1015,17 @@ export const useGeneratePdf = (
+@@ -875,17 +1031,17 @@ export const useGeneratePdf = (
        }
      });
  
@@ -18974,6 +19809,719 @@ index 0000000..5c232cf
 +            : "color") +
 +      ".pdf",
 +  );
++}
+diff --git a/src/utils/cut-pdf.ts b/src/utils/cut-pdf.ts
+new file mode 100644
+index 0000000..069c2b0
+--- /dev/null
++++ b/src/utils/cut-pdf.ts
+@@ -0,0 +1,242 @@
++import {
++  PDFDocument,
++  rgb,
++  type PDFPage,
++  clip,
++  endPath,
++  rectangle,
++  pushGraphicsState,
++  popGraphicsState,
++} from "pdf-lib";
++
++import { mm, sequence, type Plan, type Options } from "./cutting";
++
++const pt = 72 / 25.4;
++const black = rgb(0.1, 0.14, 0.18),
++  red = rgb(0.83, 0.12, 0.18),
++  blue = rgb(0.05, 0.35, 0.55),
++  white = rgb(1, 1, 1);
++function pen(page: PDFPage) {
++  const H = page.getHeight();
++  return {
++    line(
++      this: void,
++      x: number,
++      y: number,
++      X: number,
++      Y: number,
++      t = 0.15,
++      color = black,
++      opacity = 1,
++    ) {
++      page.drawLine({
++        start: { x: x * pt, y: H - y * pt },
++        end: { x: X * pt, y: H - Y * pt },
++        thickness: t * pt,
++        color,
++        opacity,
++      });
++    },
++    text(this: void, s: string, x: number, y: number, size = 9, color = black) {
++      page.drawText(s, { x: x * pt, y: H - y * pt, size, color });
++    },
++    box(this: void, x: number, y: number, w: number, h: number, color = white) {
++      page.drawRectangle({
++        x: x * pt,
++        y: H - (y + h) * pt,
++        width: w * pt,
++        height: h * pt,
++        color,
++      });
++    },
++  };
++}
++export function marks(page: PDFPage, a: Plan) {
++  const { line, text } = pen(page);
++  const L = a.x[0],
++    R = a.x[2] + a.w,
++    T = a.y[0],
++    B = a.y[2] + a.h;
++  const t = a.width,
++    alpha = a.opacity / 100;
++  function axis(
++    xs: number[],
++    size: number,
++    start: number,
++    end: number,
++    length: number,
++    vertical: boolean,
++  ) {
++    const coords = [
++      ...new Set(xs.flatMap((x) => [x, x + size]).map((x) => +x.toFixed(6))),
++    ];
++    coords.forEach((v, i) => {
++      const outer = i === 0 || i === coords.length - 1;
++      if (!outer && a.marks === "Corners") return;
++      const color = a.colors
++        ? i === coords.length - 1 && vertical
++          ? red
++          : blue
++        : black;
++      function draw(u: number, vv: number, X: number, Y: number) {
++        if (vertical) line(u, vv, X, Y, t, color, alpha);
++        else line(vv, u, Y, X, t, color, alpha);
++      }
++      for (const side of [-1, 1]) {
++        const edge = side === -1 ? start : end;
++        const len =
++          a.marks === "Extended"
++            ? (side === -1 ? start : length - end) - 0.5
++            : Math.min(4, (side === -1 ? start : length - end) - 0.5);
++        draw(v, edge + side * 0.3, v, edge + side * len);
++        if (outer && a.drift)
++          draw(v - 1, edge + side * 2, v + 1, edge + side * 2);
++      }
++    });
++  }
++  axis(a.x, a.w, T, B, a.p.h, true);
++  axis(a.y, a.h, L, R, a.p.w, false);
++  if (a.numbers) {
++    text("1", R + 1, (T + B) / 2, 7, a.colors ? red : black);
++    text("2", L - 3, (T + B) / 2, 7);
++    text("3", (L + R) / 2, B + 2.8, 7);
++    text("4", (L + R) / 2, T - 1, 7);
++  }
++}
++export function cutPlacement(page: PDFPage, a: Plan, i: number) {
++  const c = a.cells[i];
++  if (i === 0) marks(page, a);
++  page.pushOperators(
++    pushGraphicsState(),
++    rectangle(
++      (c.x - c.l * a.sx) * pt,
++      (a.p.h - c.y - a.h - c.b * a.sy) * pt,
++      (a.w + (c.l + c.r) * a.sx) * pt,
++      (a.h + (c.t + c.b) * a.sy) * pt,
++    ),
++    clip(),
++    endPath(),
++  );
++  return {
++    pdfX: c.x - a.sx,
++    pdfY: c.y - a.sy,
++    containerWidth: 65 * a.sx,
++    containerHeight: 90 * a.sy,
++    scaleX: 1,
++    scaleY: 1,
++    guides: null,
++  };
++}
++export function closeClip(page: PDFPage) {
++  page.pushOperators(popGraphicsState());
++}
++export async function referencePDF(a: Plan, o: Options, proof: boolean) {
++  const doc = await PDFDocument.create();
++  const add = () => doc.addPage([a.p.w * pt, a.p.h * pt]);
++  if (proof) {
++    const page = add(),
++      { line, box, text } = pen(page);
++    marks(page, a);
++    a.cells.forEach((c, i) => {
++      const dark = i % 2 === 0;
++      box(c.x, c.y, a.w, a.h, dark ? black : rgb(0.89, 0.93, 0.96));
++      box(c.x + 3, c.y + 3, a.w - 6, a.h - 6);
++      text("PROOF   /   0" + (i + 1), c.x + 8, c.y + 16, 12, blue);
++      text("63 x 88 mm", c.x + 8, c.y + 25);
++      text("Width  __________", c.x + 8, c.y + 50);
++      text("Height __________", c.x + 8, c.y + 59);
++      for (let n = 0; n < 5; n++) {
++        line(c.x + 5 + n * 0.5, c.y + 33, c.x + 5 + n * 0.5, c.y + 36, 0.1);
++        line(c.x + 9, c.y + 33 + n * 0.5, c.x + 12, c.y + 33 + n * 0.5, 0.1);
++      }
++    });
++    const x = a.x[0] + 10,
++      y = a.y[0] + 70;
++    for (const side of [0, 1]) {
++      const X = side ? a.x[2] + a.w - 9 : x,
++        Y = side ? a.y[0] + 10 : y;
++      line(X, Y, X + (side ? 0 : 100), Y + (side ? 100 : 0), 0.22, red);
++      for (let i = 0; i <= 100; i += 10) {
++        const u = X + (side ? 0 : i),
++          v = Y + (side ? i : 0);
++        line(
++          u - (side ? 2 : 0),
++          v - (side ? 0 : 2),
++          u + (side ? 2 : 0),
++          v + (side ? 0 : 2),
++          0.2,
++          red,
++        );
++      }
++    }
++    text("Red bars = 100 mm. Measure before cutting.", x, y + 6, 8);
++  } else {
++    const steps = sequence(a, o);
++    steps.forEach((s, i) => {
++      const page = i % 6 === 0 ? add() : doc.getPage(doc.getPageCount() - 1);
++      const { line, box, text } = pen(page);
++      const x = 10 + (i % 2) * 96,
++        y = 23 + Math.floor((i % 6) / 2) * 82;
++      if (i % 6 === 0)
++        text(
++          "CUT GUIDE    /    " +
++            a.mode +
++            "    /    Red blade   -   Blue keep   -   Grey waste",
++          10,
++          12,
++          12,
++          blue,
++        );
++      text(
++        i +
++          1 +
++          " / " +
++          steps.length +
++          "    " +
++          (s.turn === 270
++            ? "Turn 90 degrees CCW"
++            : s.turn
++              ? "Turn " + s.turn + " degrees clockwise"
++              : "Slide") +
++          "    " +
++          s.layer +
++          (s.layer === 3 ? " stacked strips" : " layer"),
++        x,
++        y,
++        9,
++      );
++      const k = Math.min(78 / s.w, 50 / s.h),
++        Y = y + 4;
++      if (s.stop.startsWith("Fence") || s.stop.startsWith("Spacer"))
++        box(x - 2, Y, 2, s.h * k, blue);
++      box(x, Y, s.w * k, s.h * k, rgb(0.87, 0.88, 0.89));
++      for (const b of s.boxes) {
++        box(
++          x + b.x * k,
++          Y + b.y * k,
++          b.w * k - 0.2,
++          b.h * k - 0.2,
++          rgb(0.73, 0.89, 0.94),
++        );
++        text(
++          b.label,
++          x + (b.x + b.w * 0.32) * k,
++          Y + (b.y + b.h * 0.55) * k,
++          7,
++        );
++      }
++      line(x + s.cut * k, Y - 1, x + s.cut * k, Y + s.h * k + 1, 0.4, red);
++      text(s.stop, x, y + 59, 8, blue);
++      text(s.action, x, y + 64, 7);
++      text(
++        "Keep " + s.keep + "   /   Blade " + mm(s.cut) + " mm from left (PDF)",
++        x,
++        y + 69,
++        7,
++      );
++    });
++  }
++  return new Blob([new Uint8Array(await doc.save())], {
++    type: "application/pdf",
++  });
++}
+diff --git a/src/utils/cutting.test.ts b/src/utils/cutting.test.ts
+new file mode 100644
+index 0000000..d7baaff
+--- /dev/null
++++ b/src/utils/cutting.test.ts
+@@ -0,0 +1,126 @@
++import { PDFDocument } from "pdf-lib";
++import { describe, it, expect } from "vitest";
++
++import type { PreviewPage } from "@/hooks/usePreviewData";
++
++import { referencePDF, cutPlacement, closeClip } from "./cut-pdf";
++import {
++  plan,
++  arrange,
++  defaults,
++  sequence,
++  estimate,
++  modes,
++  sample,
++  type Samples,
++} from "./cutting";
++
++function page(n = 9): PreviewPage {
++  return {
++    items: Array.from({ length: 9 }, (_, i) => ({
++      image: { uuid: String(i), name: "empty" },
++      slotId: i < n ? String(i) : null,
++      face: "front",
++    })),
++    pageType: "front",
++    gridColumns: 3,
++    isFoil: true,
++    insertBoundary: { first: 0, last: n - 1 },
++  };
++}
++const letter = { w: 215.9, h: 279.4, x: 0, y: 0 },
++  a4 = { w: 210, h: 297, x: 0, y: 0 };
++function colors(values: number[]): Samples {
++  return Object.fromEntries(
++    values.map((v, i) => [
++      String(i),
++      sample(new Uint8ClampedArray(24 * 24 * 4).fill(v), 24, 24),
++    ]),
++  );
++}
++describe("Smart cutting", () => {
++  it("keeps shared edges at trim size and accounts for each strip", () => {
++    const a = plan(page(), letter, defaults, "Speed", {});
++    expect(a.x[0]).toBeCloseTo(13.45);
++    expect(a.y[0]).toBeCloseTo(7.7);
++    expect(estimate([a], defaults)).toMatchObject({ lines: 8, strokes: 12 });
++    const steps = sequence(a, { ...defaults, stack: true });
++    expect(steps.slice(4).map((s) => s.cut)).toEqual([63, 63, 88, 88]);
++    expect(steps[4].boxes[0].x).toBeCloseTo(0);
++    expect(steps[6].boxes[0].label).toBe("Row 3");
++  });
++  it("scores actual neighbors and preserves original slots and blanks", () => {
++    const p = page(8),
++      before = structuredClone(p);
++    const samples = colors([0, 255, 0, 255, 0, 255, 0, 255]);
++    const sorted = arrange(p, samples);
++    expect(p).toEqual(before);
++    expect(sorted.isFoil).toBe(true);
++    expect(sorted.items[8]).toBe(p.items[8]);
++    for (const it of p.items) expect(sorted.items.includes(it)).toBe(true);
++    expect(
++      plan(sorted, a4, defaults, "Adaptive", samples).edge.score,
++    ).toBeGreaterThan(plan(p, a4, defaults, "Adaptive", samples).edge.score);
++  });
++  it("applies the widest gutter along a continuous cut and reverses row order after turning", () => {
++    const a = plan(
++      page(),
++      letter,
++      defaults,
++      "Adaptive",
++      colors([0, 0, 0, 0, 0, 0, 0, 255, 0]),
++    );
++    expect(a.gaps).toEqual([2, 2, 0, 2]);
++    const steps = sequence(a, defaults);
++    expect(steps[9].cut).toBe(2);
++    expect(steps[10].w).toBeCloseTo(176);
++    expect(steps[10].boxes.every((b) => b.x >= -0.001)).toBe(true);
++  });
++  it("checks available margins and measured loss independently of offsets", () => {
++    const a = plan(
++      page(),
++      { ...a4, x: 1 },
++      { ...defaults, dx: -1, loss: 0.5 },
++      "Speed",
++      {},
++    );
++    expect(a.x[0]).toBeCloseTo(10);
++    expect(a.gaps).toEqual([0.5, 0.5, 0.5, 0.5]);
++    expect(
++      plan(page(), letter, { ...defaults, dy: 2 }, "Precision", {}).safe,
++    ).toBe(false);
++    expect(
++      plan(page(), letter, { ...defaults, barX: 99 }, "Speed", {}).w * 0.99,
++    ).toBeCloseTo(63);
++  });
++  for (const paper of [letter, a4])
++    for (const mode of modes)
++      it(mode + " on " + paper.w + " mm stock", async () => {
++        for (const n of [1, 8, 9, 10, 100]) {
++          const plans = Array.from({ length: Math.ceil(n / 9) }, (_, i) =>
++            plan(page(Math.min(9, n - i * 9)), paper, defaults, mode, {}),
++          );
++          expect(
++            plans.flatMap((a) => a.cells.filter((c) => c.id)),
++          ).toHaveLength(n);
++          expect(plans.every((a) => a.safe)).toBe(true);
++        }
++        const a = plan(page(), paper, defaults, mode, {});
++        const doc = await PDFDocument.create(),
++          p = doc.addPage([(paper.w * 72) / 25.4, (paper.h * 72) / 25.4]);
++        a.cells.forEach((c, i) => {
++          const pos = cutPlacement(p, a, i);
++          closeClip(p);
++          expect(pos.pdfX + 1).toBeCloseTo(c.x);
++          expect(pos.pdfY + 1).toBeCloseTo(c.y);
++        });
++        for (const proof of [true, false]) {
++          const blob = await referencePDF(a, defaults, proof);
++          const pdf = await PDFDocument.load(await blob.arrayBuffer());
++          expect(pdf.getPageCount()).toBe(
++            proof ? 1 : Math.ceil(sequence(a, defaults).length / 6),
++          );
++          expect(pdf.getPage(0).getWidth()).toBeCloseTo((paper.w * 72) / 25.4);
++        }
++      });
++});
+diff --git a/src/utils/cutting.ts b/src/utils/cutting.ts
+new file mode 100644
+index 0000000..6235802
+--- /dev/null
++++ b/src/utils/cutting.ts
+@@ -0,0 +1,327 @@
++import type { PreviewPage } from "@/hooks/usePreviewData";
++
++export const modes = ["Speed", "Balanced", "Precision", "Adaptive"] as const;
++export type Mode = (typeof modes)[number];
++export const defaults = {
++  mode: "Original" as Mode | "Original",
++  cutter: "Swingline",
++  fence: 88,
++  spacer: 25,
++  stack: false,
++  loss: 0,
++  dx: 0,
++  dy: 0,
++  barX: 100,
++  barY: 100,
++  marks: "Extended",
++  width: 0.15,
++  opacity: 85,
++  colors: true,
++  numbers: true,
++  drift: true,
++  priority: "Balanced",
++  seconds: 5,
++  readings: Array<string>(18).fill(""),
++};
++export type Options = typeof defaults;
++export type Edges = number[][];
++export type Samples = Record<string, Edges>;
++export type Paper = { w: number; h: number; x: number; y: number };
++export function sample(data: Uint8ClampedArray, w: number, h: number): Edges {
++  // Sample the trimmed image at three depths along each edge, avoiding rounded corners.
++  return [0, 1, 2, 3].map((side) => {
++    const values: number[] = [];
++    for (let n = 0; n < 16; n++) {
++      const t = (n + 1) / 17;
++      for (const d of [0, 2, 5]) {
++        const x = side === 0 ? d : side === 1 ? w - 1 - d : Math.floor(w * t);
++        const y = side === 2 ? d : side === 3 ? h - 1 - d : Math.floor(h * t);
++        const i = 4 * (x + y * w);
++        for (let k = 0; k < 3; k++) values.push(data[i + k]);
++      }
++    }
++    return values;
++  });
++}
++export function mismatch(a?: number[], b?: number[]) {
++  if (!a || !b) return 1;
++  let sum = 0,
++    peak = 0;
++  for (let i = 0; i < a.length; i++) {
++    const delta = Math.abs(a[i] - b[i]) / 255;
++    sum += delta;
++    peak = Math.max(peak, delta);
++  }
++  return (0.8 * sum) / a.length + 0.2 * peak;
++}
++export function boundaries(ids: (string | null)[], samples: Samples) {
++  const bad = [0, 0, 0, 0];
++  let sum = 0,
++    n = 0;
++  ids.forEach((id, i) => {
++    if (!id) return;
++    function pair(j: number, k: number, s: number) {
++      const other = ids[j];
++      if (!other || !id) return;
++      const risk = mismatch(samples[id]?.[s], samples[other]?.[s - 1]);
++      bad[k] = Math.max(bad[k], risk);
++      sum += risk;
++      n++;
++    }
++    if (i % 3 !== 2) pair(i + 1, i % 3, 1);
++    if (i < 6) pair(i + 3, 2 + Math.floor(i / 3), 3);
++  });
++  return { bad, score: n ? Math.round(100 * (1 - sum / n)) : 100, risk: sum };
++}
++export function arrange(page: PreviewPage, samples: Samples) {
++  const items = [...page.items];
++  function cost() {
++    const b = boundaries(
++      items.map((i) => i.slotId),
++      samples,
++    );
++    return b.risk + b.bad.reduce((a, v) => a + v * 0.25, 0);
++  }
++  let best = cost();
++  for (let pass = 0; pass < 9; pass++) {
++    let changed = false;
++    for (let i = 0; i < items.length; i++)
++      for (let j = i + 1; j < items.length; j++) {
++        if (!items[i].slotId || !items[j].slotId) continue;
++        [items[i], items[j]] = [items[j], items[i]];
++        const next = cost();
++        if (next < best - 0.00001) {
++          best = next;
++          changed = true;
++        } else {
++          [items[i], items[j]] = [items[j], items[i]];
++        }
++      }
++    if (!changed) break;
++  }
++  return { ...page, items };
++}
++export function plan(
++  page: PreviewPage,
++  p: Paper,
++  o: Options,
++  mode: Mode,
++  samples: Samples,
++) {
++  const ids = page.items.map((i) => i.slotId);
++  const edge = boundaries(ids, samples);
++  const gaps = edge.bad.map((v) =>
++    Math.max(
++      o.loss,
++      mode === "Speed"
++        ? 0
++        : mode === "Precision"
++          ? 2
++          : mode === "Balanced"
++            ? 1
++            : v < 0.055
++              ? 0
++              : v < 0.14
++                ? 0.5
++                : v < 0.3
++                  ? 1
++                  : 2,
++    ),
++  );
++  const sx = 100 / o.barX,
++    sy = 100 / o.barY;
++  const w = 63 * sx,
++    h = 88 * sy;
++  const left = (p.w - (189 + gaps[0] + gaps[1]) * sx) / 2 + p.x + o.dx;
++  const top = (p.h - (264 + gaps[2] + gaps[3]) * sy) / 2 + p.y + o.dy;
++  function axis(start: number, size: number, scale: number, k: number) {
++    return [
++      start,
++      start + size + gaps[k] * scale,
++      start + 2 * size + (gaps[k] + gaps[k + 1]) * scale,
++    ];
++  }
++  const x = axis(left, w, sx, 0),
++    y = axis(top, h, sy, 2);
++  const margins = [p.w - x[2] - w, left, p.h - y[2] - h, top];
++  const cells = ids.map((id, i) => {
++    const c = i % 3,
++      r = Math.floor(i / 3);
++    return {
++      id,
++      x: x[c],
++      y: y[r],
++      l: c ? gaps[c - 1] / 2 : 1,
++      r: c < 2 ? gaps[c] / 2 : 1,
++      t: r ? gaps[1 + r] / 2 : 1,
++      b: r < 2 ? gaps[2 + r] / 2 : 1,
++    };
++  });
++  const safe = margins.every((v) => Number.isFinite(v) && v >= 4);
++  return {
++    p,
++    x,
++    y,
++    w,
++    h,
++    sx,
++    sy,
++    gaps,
++    margins,
++    cells,
++    safe,
++    edge,
++    mode,
++    marks: o.marks,
++    width: o.width,
++    opacity: o.opacity,
++    colors: o.colors,
++    numbers: o.numbers,
++    drift: o.drift,
++  };
++}
++export type Plan = ReturnType<typeof plan>;
++export type Step = {
++  turn: number;
++  cut: number;
++  w: number;
++  h: number;
++  keep: string;
++  action: string;
++  stop: string;
++  layer: number;
++  boxes: { x: number; y: number; w: number; h: number; label: string }[];
++};
++export const mm = (x: number) => Number(x.toFixed(2));
++export function sequence(a: Plan, o: Options) {
++  const steps: Step[] = [];
++  let w = a.p.w,
++    h = a.p.h;
++  let boxes = a.cells.map((c, i) => ({
++    x: c.x,
++    y: c.y,
++    w: a.w,
++    h: a.h,
++    label: c.id
++      ? String.fromCharCode(65 + (i % 3)) + (1 + Math.floor(i / 3))
++      : "-",
++  }));
++  function rotate(turn: number) {
++    for (let i = 0; i < turn; i += 90) {
++      boxes = boxes.map((b) => ({
++        ...b,
++        x: h - b.y - b.h,
++        y: b.x,
++        w: b.h,
++        h: b.w,
++      }));
++      [w, h] = [h, w];
++    }
++  }
++  function stroke(
++    turn: number,
++    cut: number,
++    keep: string,
++    action: string,
++    stop: string,
++    layer = 1,
++  ) {
++    steps.push({ turn, cut, w, h, keep, action, stop, layer, boxes });
++  }
++  a.margins.forEach((v, i) => {
++    const turn = [0, 180, 90, 180][i];
++    rotate(turn);
++    stroke(
++      turn,
++      w - v,
++      "left",
++      "Trim " +
++        ["right", "left", "bottom", "top"][i] +
++        " margin · " +
++        mm(v) +
++        " mm on right",
++      i < 2 ? "Jig off · use crop marks" : "Jig off · measure from right",
++    );
++    w -= v;
++  });
++  rotate(270);
++  const strips: (typeof boxes)[] = [];
++  function split(axis: number, layer: number) {
++    const card = axis ? a.h : a.w;
++    const target = axis ? 88 : 63;
++    const position = axis ? o.fence : o.fence - o.spacer;
++    const stop =
++      o.cutter === "Manual" || Math.abs(position - target) > 0.001
++        ? "Measure " + target + " mm"
++        : axis
++          ? "Fence · 88 mm"
++          : "Spacer · 63 mm";
++    for (let i = 0; i < 2; i++) {
++      const first = boxes.filter((b) => b.x < card - 0.01);
++      stroke(
++        i ? 0 : axis ? 90 : 270,
++        card,
++        "both",
++        (axis ? "Separate row " : "Separate column ") +
++          first.map((b) => b.label).join(", ") +
++          " on left. " +
++          (i ? "Keep both pieces." : "Continue with right piece."),
++        stop,
++        layer,
++      );
++      if (!axis) strips.push(first);
++      boxes = boxes
++        .filter((b) => b.x >= card - 0.01)
++        .map((b) => ({ ...b, x: b.x - card }));
++      w -= card;
++      const gap = a.gaps[axis ? 3 - i : i] * (axis ? a.sy : a.sx);
++      if (gap > 0) {
++        stroke(
++          0,
++          gap,
++          "right",
++          "Remove left gutter · " + mm(gap) + " mm",
++          "Jig off · retain " +
++            mm((w - gap) / (axis ? a.sy : a.sx)) +
++            " mm on right",
++          layer,
++        );
++        boxes = boxes.map((b) => ({ ...b, x: b.x - gap }));
++        w -= gap;
++      }
++    }
++    if (!axis) strips.push(boxes);
++  }
++  split(0, 1);
++  const height = h;
++  for (const strip of o.stack ? strips.slice(0, 1) : strips) {
++    boxes = strip;
++    w = a.w;
++    h = height;
++    rotate(90);
++    if (o.stack)
++      boxes = boxes
++        .map((b) => ({ ...b, label: "Row " + b.label.slice(1) }))
++        .sort((l, r) => l.x - r.x);
++    split(1, o.stack ? 3 : 1);
++  }
++  return steps;
++}
++export function estimate(plans: Plan[], o: Options) {
++  const steps = plans.flatMap((a) => sequence(a, o));
++  const turns = steps.filter((s) => s.turn).length;
++  const changes = steps.filter(
++    (s, i) => s.stop !== steps[i - 1]?.stop && i > 0,
++  ).length;
++  const lines = plans.reduce(
++    (n, a) => n + 8 + a.gaps.filter(Boolean).length,
++    0,
++  );
++  const risk = plans.reduce(
++    (sum, a) =>
++      sum + a.edge.bad.reduce((n, v, i) => n + v / (1 + 4 * a.gaps[i]), 0),
++    0,
++  );
++  const seconds = steps.length * o.seconds + turns * 2 + changes * 3;
++  return { lines, turns, changes, seconds, risk, strokes: steps.length };
 +}
 diff --git a/src/utils/deck-checks.test.ts b/src/utils/deck-checks.test.ts
 new file mode 100644
@@ -21431,10 +22979,10 @@ index 773968b..11329b3 100644
    close(): Promise<void>;
 diff --git a/src/utils/pdf-output/print.ts b/src/utils/pdf-output/print.ts
 new file mode 100644
-index 0000000..7be8793
+index 0000000..e55277e
 --- /dev/null
 +++ b/src/utils/pdf-output/print.ts
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,81 @@
 +import { batches, type Batch } from "../native-print";
 +import { createStreamingPdfSink } from "./stream-sink";
 +import type { PdfSink } from "./types";
@@ -21449,6 +22997,7 @@ index 0000000..7be8793
 +  test: boolean;
 +};
 +export type PrintRequest = {
++  cuts?: import("../cutting").Plan[];
 +  enhance?: boolean;
 +  quickPages?: import("@/hooks/usePreviewData").PreviewPage[];
 +  sourcePages?: number[];
@@ -25457,6 +27006,56 @@ index 0000000..732090d
 +  if (!ctrl && alt && Object.hasOwn(actions, key.toLowerCase()))
 +    return actions[key.toLowerCase() as keyof typeof actions];
 +}
+diff --git a/src/workers/pdf-types.ts b/src/workers/pdf-types.ts
+index b7223e7..7fcb3bf 100644
+--- a/src/workers/pdf-types.ts
++++ b/src/workers/pdf-types.ts
+@@ -23,6 +23,7 @@ export type InitData = {
+ };
+ 
+ export type CardData = {
++  cut?: { plan: import("../utils/cutting").Plan; index: number };
+   /** Encoded image (PNG or JPEG), transferred to the worker rather than copied */
+   imageBytes: Uint8Array | null;
+   mimeType: string | undefined;
+diff --git a/src/workers/pdf-worker.ts b/src/workers/pdf-worker.ts
+index ff63067..cc97519 100644
+--- a/src/workers/pdf-worker.ts
++++ b/src/workers/pdf-worker.ts
+@@ -4,6 +4,7 @@ import {
+   concatTransformationMatrix,
+ } from "pdf-lib";
+ 
++import { cutPlacement, closeClip } from "../utils/cut-pdf";
+ import { renderPdfOp } from "./pdf-render";
+ import { buildCardRenderOps } from "./pdf-spec";
+ import type { CardData, InitData } from "./pdf-types";
+@@ -126,12 +127,24 @@ async function renderCard(cardData: CardData): Promise<void> {
+   const pages = pdfDoc.getPages();
+   const page = pages[pages.length - 1];
+ 
+-  const ops = buildCardRenderOps(cardData, currentInit);
++  const cut = cardData.cut;
++  const ops = cut
++    ? buildCardRenderOps(
++        { ...cardData, ...cutPlacement(page, cut.plan, cut.index) },
++        {
++          ...currentInit,
++          unit: "mm",
++          pageWidth: cut.plan.p.w,
++          pageHeight: cut.plan.p.h,
++        },
++      )
++    : buildCardRenderOps(cardData, currentInit);
+ 
+   for (const op of ops) {
+     await renderPdfOp(pdfDoc, page, op);
+   }
+ 
++  if (cut) closeClip(page);
+   // Report progress (same protocol as before)
+   self.postMessage({
+     type: "cardProcessed",
 diff --git a/vite.config.ts b/vite.config.ts
 index e635594..17d236e 100644
 --- a/vite.config.ts
