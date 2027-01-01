@@ -48,6 +48,7 @@ type commander struct {
 	Colors   []string
 }
 type deckResult struct {
+	Sideboard, Maybeboard []printing  `json:",omitempty"`
 	Commanders            []commander `json:",omitempty"`
 	Title                 string
 	Cards                 []printing
@@ -79,6 +80,19 @@ entries:
 		for _, category := range c.Categories {
 			if excluded[strings.ToLower(strings.TrimSpace(category))] {
 				out.Excluded += c.Quantity
+				if out.Excluded > 5000 {
+					return out, errors.New("Too many optional cards")
+				}
+				if printID.MatchString(c.Card.UID) {
+					mode := strings.ToLower(strings.TrimSpace(c.Modifier))
+					item := printing{c.ID, strings.ToLower(c.Card.UID), c.Card.OracleCard.Name, c.Quantity, mode != "nonfoil" && mode != "non-foil" && (strings.Contains(mode, "foil") || mode == "etched")}
+					switch strings.ToLower(strings.TrimSpace(category)) {
+					case "sideboard":
+						out.Sideboard = append(out.Sideboard, item)
+					case "maybeboard", "considering":
+						out.Maybeboard = append(out.Maybeboard, item)
+					}
+				}
 				continue entries
 			}
 		}
@@ -117,7 +131,7 @@ func archidekt(w http.ResponseWriter, r *http.Request) {
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://archidekt.com/api/decks/"+id+"/", nil)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "PrintMyProxy-Foil/5.1.2 (+https://github.com/shane1762/PrintMyProxy-Foil)")
+	req.Header.Set("User-Agent", "PrintMyProxy-Foil/5.2 (+https://github.com/shane1762/PrintMyProxy-Foil)")
 	var s session
 	if authorizedApp(r) {
 		s = currentSession()

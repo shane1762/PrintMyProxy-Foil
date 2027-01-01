@@ -50,3 +50,15 @@ func TestDeckRoute(t *testing.T) {
 		}
 	}
 }
+func TestOptionalBoards52(t *testing.T) {
+	var d archDeck
+	for i, board := range []string{"Commander", "Sideboard", "Maybeboard", "Draw"} {
+		item := archEntry{Categories: []string{board}, Quantity: i + 1, Modifier: "Normal"}
+		item.Card.UID = "9002443d-a296-4f68-8a94-991165e6ea38"
+		d.Cards = append(d.Cards, item)
+	}
+	out, e := d.importable()
+	if e != nil || len(out.Cards) != 2 || len(out.Commanders) != 1 || len(out.Sideboard) != 1 || len(out.Maybeboard) != 1 || out.Excluded != 5 || out.Sideboard[0].Quantity != 2 {
+		t.Fatal(out, e)
+	}
+}

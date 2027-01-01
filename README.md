@@ -1,10 +1,25 @@
-# Print My Proxy · Foil Edition 5.1.2
+# Print My Proxy · Foil Edition 5.2
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Foil Edition 5.2 · Prepare Deck
+
+Open Home → Prepare deck or Production → Prepare deck. Choose your current project, a saved deck or an Archidekt link. Pick Quick Test for a sample or choose Standard Deck, Premium Deck, Foil Deck, Deck Upgrade, Complete Package or Custom. Preparing a deck stops for review before printing.
+
+- Review Archidekt changes individually, accept both sides of a suggested swap or choose additions and removals separately. Check optional boards separately, export a checklist and revisit saved revisions.
+- Choose a resolution target, review cached art and search Scryfall and MPCFill for replacements. Locked and custom images stay protected. Provider availability and image quality vary. Retry missing sources when connected.
+- Choose a theme or frame style and refine set and artist preferences by card role. Compare candidates and review outliers before applying changes.
+- Review the generated PDF with zoom, rulers, trim guides and back alignment. Select a card to compare, replace, remove or change its cut marks, then regenerate the proof. Shared lines can remain for adjacent cards. Print what you see opens a separate confirmation.
+- Use Paper Lab to keep printer, paper and finish settings together and restore previous settings. Check the Windows driver for unsupported options, especially on holographic and custom stock.
+- Check physical copies before printing. Track condition, location and deck assignments in Library → Physical collection. Review available spares before committing to a print batch.
+- Compare regular and foil color estimates with an optional scan and save corrections per profile. Check one physical sample at 100% scale before a full run. Screen color, physical zoom, guides and costs are estimates.
+- Review grouped sheets, select partial runs and save jobs. Complete Package includes companion jobs for tokens when available, a deck box, dividers and references.
+
+Artwork work runs in the background with progress, cancellation and working-copy recovery. The workspace remembers the last view and limits offscreen thumbnail rendering. Review cache limits in Settings. Keep a backup before updating.
 
 ## Foil Edition 5.1.2 · Sheet grouping in Organize
 
@@ -407,7 +422,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 5.1.2 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 5.2 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 

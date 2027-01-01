@@ -8,7 +8,7 @@ const SHA256=createHash('sha256').update(readFileSync('out/PrintMyProxy-Foil.exe
 const payload=Buffer.from('PMP-Foil-win64/'+Build+'/'+SHA256)
 const signature=sign(null,payload,key)
 if (!verify(null,payload,{key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(pub,'base64')]),format:'der',type:'spki'},signature)) throw Error('Wrong update key')
-const Version='5.1.2'
+const Version='5.2'
 const Upstream=process.env.UPSTREAM_VERSION
 if(!/^v\d+\.\d+\.\d+$/.test(Upstream)) throw Error('Missing upstream version')
 const Notes=readFileSync('RELEASE.md','utf8').trim()
