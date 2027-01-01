@@ -1,10 +1,11 @@
-## Foil Edition 4.1 · Print quality
+## Foil Edition 4.2 · Scanner calibration
 
-In Print Studio open Calibration → Quality and select a paper. Choose Auto optimize or turn on individual controls. Save and apply keeps your choice with this paper. Ctrl+P also has a per-paper switch under Quality & paper inventory.
+Open Print Studio → Calibration and choose the paper profile.
 
-- Adaptive color gently opens dark midtones and brings out muted colors. Edge sharpening targets fine detail and the black adjustment deepens dark neutrals. Processing affects printed fronts and leaves saved artwork unchanged.
-- Review each front’s estimated score out of 100, source resolution and warnings. Scores use detail, usable resolution and clipped tones. An intentional solid background can score lower.
-- Compare the source with optimized output and an approximate paper simulation. Check a physical proof before printing a deck. The simulation is illustrative and does not replace an ICC profile.
-- Enable higher-resolution artwork lookup separately. For supported Scryfall JPEGs the app tries the same printing and face as a PNG. For low-resolution MPCFill fronts it checks up to two higher-DPI candidates with the same name and compares their pixels. Visual matches can be imperfect. Review Preview sheets. Local and locked artwork are excluded from replacement.
-- Save a nine-sample PDF, print it at actual size, and pick the best letter on the Quality tab. Keep the Epson driver settings consistent.
-- Finishing supports the Swingline ClassicCut Lite 12-inch and Hello Hobby 13-inch trimmers.
+- In Finishing, save the new target and print it at 100% on both sides with long-edge flip. Scan each side upright at 300 dpi in color. Choose Scan front or Scan back with Windows, or import PNG or JPEG. Use a dark backing around the page for automatic cropping. If the scanner cannot see the edges, crop to the page manually.
+- Review alignment, suspected horizontal banding and weak color warnings. These are visual checks, not a nozzle diagnosis. Check the printer before calibrating a poor print.
+- Choose measured RGB curves for fine correction from seven grays or use the simpler six-patch estimate. Test one sheet. Scanner exposure and color corrections can affect results.
+- In Scan comparison, choose a loaded front and scan the matching printed card upright on white. Add a scan of an authentic copy of the same artwork for a physical reference. The app compares brightness, contrast and channel averages, and offers a conservative paper adjustment. Verify cropping and artwork before applying.
+- Save and apply commits the draft. Finishing keeps up to ten prior calibration states per profile on this PC. Quick Print suggests a new proof after 90 days or a change to recorded paper or driver settings.
+
+Direct acquisition uses Windows Image Acquisition. Select a WIA-compatible scanner in the Windows dialog. Scans are processed locally. Calibration history stores settings only.

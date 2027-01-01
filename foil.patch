@@ -2494,10 +2494,10 @@ index 0000000..81e4fa8
 +}
 diff --git a/src/components/Header/Finishing.tsx b/src/components/Header/Finishing.tsx
 new file mode 100644
-index 0000000..ed8d875
+index 0000000..1db4834
 --- /dev/null
 +++ b/src/components/Header/Finishing.tsx
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,421 @@
 +import { Button, Stack, Text, HStack } from "@chakra-ui/react";
 +import { useState } from "react";
 +
@@ -2508,10 +2508,11 @@ index 0000000..ed8d875
 +  standardWindow,
 +  trimmer,
 +  validWindow,
-+  type Scan,
 +} from "@/utils/finishing";
 +import { useProfiles, type Profile } from "@/utils/print-profile";
++import { acquire, reminder, restore, revise } from "@/utils/scanner";
 +
++type Scan = Awaited<ReturnType<typeof scanFile>>;
 +export function Finishing({
 +  p,
 +  change,
@@ -2568,29 +2569,58 @@ index 0000000..ed8d875
 +        Save calibration PDF
 +      </Button>
 +      <Text fontSize="sm">
-+        Scan each face upright at 300 dpi in color. Crop to all four paper
++        Scan each face upright at 300 dpi in color. For automatic cropping,
++        place a dark backing behind the page. Otherwise crop to all four paper
 +        edges. Turn off automatic color and skew corrections. Scans stay on this
 +        computer.
 +      </Text>
 +      {["Front", "Back"].map((label, i) => (
-+        <label key={label}>
-+          {label} scan · PNG or JPEG
-+          <input
-+            type="file"
-+            aria-label={label + " scan"}
++        <Stack key={label}>
++          <Button
++            variant="outline"
 +            disabled={working}
-+            accept="image/png,image/jpeg"
-+            onChange={(e) => {
-+              const file = e.target.files?.[0];
-+              if (!file) return;
-+              e.target.value = "";
-+              const update = i ? setBack : setFront;
-+              update(undefined);
-+              void action(async () => update(await scanFile(file, page, !!i)));
-+            }}
-+          />
-+          {(i ? back : front) && <strong> Ready</strong>}
-+        </label>
++            onClick={() =>
++              void action(async () => {
++                const update = i ? setBack : setFront;
++                const file = await acquire();
++                update(undefined);
++                update(await scanFile(file, page, !!i));
++              })
++            }
++          >
++            Scan {label.toLowerCase()} with Windows
++          </Button>
++          <label>
++            {label} scan · PNG or JPEG
++            <input
++              type="file"
++              aria-label={label + " scan"}
++              disabled={working}
++              accept="image/png,image/jpeg"
++              onChange={(e) => {
++                const file = e.target.files?.[0];
++                if (!file) return;
++                e.target.value = "";
++                const update = i ? setBack : setFront;
++                update(undefined);
++                void action(async () =>
++                  update(await scanFile(file, page, !!i)),
++                );
++              }}
++            />
++            {(i ? back : front) && (
++              <strong>
++                {" "}
++                Ready {(i ? back : front)?.cropped ? "· Auto-cropped" : ""}
++              </strong>
++            )}
++          </label>
++          {(i ? back : front)?.warnings.map((msg) => (
++            <Text key={msg} color="orange.fg">
++              {msg}
++            </Text>
++          ))}
++        </Stack>
 +      ))}
 +      {!!compatible.length && (
 +        <label>
@@ -2644,7 +2674,9 @@ index 0000000..ed8d875
 +          </Text>
 +          <Button
 +            onClick={() => {
-+              change({ page: { ...page, ...fix }, registered: true });
++              change(
++                revise(p, { page: { ...page, ...fix }, registered: true }),
++              );
 +              say(
 +                "Both faces centered in the draft. Print one duplex proof after saving.",
 +              );
@@ -2666,7 +2698,7 @@ index 0000000..ed8d875
 +            onClick={() =>
 +              void action(() => {
 +                const t = paperColor(front.colors, p.tone);
-+                change({ tone: t });
++                change(revise(p, { tone: t, curves: undefined }));
 +                say(
 +                  "Draft · Brightness " +
 +                    t.brightness +
@@ -2683,6 +2715,66 @@ index 0000000..ed8d875
 +            Match this paper from front scan
 +          </Button>
 +        </>
++      )}
++      {front?.curves && (
++        <Button
++          onClick={() => {
++            change(
++              revise(p, {
++                curves: front.curves,
++                tone: {
++                  ...p.tone,
++                  brightness: 0,
++                  contrast: 0,
++                  warmth: 0,
++                  gamma: 0,
++                  blackPoint: 0,
++                },
++              }),
++            );
++            say(
++              "RGB curves drafted. Base brightness, contrast, warmth, gamma and black point reset to avoid double correction.",
++            );
++          }}
++        >
++          Use measured RGB curves
++        </Button>
++      )}
++      <Text fontSize="sm">
++        The six-patch match and seven-step curves are alternatives. Curves reset
++        base brightness, contrast, warmth, gamma and black point. Save and apply
++        to keep changes.
++      </Text>
++      {p.curves && (
++        <Button
++          variant="outline"
++          onClick={() => change(revise(p, { curves: undefined }))}
++        >
++          Remove RGB curves
++        </Button>
++      )}
++      {reminder(p) && <Text color="orange.fg">{reminder(p)}</Text>}
++      {!!p.history?.length && (
++        <details>
++          <summary>Calibration history ({p.history.length})</summary>
++          <Text fontSize="sm">
++            Restore the settings from before a change. Review the draft, then
++            Save and apply. History stays on this PC.
++          </Text>
++          {p.history.map((h, i) => (
++            <Button
++              key={i}
++              size="sm"
++              variant="outline"
++              onClick={() => {
++                change(restore(p, i));
++                say("Previous calibration restored in draft.");
++              }}
++            >
++              Restore before {new Date(h.at).toLocaleString()} · {i + 1}
++            </Button>
++          ))}
++        </details>
 +      )}
 +      <Text fontWeight="bold">Cutting guides</Text>
 +      <select
@@ -5141,10 +5233,10 @@ index 0000000..b095256
 +}
 diff --git a/src/components/Header/Printer.tsx b/src/components/Header/Printer.tsx
 new file mode 100644
-index 0000000..224f88f
+index 0000000..656acb8
 --- /dev/null
 +++ b/src/components/Header/Printer.tsx
-@@ -0,0 +1,852 @@
+@@ -0,0 +1,857 @@
 +import {
 +  Button,
 +  Stack,
@@ -5168,6 +5260,7 @@ index 0000000..224f88f
 +
 +import { Finishing } from "@/components/Header/Finishing";
 +import { Quality } from "@/components/Header/Quality";
++import { ScanCompare } from "@/components/Header/ScanCompare";
 +
 +import { ImagesContext } from "@/context/ImagesContext";
 +import {
@@ -5471,6 +5564,7 @@ index 0000000..224f88f
 +              "Adjustments",
 +              "Calibration",
 +              "Finishing",
++              "Scan comparison",
 +              "Layout",
 +              "Driver",
 +            ].map((t) => (
@@ -5713,6 +5807,9 @@ index 0000000..224f88f
 +            )}
 +            {tab === "Quality" && (
 +              <Quality key={paper} p={p} paper={paper} change={change} />
++            )}
++            {tab === "Scan comparison" && (
++              <ScanCompare key={paper} p={p} change={change} />
 +            )}
 +            {tab === "Finishing" && (
 +              <Finishing
@@ -5999,10 +6096,10 @@ index 0000000..224f88f
 +}
 diff --git a/src/components/Header/Quality.tsx b/src/components/Header/Quality.tsx
 new file mode 100644
-index 0000000..096d0a3
+index 0000000..de79627
 --- /dev/null
 +++ b/src/components/Header/Quality.tsx
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,309 @@
 +import { Button, HStack, Stack, Text } from "@chakra-ui/react";
 +import { useQueryClient } from "@tanstack/react-query";
 +import { useEffect, useState, useRef, useContext } from "react";
@@ -6013,6 +6110,7 @@ index 0000000..096d0a3
 +import { calibrationPdf, renderTone, sample } from "@/utils/calibration";
 +import { getImageName } from "@/utils/change-print-queue";
 +import { artworkKey, type Profile } from "@/utils/print-profile";
++import { applyCurves } from "@/utils/scanner";
 +import {
 +  automatic,
 +  off,
@@ -6151,6 +6249,7 @@ index 0000000..096d0a3
 +    const frame = requestAnimationFrame(() => {
 +      const optimized = renderTone(source, tone);
 +      smartCanvas(optimized.getContext("2d")!, options, paper);
++      applyCurves(optimized.getContext("2d")!, p.curves);
 +      const sim = document.createElement("canvas");
 +      sim.width = source.width;
 +      sim.height = source.height;
@@ -6160,7 +6259,7 @@ index 0000000..096d0a3
 +      display([source, optimized, sim]);
 +    });
 +    return () => cancelAnimationFrame(frame);
-+  }, [source, tone, options, paper]);
++  }, [source, tone, options, paper, p.curves]);
 +  const active = card && reports[card.id];
 +  return (
 +    <Stack gap="3">
@@ -7000,6 +7099,279 @@ index 0000000..663d192
 +        </DialogContent>
 +      </DialogRoot>
 +    </>
++  );
++}
+diff --git a/src/components/Header/ScanCompare.tsx b/src/components/Header/ScanCompare.tsx
+new file mode 100644
+index 0000000..454dc27
+--- /dev/null
++++ b/src/components/Header/ScanCompare.tsx
+@@ -0,0 +1,267 @@
++import { Button, HStack, Text, Stack } from "@chakra-ui/react";
++import { useQueryClient } from "@tanstack/react-query";
++import { useState, useContext, useEffect, useRef } from "react";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { useSettingsStore } from "@/store/settingsStore";
++import { loadFace } from "@/utils/art-upgrade";
++import { sample } from "@/utils/calibration";
++import { getImageName } from "@/utils/change-print-queue";
++import type { Profile } from "@/utils/print-profile";
++import { acquire, compare, edges, revise } from "@/utils/scanner";
++
++function tile(image: HTMLCanvasElement) {
++  const c = document.createElement("canvas");
++  c.width = 189;
++  c.height = 264;
++  const ctx = c.getContext("2d")!;
++  ctx.imageSmoothingQuality = "high";
++  ctx.drawImage(image, 0, 0, c.width, c.height);
++  return {
++    pixels: ctx.getImageData(0, 0, c.width, c.height).data,
++    url: c.toDataURL(),
++  };
++}
++async function scanned(file: File) {
++  const b = await createImageBitmap(file);
++  try {
++    const c = document.createElement("canvas"),
++      scale = Math.min(1, 2500 / Math.max(b.width, b.height));
++    c.width = Math.round(b.width * scale);
++    c.height = Math.round(b.height * scale);
++    const ctx = c.getContext("2d")!;
++    ctx.drawImage(b, 0, 0, c.width, c.height);
++    const crop = edges(ctx.getImageData(0, 0, c.width, c.height), true);
++    const box =
++      Math.abs(crop.width / crop.height - 63 / 88) < 0.04
++        ? crop
++        : { x: 0, y: 0, width: c.width, height: c.height };
++    if (Math.abs(box.width / box.height - 63 / 88) > 0.04 || box.width < 175)
++      throw Error("Crop tightly to one upright standard card and retry.");
++    const out = document.createElement("canvas");
++    out.width = box.width;
++    out.height = box.height;
++    out
++      .getContext("2d")!
++      .drawImage(
++        c,
++        box.x,
++        box.y,
++        box.width,
++        box.height,
++        0,
++        0,
++        box.width,
++        box.height,
++      );
++    return tile(out);
++  } finally {
++    b.close();
++  }
++}
++type Tile = ReturnType<typeof tile>;
++export function ScanCompare({
++  p,
++  change,
++}: {
++  p: Profile;
++  change: (patch: Partial<Profile>) => void;
++}) {
++  const { sortedSlots } = useContext(ImagesContext);
++  const client = useQueryClient(),
++    [choice, choose] = useState("");
++  const card = sortedSlots.find((s) => s.id === choice)?.front;
++  const [digital, show] = useState<Tile>(),
++    [proxy, print] = useState<Tile>(),
++    [real, reference] = useState<Tile>();
++  const [note, say] = useState(""),
++    [busy, wait] = useState(false);
++  const generation = useRef(0);
++  useEffect(
++    () => () => {
++      generation.current++;
++    },
++    [],
++  );
++  async function load(
++    file: File | undefined,
++    update: (v: Tile | undefined) => void,
++  ) {
++    const id = ++generation.current;
++    wait(true);
++    say("");
++    update(undefined);
++    try {
++      const result = await scanned(file ?? (await acquire()));
++      if (id === generation.current) update(result);
++    } catch (e) {
++      say(e instanceof Error ? e.message : "Could not open scan.");
++    } finally {
++      wait(false);
++    }
++  }
++  async function select(id: string) {
++    choose(id);
++    print(undefined);
++    reference(undefined);
++    show(undefined);
++    say("");
++    const face = sortedSlots.find((s) => s.id === id)?.front;
++    if (!face) return;
++    wait(true);
++    try {
++      const data = await loadFace(client, face, {
++        ...useSettingsStore.getState().settings,
++        ...p.page,
++      });
++      const b = await createImageBitmap(data.data);
++      try {
++        show(tile(sample(b, p)));
++      } finally {
++        b.close();
++      }
++    } catch {
++      say("Could not load the digital front.");
++    } finally {
++      wait(false);
++    }
++  }
++  const diff =
++    proxy && (real ?? digital)
++      ? compare((real ?? digital)!.pixels, proxy.pixels)
++      : undefined;
++  return (
++    <Stack gap="3">
++      <Text fontWeight="bold">Compare a printed proxy</Text>
++      <Text fontSize="sm">
++        Select the original front. Scan one upright card on a plain white
++        background or import a tightly cropped scan. Use the same artwork and
++        scan settings for a physical reference.
++      </Text>
++      <select
++        aria-label="Digital original"
++        disabled={busy}
++        value={choice}
++        onChange={(e) => void select(e.target.value)}
++      >
++        <option value="">Choose a loaded card</option>
++        {sortedSlots.map(
++          (s) =>
++            s.front && (
++              <option key={s.id} value={s.id}>
++                {s.source?.name ?? getImageName(s.front)}
++              </option>
++            ),
++        )}
++      </select>
++      {["Printed proxy", "Authentic card"].map((name, i) => {
++        const update = i ? reference : print;
++        return (
++          <HStack key={name} wrap="wrap">
++            <Button
++              size="sm"
++              variant="outline"
++              disabled={busy}
++              onClick={() => void load(undefined, update)}
++            >
++              Scan {name.toLowerCase()}
++            </Button>
++            <input
++              aria-label={name + " image"}
++              type="file"
++              accept="image/jpeg,image/png"
++              disabled={busy}
++              onChange={(e) => {
++                const f = e.target.files?.[0];
++                e.target.value = "";
++                if (f) void load(f, update);
++              }}
++            />
++            {i === 1 && real && (
++              <Button
++                size="xs"
++                disabled={busy}
++                onClick={() => reference(undefined)}
++              >
++                Clear reference
++              </Button>
++            )}
++          </HStack>
++        );
++      })}
++      {busy && <Text>Waiting for image…</Text>}
++      <HStack>
++        {[digital, proxy, real].map(
++          (t, i) =>
++            t && (
++              <div key={i}>
++                {["Original", "Proxy", "Authentic"][i]}
++                <img
++                  width={162}
++                  alt={["Original", "Proxy", "Authentic"][i]}
++                  src={t.url}
++                />
++              </div>
++            ),
++        )}
++      </HStack>
++      {proxy && digital && (
++        <Text>
++          Mean pixel difference from original ·{" "}
++          {compare(digital.pixels, proxy.pixels).error} / 255
++        </Text>
++      )}
++      {diff && (
++        <>
++          <Text>
++            Proxy minus {real ? "authentic card" : "digital original"} ·
++            Brightness {diff.light} · Contrast {diff.contrast} · RGB{" "}
++            {diff.rgb.join(" / ")}
++          </Text>
++          <Text fontSize="sm">
++            Positive values mean brighter or stronger. Differences include
++            scanner lighting, artwork and crop. Review the images before
++            applying.
++          </Text>
++          {diff.error > 55 ? (
++            <Text>Large mismatch. Check artwork and crop before tuning.</Text>
++          ) : (
++            <Button
++              disabled={busy}
++              onClick={() => {
++                const nudge = (v: number, d: number) =>
++                  Math.max(
++                    -50,
++                    Math.min(50, v + Math.round(Math.max(-8, Math.min(8, d)))),
++                  );
++                const t = p.tone;
++                change(
++                  revise(p, {
++                    tone: {
++                      ...t,
++                      brightness: nudge(t.brightness, -diff.light / 5),
++                      contrast: nudge(t.contrast, -diff.contrast * 0.6),
++                      warmth: nudge(t.warmth, (diff.rgb[2] - diff.rgb[0]) / 3),
++                    },
++                  }),
++                );
++                print(undefined);
++                say(
++                  "Paper adjustment drafted. Save and apply, then check another proof.",
++                );
++              }}
++            >
++              Adjust paper toward {real ? "authentic card" : "original"}
++            </Button>
++          )}
++        </>
++      )}
++      {!card && !real && (
++        <Text fontSize="xs">
++          You can also compare two physical scans without loading a deck.
++        </Text>
++      )}
++      <Text role="status">{note}</Text>
++    </Stack>
 +  );
 +}
 diff --git a/src/components/Header/Studio.tsx b/src/components/Header/Studio.tsx
@@ -7900,7 +8272,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..2966066 100644
+index 5484f0b..32ee4e0 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -7942,7 +8314,7 @@ index 5484f0b..2966066 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 4.1 · Updates"}
++            : "Foil 4.2 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -9094,10 +9466,10 @@ index 0000000..80694db
 +}
 diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
 new file mode 100644
-index 0000000..f4eb94f
+index 0000000..cb438ae
 --- /dev/null
 +++ b/src/components/Preflight.tsx
-@@ -0,0 +1,1057 @@
+@@ -0,0 +1,1059 @@
 +import {
 +  Button,
 +  Stack,
@@ -9171,6 +9543,7 @@ index 0000000..f4eb94f
 +  selectedPaper,
 +} from "@/utils/print-profile";
 +import type { QueueJob } from "@/utils/print-queue";
++import { applyCurves } from "@/utils/scanner";
 +import { smartCanvas } from "@/utils/smart-quality";
 +
 +import { showPrintProof } from "./PrintProof";
@@ -9319,6 +9692,7 @@ index 0000000..f4eb94f
 +          const stock = selectedPaper(!!p.isFoil);
 +          if (stock && item.face === "front")
 +            smartCanvas(paint, stock.profile.smart, stock.paper);
++          if (item.face === "front") applyCurves(paint, stock?.profile.curves);
 +          ctx.drawImage(tile, -iw / 2, -ih / 2, iw, ih);
 +          const film =
 +            p.isFoil && item.face === "front"
@@ -11353,10 +11727,10 @@ index d24ae9a..e24307a 100644
          setTotalProgressAmount(100);
 diff --git a/src/components/QuickPrint.tsx b/src/components/QuickPrint.tsx
 new file mode 100644
-index 0000000..79078ec
+index 0000000..c7c6860
 --- /dev/null
 +++ b/src/components/QuickPrint.tsx
-@@ -0,0 +1,879 @@
+@@ -0,0 +1,885 @@
 +import { Button, Stack, Text, HStack, Box } from "@chakra-ui/react";
 +import { useContext, useEffect, useState, useRef } from "react";
 +
@@ -11398,6 +11772,7 @@ index 0000000..79078ec
 +  batchPages,
 +  supply,
 +} from "@/utils/quick-print";
++import { reminder } from "@/utils/scanner";
 +import { automatic, off } from "@/utils/smart-quality";
 +
 +import { SheetProof } from "./SheetProof";
@@ -11840,6 +12215,11 @@ index 0000000..79078ec
 +                {stock.options.media} ·{" "}
 +                {capture ? "Saved settings" : "Automatic settings"}
 +              </Text>
++              {reminder(profile) && (
++                <Text color="orange.fg" fontSize="sm">
++                  {reminder(profile)}
++                </Text>
++              )}
 +              {mixed && !foilBatch && (
 +                <Text fontSize="sm">
 +                  {remaining.length
@@ -12661,7 +13041,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..74b4cdd
+index 0000000..de5e9c8
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -13107,7 +13487,7 @@ index 0000000..74b4cdd
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 4.1</small>
++            Print My Proxy<small>FOIL EDITION 4.2</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -13221,7 +13601,7 @@ index 0000000..74b4cdd
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 4.1</b>
++                      <b>Foil Edition 4.2</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -14806,10 +15186,10 @@ index 0000000..41cd498
 +  return { paste, submit, busy, cancel };
 +}
 diff --git a/src/hooks/useGeneratePdf.ts b/src/hooks/useGeneratePdf.ts
-index 101ddfe..d768d2e 100644
+index 101ddfe..0a0bb91 100644
 --- a/src/hooks/useGeneratePdf.ts
 +++ b/src/hooks/useGeneratePdf.ts
-@@ -18,15 +18,28 @@ import {
+@@ -18,15 +18,29 @@ import {
  } from "@/queries/images";
  import { selectActiveBasePdf, useSettingsStore } from "@/store/settingsStore";
  import { APP_OUTDATED_MESSAGE, checkAppVersion } from "@/utils/app-outdated";
@@ -14834,11 +15214,12 @@ index 101ddfe..d768d2e 100644
 +} from "@/utils/print-profile";
  import { progressEvents } from "@/utils/progress-events";
 +import { improve } from "@/utils/quick-print";
++import { applyCurves } from "@/utils/scanner";
 +import { smartCanvas } from "@/utils/smart-quality";
  import PdfWorker from "@/workers/pdf-worker?worker";
  
  import { useCardPositionMeta } from "./useCardClassNames";
-@@ -105,19 +118,34 @@ const decodeImage = (src: string) =>
+@@ -105,19 +119,34 @@ const decodeImage = (src: string) =>
  
  export const useGeneratePdf = (
    contentRef: React.RefObject<HTMLElement | null>,
@@ -14876,7 +15257,7 @@ index 101ddfe..d768d2e 100644
        const liveWorkers = new Set<Worker>();
        // Whether any worker in this export has loaded its script, which
        // proves the worker script loads here (see `workerStartError`).
-@@ -160,6 +188,17 @@ export const useGeneratePdf = (
+@@ -160,6 +189,17 @@ export const useGeneratePdf = (
        };
  
        // read settings
@@ -14894,7 +15275,7 @@ index 101ddfe..d768d2e 100644
        const pageHeight = Number(settings.pageHeight);
        const pageWidth = Number(settings.pageWidth);
        const guideBorderWidth = Number(settings.guidesThickness);
-@@ -170,7 +209,7 @@ export const useGeneratePdf = (
+@@ -170,7 +210,7 @@ export const useGeneratePdf = (
        const guidesThickness = guideBorderWidth;
        const guidesAtBleedEdge = settings.guidesAtBleedEdge;
        const guideLength = Number(settings.guideLength);
@@ -14903,7 +15284,7 @@ index 101ddfe..d768d2e 100644
        const extendedGuidesOnly = settings.extendedGuidesOnly;
        const backPagesShowGuides = settings.backPagesShowGuides;
        const cardHeight = Number(settings.cardHeight);
-@@ -262,6 +301,10 @@ export const useGeneratePdf = (
+@@ -262,6 +302,10 @@ export const useGeneratePdf = (
  
        const loadImageData = async (image: ImageType) => {
          const queryKey = getQueryKeyForImage(image);
@@ -14914,7 +15295,7 @@ index 101ddfe..d768d2e 100644
          return (
            queryClient.getQueryData<ImageQueryData>(queryKey) ??
            // Not loaded yet, or its download failed earlier: try once more.
-@@ -270,10 +313,18 @@ export const useGeneratePdf = (
+@@ -270,10 +314,18 @@ export const useGeneratePdf = (
        };
  
        const processCard = async ({
@@ -14933,7 +15314,7 @@ index 101ddfe..d768d2e 100644
          image: PossiblyEmptyImage;
          relativeIndex: number;
          effectiveBleedEdgeWidth: number;
-@@ -303,6 +354,14 @@ export const useGeneratePdf = (
+@@ -303,6 +355,14 @@ export const useGeneratePdf = (
          if (typedImage) {
            try {
              downloadableImageData = await loadImageData(typedImage);
@@ -14948,7 +15329,7 @@ index 101ddfe..d768d2e 100644
            } catch (error) {
              // A local image is made from its file, so one that won't load
              // is a file the browser can't read or decode: say which card.
-@@ -387,7 +446,11 @@ export const useGeneratePdf = (
+@@ -387,7 +447,11 @@ export const useGeneratePdf = (
  
              console.debug("cardDpi", cardDpi);
              // Calculate scale factor based on DPI limit
@@ -14961,7 +15342,7 @@ index 101ddfe..d768d2e 100644
  
              // Apply scaling to target dimensions
              const targetWidth = Math.round(sourceWidth * dpiScale);
-@@ -407,6 +470,7 @@ export const useGeneratePdf = (
+@@ -407,6 +471,7 @@ export const useGeneratePdf = (
                cropCanvas.width = targetWidth;
                cropCanvas.height = targetHeight;
  
@@ -14969,7 +15350,7 @@ index 101ddfe..d768d2e 100644
                cropCtx.drawImage(
                  tempImg,
                  sourceX,
-@@ -420,6 +484,25 @@ export const useGeneratePdf = (
+@@ -420,6 +485,26 @@ export const useGeneratePdf = (
                );
  
                try {
@@ -14984,6 +15365,7 @@ index 101ddfe..d768d2e 100644
 +                );
 +                if (frontId && stock)
 +                  smartCanvas(cropCtx, stock.profile.smart, stock.paper);
++                if (frontId) applyCurves(cropCtx, stock?.profile.curves);
 +                if (film)
 +                  liftArt(
 +                    cropCtx,
@@ -14995,7 +15377,7 @@ index 101ddfe..d768d2e 100644
                  imageBytes = await encodeCanvas(
                    cropCanvas,
                    mimeType,
-@@ -506,6 +589,16 @@ export const useGeneratePdf = (
+@@ -506,6 +591,16 @@ export const useGeneratePdf = (
          });
  
          processCard({
@@ -15012,7 +15394,7 @@ index 101ddfe..d768d2e 100644
            image,
            relativeIndex,
            effectiveBleedEdgeWidth,
-@@ -572,7 +665,7 @@ export const useGeneratePdf = (
+@@ -572,7 +667,7 @@ export const useGeneratePdf = (
          progressEvents.emit("progress", {
            progress: null,
            totalProgressAmount,
@@ -15021,7 +15403,7 @@ index 101ddfe..d768d2e 100644
          });
  
          const manifest = buildPdfManifest({
-@@ -592,7 +685,7 @@ export const useGeneratePdf = (
+@@ -592,7 +687,7 @@ export const useGeneratePdf = (
                progressEvents.emit("progress", {
                  progress: written,
                  totalProgressAmount: total,
@@ -15030,7 +15412,7 @@ index 101ddfe..d768d2e 100644
                });
              },
            });
-@@ -606,6 +699,29 @@ export const useGeneratePdf = (
+@@ -606,6 +701,29 @@ export const useGeneratePdf = (
            settled = true;
            finish();
            resolve();
@@ -15060,7 +15442,7 @@ index 101ddfe..d768d2e 100644
          } catch (error) {
            console.error("Error merging PDFs", error);
            fail(error);
-@@ -819,9 +935,23 @@ export const useGeneratePdf = (
+@@ -819,9 +937,23 @@ export const useGeneratePdf = (
  
          // start the worker
          const basePdfPageIndex = basePdfBytes
@@ -15085,7 +15467,7 @@ index 101ddfe..d768d2e 100644
          const pageType = pages[workerIndex - 1]?.pageType;
          const isBack = pageType === "back";
          const pageTransformData = {
-@@ -862,7 +992,15 @@ export const useGeneratePdf = (
+@@ -862,7 +994,15 @@ export const useGeneratePdf = (
        try {
          // Still in the click: on the web this opens the save picker, which
          // the browser only allows while the click counts as user activation.
@@ -15102,7 +15484,7 @@ index 101ddfe..d768d2e 100644
          sink = pdfSink;
          void pdfSink.opened?.then((opened) => {
            if (!opened) stop();
-@@ -875,17 +1013,17 @@ export const useGeneratePdf = (
+@@ -875,17 +1015,17 @@ export const useGeneratePdf = (
        }
      });
  
@@ -17233,10 +17615,12 @@ index 0000000..ce149e9
 +}
 diff --git a/src/utils/calibration.ts b/src/utils/calibration.ts
 new file mode 100644
-index 0000000..0bd8c62
+index 0000000..5c232cf
 --- /dev/null
 +++ b/src/utils/calibration.ts
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,224 @@
++import { applyCurves } from "@/utils/scanner";
++
 +import { downloadBlob } from "./download-blob";
 +import { coveringWidthMm } from "./print-margin";
 +import {
@@ -17398,6 +17782,7 @@ index 0000000..0bd8c62
 +        { ...(profile.smart ?? automatic), color: true, variant: i },
 +        paper,
 +      );
++    applyCurves(canvas.getContext("2d")!, profile.curves);
 +    const png = await pdf.embedPng(canvas.toDataURL("image/png"));
 +    canvas.width = 0;
 +    const x = 9 * mm + cw * (i % 3),
@@ -17752,10 +18137,10 @@ index 0000000..f794da2
 +}
 diff --git a/src/utils/finish-files.ts b/src/utils/finish-files.ts
 new file mode 100644
-index 0000000..735cd7a
+index 0000000..e67a56f
 --- /dev/null
 +++ b/src/utils/finish-files.ts
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,132 @@
 +import { downloadBlob } from "./download-blob";
 +import {
 +  dimensions,
@@ -17766,6 +18151,7 @@ index 0000000..735cd7a
 +  type WindowBox,
 +} from "./finishing";
 +import type { Profile } from "./print-profile";
++import { ramp, diagnostics, edges } from "./scanner";
 +
 +export async function target(page: Profile["page"], box?: WindowBox) {
 +  const { PDFDocument, rgb } = await import("pdf-lib");
@@ -17837,6 +18223,16 @@ index 0000000..735cd7a
 +          color: rgb(r / 255, g / 255, b / 255),
 +        }),
 +      );
++    if (!back)
++      ramp.forEach((v, i) =>
++        sheet.drawRectangle({
++          x: (w / 2 + (i - 3) * 19 - 7) * mm,
++          y: (h / 2 - 39) * mm,
++          width: 14 * mm,
++          height: 14 * mm,
++          color: rgb(v / 255, v / 255, v / 255),
++        }),
++      );
 +    text("100 mm", w / 2 - 7, h - 48);
 +    sheet.drawRectangle({
 +      x: (w / 2 - 50) * mm,
@@ -17865,7 +18261,14 @@ index 0000000..735cd7a
 +    const ctx = c.getContext("2d")!;
 +    ctx.drawImage(image, 0, 0, c.width, c.height);
 +    const { w, h } = dimensions(page);
-+    return readTarget(ctx.getImageData(0, 0, c.width, c.height), w, h, back);
++    const full = ctx.getImageData(0, 0, c.width, c.height);
++    const box = edges(full);
++    const cropped = box.width !== c.width || box.height !== c.height;
++    const img = cropped
++      ? ctx.getImageData(box.x, box.y, box.width, box.height)
++      : full;
++    const scan = readTarget(img, w, h, back);
++    return { ...scan, ...diagnostics(img, w, h, scan), cropped };
 +  } finally {
 +    image.close();
 +  }
@@ -20031,10 +20434,10 @@ index 0000000..376b436
 +});
 diff --git a/src/utils/print-profile.ts b/src/utils/print-profile.ts
 new file mode 100644
-index 0000000..3ede140
+index 0000000..c716ea8
 --- /dev/null
 +++ b/src/utils/print-profile.ts
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,314 @@
 +import { create } from "zustand";
 +import { persist } from "zustand/middleware";
 +
@@ -20114,6 +20517,12 @@ index 0000000..3ede140
 +export type Profile = ReturnType<typeof factory> & {
 +  smart?: import("./smart-quality").Smart;
 +  trimmer?: "swingline" | "hobby";
++  curves?: number[][];
++  checked?: { when: number; setup: string };
++  history?: {
++    at: number;
++    previous: ReturnType<typeof import("./scanner").snapshot>;
++  }[];
 +  registered?: boolean;
 +  trim?: boolean;
 +  foilWindow?: import("./finishing").WindowBox;
@@ -21277,6 +21686,387 @@ index 0000000..31bbb99
 +  chain = work.catch(() => {});
 +  return work;
 +}
+diff --git a/src/utils/scanner.test.ts b/src/utils/scanner.test.ts
+new file mode 100644
+index 0000000..6bfea18
+--- /dev/null
++++ b/src/utils/scanner.test.ts
+@@ -0,0 +1,89 @@
++import { expect, it } from "vitest";
++
++import { factory, type Profile } from "./print-profile";
++import {
++  banding,
++  compare,
++  curveSet,
++  curveTable,
++  diagnostics,
++  edges,
++  ramp,
++  reminder,
++  restore,
++  revise,
++} from "./scanner";
++
++it("crops a light page against a dark scanner surround without losing the margins", () => {
++  const data = new Uint8ClampedArray(120 * 180 * 4);
++  for (let i = 20; i < 160; i++)
++    data.fill(245, 4 * (i * 120 + 8), 4 * (i * 120 + 108));
++  expect(edges({ width: 120, height: 180, data })).toEqual({
++    x: 8,
++    y: 20,
++    width: 100,
++    height: 140,
++  });
++});
++it("applies bounded inverse RGB curves with fixed black and white", () => {
++  const set = curveSet(ramp.map((v) => [v + 10, v, v - 10]))!;
++  const [r, g, b] = set.map(curveTable);
++  expect(r[128]).toBeLessThan(128);
++  expect(g[128]).toBe(128);
++  expect(b[128]).toBeGreaterThan(128);
++  expect(b[255]).toBe(255);
++  expect(r[0]).toBe(0);
++  expect(curveSet(ramp.map(() => [40, 40, 40]))).toBeUndefined();
++});
++it("flags repeated stripes but tolerates a smooth gradient", () => {
++  expect(banding([100, 100, 67, 100, 100, 66, 100, 100, 67, 100])).toBe(true);
++  expect(banding([10, 12, 15, 18, 19, 21, 23, 23])).toBe(false);
++});
++it("detects missing components and registration drift", () => {
++  const result = diagnostics(
++    { data: new Uint8ClampedArray(200 * 300 * 4), width: 200, height: 300 },
++    200,
++    300,
++    {
++      x: 1,
++      y: 0,
++      angle: 0,
++      colors: Array.from({ length: 6 }, () => [100, 100, 100]),
++    },
++  );
++  expect(result.warnings.join(" ")).toContain("red, green, blue");
++  expect(result.warnings.join(" ")).toContain("drift");
++  expect(result.curves).toBeUndefined();
++});
++it("restores alignment and clears curves after a persisted history round trip", () => {
++  const p: Profile = factory("Koala 250 GSM");
++  const next = revise(
++    p,
++    {
++      registered: true,
++      curves: curveSet(ramp.map((v) => [v, v, v])),
++      page: { ...p.page, offsetX: "0.5" },
++    },
++    1,
++  );
++  const prior = restore(JSON.parse(JSON.stringify(next)) as Profile, 0);
++  expect(prior.curves).toBeUndefined();
++  expect(prior.registered).toBeUndefined();
++  expect(prior.page).toEqual(p.page);
++  expect(prior.history.length).toBe(2);
++  expect(reminder(next, 1000)).toBe("");
++  expect(reminder(next, 91 * 86400000)).toContain("90 days");
++  expect(reminder({ ...next, media: "other" }, 1000)).toContain(
++    "settings changed",
++  );
++});
++it("compares real and digital samples in the same direction", () => {
++  const a = new Uint8ClampedArray([30, 50, 60, 255, 50, 70, 80, 255]);
++  const b = a.map((n, i) => (i % 4 === 3 ? n : n + 12));
++  expect(compare(a, b)).toEqual({
++    error: 12,
++    light: 12,
++    contrast: 0,
++    rgb: [12, 12, 12],
++  });
++});
+diff --git a/src/utils/scanner.ts b/src/utils/scanner.ts
+new file mode 100644
+index 0000000..e5d242f
+--- /dev/null
++++ b/src/utils/scanner.ts
+@@ -0,0 +1,280 @@
++import { accountHeaders } from "./account";
++import type { Profile } from "./print-profile";
++
++export async function acquire() {
++  const r = await fetch("/native/scan", {
++    method: "POST",
++    headers: accountHeaders(),
++  });
++  if (r.status === 204) throw Error("Scan canceled.");
++  if (!r.ok)
++    throw Error(
++      "Windows scanning unavailable. Check the scanner connection and WIA driver, or import a scan.",
++    );
++  return new File([await r.blob()], "scan.png", { type: "image/png" });
++}
++type Raster = Pick<ImageData, "width" | "height" | "data">;
++export const ramp = [32, 64, 96, 128, 160, 192, 224];
++export function edges({ width: w, height: h, data }: Raster, card = false) {
++  // Locate the light paper against a dark backing, or the card on a white bed.
++  const xs = new Uint32Array(w),
++    ys = new Uint32Array(h);
++  for (let y = 0; y < h; y += 2)
++    for (let x = 0; x < w; x += 2) {
++      const i = 4 * (y * w + x);
++      if (data[i + 3] < 128) continue;
++      if (
++        card
++          ? Math.min(data[i], data[i + 1], data[i + 2]) < 200
++          : data[i] + data[i + 1] + data[i + 2] > 525
++      ) {
++        xs[x]++;
++        ys[y]++;
++      }
++    }
++  function span(a: Uint32Array) {
++    let peak = 0;
++    for (const n of a) peak = Math.max(peak, n);
++    const threshold = Math.max(6, peak * (card ? 0.08 : 0.42));
++    let start = -1,
++      end = -1;
++    for (let i = 0; i < a.length; i += 2)
++      if (a[i] >= threshold) {
++        if (start < 0) start = i;
++        end = i;
++      }
++    return start < 0
++      ? [0, a.length]
++      : [start, Math.min(a.length, end + 2) - start];
++  }
++  const [x, width] = span(xs),
++    [y, height] = span(ys);
++  return { x, y, width, height };
++}
++export function curveSet(rows: number[][]) {
++  if (rows.length !== 7 || rows.some((r) => r.length !== 3)) return;
++  const result: number[][] = [];
++  for (let c = 0; c < 3; c++) {
++    const v = rows.map((row) => row[c]);
++    if (
++      v.some(
++        (n, i) =>
++          !Number.isFinite(n) ||
++          Math.abs(n - ramp[i]) > 65 ||
++          (i > 0 && n - v[i - 1] < 5),
++      )
++    )
++      return;
++    const observed = [0, ...v, 255],
++      target = [0, ...ramp, 255];
++    const knots = ramp.map((n) => {
++      const j = observed.findIndex((a) => a >= n);
++      const ideal =
++        target[j - 1] +
++        ((n - observed[j - 1]) * (target[j] - target[j - 1])) /
++          (observed[j] - observed[j - 1]);
++      return Math.round(n + Math.max(-22, Math.min(22, (ideal - n) * 0.65)));
++    });
++    result.push([0, ...knots, 255]);
++  }
++  return result;
++}
++export function curveTable(knots: number[]) {
++  const stops = [0, ...ramp, 255];
++  return Uint8ClampedArray.from({ length: 256 }, (_, n) => {
++    const j = Math.max(
++      1,
++      stops.findIndex((a) => a >= n),
++    );
++    return (
++      knots[j - 1] +
++      ((knots[j] - knots[j - 1]) * (n - stops[j - 1])) /
++        (stops[j] - stops[j - 1])
++    );
++  });
++}
++export function applyCurves(
++  ctx: CanvasRenderingContext2D,
++  curves?: number[][],
++) {
++  if (!curves || curves.length !== 3 || curves.some((v) => v.length !== 9))
++    return;
++  const lut = curves.map(curveTable),
++    { width, height } = ctx.canvas;
++  const frame = ctx.getImageData(0, 0, width, height),
++    d = frame.data;
++  for (let i = 0; i < d.length; i += 4)
++    for (let c = 0; c < 3; c++) d[i + c] = lut[c][d[i + c]];
++  ctx.putImageData(frame, 0, 0);
++}
++export function banding(rows: number[]) {
++  let lines = 0;
++  for (let i = 1; i < rows.length - 1; i++)
++    if (Math.abs(rows[i] - (rows[i - 1] + rows[i + 1]) * 0.5) > 9) lines++;
++  return lines >= 3;
++}
++export function diagnostics(
++  img: Raster,
++  w: number,
++  h: number,
++  scan: { x: number; y: number; angle: number; colors: number[][] },
++) {
++  const { x, y, angle, colors } = scan;
++  const warnings: string[] = [];
++  if (Math.abs(angle) > 0.14 || Math.hypot(x, y) > 0.65)
++    warnings.push("Alignment drift detected. Review offsets and rotation.");
++  if (!colors.length) return { warnings };
++  const weak = colors
++    .slice(3)
++    .map((v, i) =>
++      v[i] - Math.max(v[(i + 1) % 3], v[(i + 2) % 3]) < 42
++        ? ["red", "green", "blue"][i]
++        : "",
++    )
++    .filter(Boolean);
++  if (weak.length)
++    warnings.push(
++      "Weak or missing " +
++        weak.join(", ") +
++        " reproduction. Check scan color mode and run a nozzle check.",
++    );
++  const sx = img.width / w,
++    sy = img.height / h,
++    a = (angle * Math.PI) / 180;
++  let bands = 0;
++  const rows = ramp.map((_, i) => {
++    const u = (i - 3) * 19,
++      v = 32;
++    const cx = (w / 2 + x + u * Math.cos(a) - v * Math.sin(a)) * sx,
++      cy = (h / 2 + y + u * Math.sin(a) + v * Math.cos(a)) * sy;
++    const avg = [0, 0, 0],
++      levels: number[] = [];
++    let n = 0;
++    for (let j = Math.floor(cy - 5 * sy); j <= cy + 5 * sy; j++) {
++      let line = 0,
++        count = 0;
++      for (let k = Math.floor(cx - 5 * sx); k <= cx + 5 * sx; k++) {
++        const p = (j * img.width + k) * 4;
++        for (let c = 0; c < 3; c++) {
++          avg[c] += img.data[p + c];
++          line += img.data[p + c];
++        }
++        n++;
++        count++;
++      }
++      levels.push(line / count / 3);
++    }
++    if (banding(levels)) bands++;
++    return avg.map((t) => t / n);
++  });
++  if (bands >= 2)
++    warnings.push(
++      "Horizontal banding suspected. Inspect the gray patches and check nozzles.",
++    );
++  const curves = weak.length || bands >= 2 ? undefined : curveSet(rows);
++  if (!curves)
++    warnings.push(
++      "Curves unavailable. Use a clean v4.2 target and scan in color.",
++    );
++  return { warnings, curves };
++}
++
++export function signature(p: Profile) {
++  const { unit, pageWidth, pageHeight } = p.page;
++  return JSON.stringify([
++    p.feed,
++    p.media,
++    p.quality,
++    p.colorMode,
++    unit,
++    pageWidth,
++    pageHeight,
++    p.capture?.Name,
++  ]);
++}
++export function reminder(p: Profile, now = Date.now()) {
++  if (!p.checked) return "";
++  if (p.checked.setup !== signature(p))
++    return "Paper or driver settings changed. Recheck calibration.";
++  if (now - p.checked.when >= 90 * 86400000)
++    return "Last calibration was at least 90 days ago. Check a proof.";
++  return "";
++}
++export function snapshot(p: Profile) {
++  const {
++    offsetX,
++    offsetY,
++    pageRotation,
++    backOffsetX,
++    backOffsetY,
++    backPageRotation,
++  } = p.page;
++  return {
++    tone: p.tone,
++    curves: p.curves,
++    registered: p.registered,
++    checked: p.checked,
++    alignment: {
++      offsetX,
++      offsetY,
++      pageRotation,
++      backOffsetX,
++      backOffsetY,
++      backPageRotation,
++    },
++  };
++}
++export function revise(p: Profile, patch: Partial<Profile>, now = Date.now()) {
++  const next = { ...p, ...patch };
++  return {
++    ...next,
++    checked: { setup: signature(next), when: now },
++    history: [{ at: now, previous: snapshot(p) }, ...(p.history ?? [])].slice(
++      0,
++      10,
++    ),
++  };
++}
++export function restore(p: Profile, index: number) {
++  const { alignment, ...old } = p.history![index].previous;
++  return {
++    ...revise(p, {
++      ...old,
++      curves: old.curves,
++      registered: old.registered,
++      page: { ...p.page, ...alignment },
++    }),
++    checked: old.checked,
++  };
++}
++export function metrics(data: Uint8ClampedArray) {
++  const rgb = [0, 0, 0];
++  let sum = 0,
++    squares = 0;
++  const n = data.length / 4;
++  for (let i = 0; i < data.length; i += 4) {
++    const y = 0.3 * data[i] + 0.6 * data[i + 1] + 0.1 * data[i + 2];
++    sum += y;
++    squares += y * y;
++    for (let c = 0; c < 3; c++) rgb[c] += data[i + c];
++  }
++  return {
++    rgb: rgb.map((t) => t / n),
++    light: sum / n,
++    contrast: Math.sqrt(Math.max(0, squares / n - (sum / n) ** 2)),
++  };
++}
++export function compare(a: Uint8ClampedArray, b: Uint8ClampedArray) {
++  if (a.length !== b.length || !a.length) throw Error("Use matching samples.");
++  const src = metrics(a),
++    dst = metrics(b);
++  let error = 0;
++  for (let i = 0; i < a.length; i++)
++    if (i % 4 !== 3) error += Math.abs(a[i] - b[i]);
++  return {
++    error: Math.round(error / (a.length * 0.75)),
++    light: Math.round(dst.light - src.light),
++    contrast: Math.round(dst.contrast - src.contrast),
++    rgb: src.rgb.map((v, i) => Math.round(dst.rgb[i] - v)),
++  };
++}
 diff --git a/src/utils/separate-sheets.test.ts b/src/utils/separate-sheets.test.ts
 new file mode 100644
 index 0000000..ecfcea9
@@ -22400,10 +23190,10 @@ index 0000000..f3e1f17
 +});
 diff --git a/src/utils/transfer/portable.ts b/src/utils/transfer/portable.ts
 new file mode 100644
-index 0000000..d03add9
+index 0000000..b5cf442
 --- /dev/null
 +++ b/src/utils/transfer/portable.ts
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,158 @@
 +import { z } from "zod";
 +
 +import type { ProjectsMap } from "@/context/ImagesContext";
@@ -22473,6 +23263,11 @@ index 0000000..d03add9
 +    })
 +    .optional(),
 +  trimmer: z.enum(["swingline", "hobby"]).optional(),
++  curves: z
++    .array(z.array(z.number().min(0).max(255)).length(9))
++    .length(3)
++    .optional(),
++  checked: z.object({ when: z.number(), setup: z.string() }).optional(),
 +  registered: z.boolean().optional(),
 +  trim: z.boolean().optional(),
 +  foilWindow: z

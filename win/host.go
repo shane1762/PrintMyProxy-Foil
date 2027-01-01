@@ -80,6 +80,8 @@ func handler() http.Handler {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/native/job/"):
 			jobRoute(w, r)
+		case r.URL.Path == "/native/scan":
+			scanRoute(w, r)
 		case r.URL.Path == "/native/printers":
 			printerRoute(w, r)
 		case strings.HasPrefix(r.URL.Path, "/native/account/"):
