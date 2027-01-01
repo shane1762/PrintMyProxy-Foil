@@ -51,7 +51,7 @@ func main() {
 	defer server.Close()
 	width, height := desktopSize()
 	// rsrc reserves resource 1 for the DPI manifest and 2 for the icon group.
-	w := wv.NewWithOptions(wv.WebViewOptions{DataPath: filepath.Join(os.Getenv("LOCALAPPDATA"), "PrintMyProxyFoil", "Profile"), AutoFocus: true, WindowOptions: wv.WindowOptions{Title: "Print My Proxy  •  Foil Edition 5.1", IconId: 2, Width: width, Height: height, Center: true}})
+	w := wv.NewWithOptions(wv.WebViewOptions{DataPath: filepath.Join(os.Getenv("LOCALAPPDATA"), "PrintMyProxyFoil", "Profile"), AutoFocus: true, WindowOptions: wv.WindowOptions{Title: "Print My Proxy  •  Foil Edition 5.1.1", IconId: 2, Width: width, Height: height, Center: true}})
 	if w == nil {
 		alert("Please install the Microsoft Edge WebView2 Evergreen runtime and reopen the app.")
 		return

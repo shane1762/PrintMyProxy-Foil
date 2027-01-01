@@ -2965,6 +2965,390 @@ index 0000000..f3676e9
 +    </div>
 +  );
 +}
+diff --git a/src/components/CustomArt.tsx b/src/components/CustomArt.tsx
+new file mode 100644
+index 0000000..b7ad4a1
+--- /dev/null
++++ b/src/components/CustomArt.tsx
+@@ -0,0 +1,378 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { useContext, useEffect, useRef, useState } from "react";
++
++import { ImagesContext, type CardSlot } from "@/context/ImagesContext";
++import { useSettingsStore } from "@/store/settingsStore";
++import { addBleedEdge, isUsableCardSize } from "@/utils/add-bleed";
++import { placement, type Sizing } from "@/utils/custom-art";
++import { source } from "@/utils/desk";
++import { imageDrop } from "@/utils/import51";
++import { describe } from "@/utils/print-history";
++import { PRINT_MARGIN_MM } from "@/utils/print-margin";
++import { local, png } from "@/utils/production";
++import { launch } from "@/utils/workspace";
++
++type Side = "front" | "back";
++export function CustomArt({
++  selected,
++  initialFace,
++  close,
++}: {
++  selected: string;
++  initialFace?: Side;
++  close: () => void;
++}) {
++  const { sortedSlots } = useContext(ImagesContext);
++  const slot = sortedSlots.find((s) => s.id === selected);
++  const [side, choose] = useState<Side>(initialFace ?? "front");
++  const [busy, wait] = useState(false);
++  return (
++    <fieldset>
++      <div>
++        <h3>Upload my own art</h3>
++        <button disabled={busy} onClick={close}>
++          Back to designer
++        </button>
++        {initialFace && (
++          <button disabled={busy} onClick={() => launch("studio")}>
++            Return to Print Studio
++          </button>
++        )}
++      </div>
++      {selected && !slot ? (
++        <p>Choose a card above to continue.</p>
++      ) : (
++        <>
++          <div>
++            {(["front", "back"] as const).map((f) => (
++              <button
++                key={f}
++                aria-pressed={side === f}
++                disabled={busy || (!slot && f === "back")}
++                onClick={() => choose(f)}
++              >
++                {f === "front" ? "Front" : "Back"}
++              </button>
++            ))}
++            {slot
++              ? describe(slot).name + " · This copy only"
++              : "New card · Add a front first"}
++          </div>
++          <FaceEditor
++            key={side}
++            side={side}
++            slot={slot}
++            busy={busy}
++            wait={wait}
++          />
++        </>
++      )}
++    </fieldset>
++  );
++}
++const defaults = {
++  zoom: 100,
++  x: 50,
++  y: 50,
++  left: 8,
++  top: 12,
++  width: 84,
++  height: 39,
++};
++function FaceEditor({
++  side,
++  slot,
++  busy,
++  wait,
++}: {
++  side: Side;
++  slot?: CardSlot;
++  busy: boolean;
++  wait: (b: boolean) => void;
++}) {
++  const ctx = useContext(ImagesContext),
++    client = useQueryClient();
++  const settings = useSettingsStore((s) => s.settings),
++    fallback = useSettingsStore((s) => s.defaultCardBack);
++  const w = Number(settings.cardWidth),
++    h = Number(settings.cardHeight);
++  const scale = Math.min(600 / 25.4, 4096 / Math.max(w, h));
++  const valid = isUsableCardSize(w, h) && w * scale >= 1 && h * scale >= 1;
++  const [file, pick] = useState<File>(),
++    [art, setArt] = useState<ImageBitmap>(),
++    [loaded, setBase] = useState<{
++      image: ImageBitmap;
++      face: typeof background;
++    }>();
++  const [windowOnly, crop] = useState(false),
++    [mode, size] = useState<Sizing>("Fill"),
++    [pos, move] = useState(defaults),
++    [note, say] = useState("");
++  const current = slot?.[side] ?? (side === "back" ? fallback : null);
++  const background = windowOnly ? current : null;
++  const base = loaded && loaded.face === background ? loaded.image : undefined;
++  const proof = useRef<HTMLCanvasElement>(null);
++  const mounted = useRef(true);
++  useEffect(() => {
++    mounted.current = true;
++    return () => {
++      mounted.current = false;
++    };
++  }, []);
++  function upload(f: File) {
++    if (
++      !["image/png", "image/jpeg", "image/webp"].includes(f.type) ||
++      f.size > 48000000
++    ) {
++      say("Choose a PNG, JPEG or WebP up to 48 MB.");
++      return;
++    }
++    if (file !== f) setArt(undefined);
++    pick(f);
++    move(defaults);
++    say("");
++  }
++  useEffect(() => {
++    let stopped = false,
++      img: ImageBitmap | undefined;
++
++    if (file)
++      void createImageBitmap(file)
++        .then((b) => {
++          img = b;
++          if (stopped) b.close();
++          else setArt(b);
++        })
++        .catch(() => {
++          if (!stopped) say("Could not read this image. Choose another file.");
++        });
++    return () => {
++      stopped = true;
++      img?.close();
++    };
++  }, [file]);
++  useEffect(() => {
++    let stopped = false,
++      img: ImageBitmap | undefined;
++
++    if (background)
++      void source(client, background)
++        .then((b) => createImageBitmap(b))
++        .then((b) => {
++          img = b;
++          if (stopped) b.close();
++          else setBase({ image: b, face: background });
++        })
++        .catch(() => {
++          if (!stopped)
++            say(
++              "Could not load the current face. Try again or choose Whole card.",
++            );
++        });
++    return () => {
++      stopped = true;
++      img?.close();
++    };
++  }, [background, client]);
++  const ready = valid && art && (!windowOnly || base);
++  useEffect(() => {
++    const c = proof.current,
++      g = c?.getContext("2d");
++    if (!c || !g || !ready || !art) return;
++    const W = c.width,
++      H = c.height;
++    g.imageSmoothingQuality = "high";
++    g.save();
++    if (windowOnly && base) {
++      const x = (base.width * PRINT_MARGIN_MM) / (w + 2 * PRINT_MARGIN_MM),
++        y = (base.height * PRINT_MARGIN_MM) / (h + 2 * PRINT_MARGIN_MM);
++      g.drawImage(
++        base,
++        x,
++        y,
++        base.width - 2 * x,
++        base.height - 2 * y,
++        0,
++        0,
++        W,
++        H,
++      );
++      g.translate((W * pos.left) / 100, (H * pos.top) / 100);
++    }
++    const width = windowOnly ? (W * pos.width) / 100 : W,
++      height = windowOnly ? (H * pos.height) / 100 : H;
++    g.beginPath();
++    g.rect(0, 0, width, height);
++    g.clip();
++    g.fillStyle = "black";
++    g.fillRect(0, 0, width, height);
++    const r = placement(
++      art.width,
++      art.height,
++      width,
++      height,
++      mode,
++      pos.zoom / 100,
++      pos.x,
++      pos.y,
++    );
++    g.drawImage(art, r.left, r.top, r.width, r.height);
++    g.restore();
++  }, [ready, art, base, windowOnly, w, h, pos, mode]);
++  async function apply() {
++    if (!ready || !proof.current || !file) return;
++    if (
++      slot?.artLocked &&
++      !confirm(
++        "Replace the locked " +
++          side +
++          " of this copy? The other face will stay unchanged.",
++      )
++    )
++      return;
++    wait(true);
++    try {
++      const name = (slot ? describe(slot).name : file.name).replace(
++        /\.(png|webp|jpe?g)$/i,
++        "",
++      );
++      const image = await local(
++        await addBleedEdge(await png(proof.current), "image/png", w, h),
++        name + (side === "back" ? " back" : ""),
++      );
++      if (!mounted.current) return;
++      if (slot) ctx.replaceArt?.(slot, side, image);
++      else ctx.onAddSlots([{ front: image, back: null, artLocked: true }]);
++      say(
++        "Applied to " +
++          side +
++          ". Artwork locked for sync. Save your project to keep this change.",
++      );
++    } catch {
++      say("Could not prepare the image. Try a smaller file.");
++    } finally {
++      wait(false);
++    }
++  }
++  function slider(
++    label: string,
++    key: keyof typeof defaults,
++    min = 0,
++    max = 100,
++  ) {
++    return (
++      <label key={key}>
++        {label}
++        <input
++          type="range"
++          aria-label={label}
++          min={min}
++          max={max}
++          value={pos[key]}
++          onChange={(e) => {
++            const next = { ...pos, [key]: Number(e.target.value) };
++            next.width = Math.min(next.width, 100 - next.left);
++            next.height = Math.min(next.height, 100 - next.top);
++            move(next);
++          }}
++        />
++        {pos[key]}%
++      </label>
++    );
++  }
++  return (
++    <div className="lab-grid">
++      <fieldset disabled={busy} {...(busy ? {} : imageDrop(upload, say))}>
++        <label>
++          Choose {side} image
++          <input
++            type="file"
++            accept="image/png,image/jpeg,image/webp"
++            onChange={(e) => {
++              const f = e.target.files?.[0];
++              if (f) upload(f);
++              e.target.value = "";
++            }}
++          />
++        </label>
++        <p>{file?.name ?? "Or drop a PNG, JPEG or WebP here (up to 48 MB)."}</p>
++        {current && (
++          <div>
++            <button
++              aria-pressed={!windowOnly}
++              onClick={() => {
++                setBase(undefined);
++                crop(false);
++              }}
++            >
++              Whole card
++            </button>
++            <button aria-pressed={windowOnly} onClick={() => crop(true)}>
++              Art window only
++            </button>
++          </div>
++        )}
++        {windowOnly && (
++          <>
++            <p>Adjust the rectangle to keep the original frame and text.</p>
++            {slider("Left", "left", 0, 99)}
++            {slider("Top", "top", 0, 99)}
++            {slider("Width", "width", 1, 100 - pos.left)}
++            {slider("Height", "height", 1, 100 - pos.top)}
++          </>
++        )}
++        <label>
++          Scale to {windowOnly ? "art window" : "card"}
++          <select value={mode} onChange={(e) => size(e.target.value as Sizing)}>
++            <option value="Fill">Fill · crop edges</option>
++            <option value="Fit">Fit · keep entire image</option>
++            <option value="Stretch">Stretch · match dimensions</option>
++          </select>
++        </label>
++        {slider("Zoom", "zoom", 100, 400)}
++        {slider("Horizontal", "x")}
++        {slider("Vertical", "y")}
++        <div>
++          <button
++            onClick={() => {
++              move(defaults);
++              size("Fill");
++            }}
++          >
++            Reset sizing
++          </button>
++          <button disabled={!ready} onClick={() => void apply()}>
++            {busy ? "Preparing…" : slot ? "Apply to " + side : "Add to project"}
++          </button>
++        </div>
++        <p role="status">{note}</p>
++      </fieldset>
++      <section>
++        {valid ? (
++          <>
++            <p>
++              {w} × {h} mm · {side} preview · bleed added automatically
++            </p>
++            {ready ? (
++              <canvas
++                aria-label="Trimmed card preview"
++                ref={proof}
++                width={Math.round(w * scale)}
++                height={Math.round(h * scale)}
++                style={{ width: "min(100%, 340px)", height: "auto" }}
++              />
++            ) : (
++              <p>
++                {file
++                  ? "Waiting for a valid image…"
++                  : "Choose an image to preview the printed area."}
++              </p>
++            )}
++          </>
++        ) : (
++          <p>Set a valid card size in print settings.</p>
++        )}
++      </section>
++    </div>
++  );
++}
 diff --git a/src/components/Cutting.tsx b/src/components/Cutting.tsx
 new file mode 100644
 index 0000000..6d74f25
@@ -3904,10 +4288,10 @@ index fd0cf75..d67c26e 100644
                      Submit
 diff --git a/src/components/Designer.tsx b/src/components/Designer.tsx
 new file mode 100644
-index 0000000..3b772d1
+index 0000000..ecb33c4
 --- /dev/null
 +++ b/src/components/Designer.tsx
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,421 @@
 +import { get, set } from "idb-keyval";
 +import { nanoid } from "nanoid";
 +import { useContext, useEffect, useState } from "react";
@@ -3921,7 +4305,16 @@ index 0000000..3b772d1
 +import { describe } from "@/utils/print-history";
 +import { local, protect } from "@/utils/production";
 +
-+export function Designer({ selected }: { selected: string }) {
++import { CustomArt } from "./CustomArt";
++
++export function Designer({
++  selected,
++  initialFace,
++}: {
++  selected: string;
++  initialFace?: "front" | "back";
++}) {
++  const [upload, open] = useState(!!initialFace);
 +  const ctx = useContext(ImagesContext);
 +  const [d, edit] = useState(blank),
 +    [scope, target] = useState("Selected card"),
@@ -4017,9 +4410,21 @@ index 0000000..3b772d1
 +      flavor: c.flavor_text ?? "",
 +    });
 +  }
++  if (upload)
++    return (
++      <CustomArt
++        key={selected}
++        selected={selected}
++        initialFace={initialFace}
++        close={() => open(false)}
++      />
++    );
 +  return (
 +    <div className="lab-grid">
 +      <fieldset disabled={busy}>
++        <button className="primary" onClick={() => open(true)}>
++          Upload my own art
++        </button>
 +        <h3>Card & back designer</h3>
 +        <div>
 +          <select
@@ -13674,7 +14079,7 @@ index 0000000..4e37369
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..3453bf5 100644
+index 5484f0b..132cfcf 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -13717,7 +14122,7 @@ index 5484f0b..3453bf5 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 5.1 · Updates"}
++            : "Foil 5.1.1 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -18102,7 +18507,7 @@ index 96472cc..b7212f6 100644
                value="change-print"
                onSelect={() => openChangePrint(slotId, face)}
 diff --git a/src/components/Preview/Card/ChangePrintDialog.tsx b/src/components/Preview/Card/ChangePrintDialog.tsx
-index e0e7075..70d2d3a 100644
+index e0e7075..6ed9d14 100644
 --- a/src/components/Preview/Card/ChangePrintDialog.tsx
 +++ b/src/components/Preview/Card/ChangePrintDialog.tsx
 @@ -15,8 +15,9 @@ import {
@@ -18110,7 +18515,7 @@ index e0e7075..70d2d3a 100644
  
  import { getIsGoogleImage, ImagesContext } from "@/context/ImagesContext";
 -import { IS_DESKTOP } from "@/desktop/window";
-+import { HAS_MPCFILL } from "@/desktop/window";
++import { FOIL_DESKTOP, HAS_MPCFILL } from "@/desktop/window";
  import { useSettingsStore } from "@/store/settingsStore";
 +import { useArt, artKey, type PickArt } from "@/utils/artwork";
  import {
@@ -18225,10 +18630,26 @@ index e0e7075..70d2d3a 100644
        scrollBehavior="inside"
      >
        <DialogContent>
-@@ -130,6 +178,14 @@ export const ChangePrintDialog = ({
+@@ -130,6 +178,30 @@ export const ChangePrintDialog = ({
              <DialogTitle paddingEnd="8">
                Change print: {getImageName(card.image)}
              </DialogTitle>
++            {FOIL_DESKTOP && (
++              <Button
++                alignSelf="start"
++                disabled={isReplacing}
++                onClick={() => {
++                  onOpenChange({ open: false });
++                  window.dispatchEvent(
++                    new CustomEvent("foil-custom-art", {
++                      detail: { id: slot.id, face },
++                    }),
++                  );
++                }}
++              >
++                Upload my own art
++              </Button>
++            )}
 +            <Button
 +              size="xs"
 +              alignSelf="start"
@@ -18240,7 +18661,7 @@ index e0e7075..70d2d3a 100644
              {canPickSource || copies.length > 1 ? (
                <HStack gap="4" flexWrap="wrap">
                  {canPickSource ? (
-@@ -137,14 +193,14 @@ export const ChangePrintDialog = ({
+@@ -137,14 +209,14 @@ export const ChangePrintDialog = ({
                      aria-label="Source"
                      size="sm"
                      items={PRINT_SOURCES}
@@ -18261,7 +18682,7 @@ index e0e7075..70d2d3a 100644
                    <Checkbox
                      checked={changeCopiesTogether}
                      disabled={isReplacing}
-@@ -157,11 +213,68 @@ export const ChangePrintDialog = ({
+@@ -157,11 +229,68 @@ export const ChangePrintDialog = ({
                  ) : null}
                </HStack>
              ) : null}
@@ -18331,7 +18752,7 @@ index e0e7075..70d2d3a 100644
              <Suspense
                fallback={
                  <HStack justifyContent="center" paddingY="8">
-@@ -170,6 +283,7 @@ export const ChangePrintDialog = ({
+@@ -170,6 +299,7 @@ export const ChangePrintDialog = ({
                }
              >
                <MpcFillPrintings
@@ -18339,7 +18760,7 @@ index e0e7075..70d2d3a 100644
                  initialQuery={getMpcFillSearchTerm(card.image)}
                  image={card.image}
                  targets={targetImages}
-@@ -177,20 +291,27 @@ export const ChangePrintDialog = ({
+@@ -177,20 +307,27 @@ export const ChangePrintDialog = ({
                  onFiltersChange={setMpcFillFilters}
                  onSelect={(data) =>
                    trackReplacing(
@@ -23669,10 +24090,10 @@ index 0000000..1243df1
 +}
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..74852c8
+index 0000000..430d7f7
 --- /dev/null
 +++ b/src/components/Workspace.tsx
-@@ -0,0 +1,963 @@
+@@ -0,0 +1,981 @@
 +import { useQuery } from "@tanstack/react-query";
 +import {
 +  useContext,
@@ -23714,6 +24135,7 @@ index 0000000..74852c8
 +import { useDownloadProgressStore } from "@/store/downloadProgressStore";
 +import { useEdition } from "@/utils/edition";
 +import { libraryRows, backupName } from "@/utils/library";
++import { describe } from "@/utils/print-history";
 +import { progressEvents, type ProgressData } from "@/utils/progress-events";
 +import {
 +  actions,
@@ -23986,6 +24408,19 @@ index 0000000..74852c8
 +  const { colorMode, setColorMode } = useColorMode();
 +  const theme = useEdition((s) => s.theme);
 +  const [target, select] = useState("");
++  const [initialFace, openArt] = useState<"front" | "back">();
++  useEffect(() => {
++    function upload(event: Event) {
++      if (!(event instanceof CustomEvent)) return;
++      const detail = event.detail as { id: string; face: "front" | "back" };
++      select(detail.id);
++      openArt(detail.face);
++      show("");
++      set("design");
++    }
++    window.addEventListener("foil-custom-art", upload);
++    return () => window.removeEventListener("foil-custom-art", upload);
++  }, []);
 +  const group =
 +    Object.keys(groups).find((k) => groups[k].some(([id]) => id === page)) ??
 +    page;
@@ -24039,6 +24474,7 @@ index 0000000..74852c8
 +    if (busy && id !== "search") return;
 +    show("");
 +    if (id !== "search") field.current?.blur();
++    if (id === "design") openArt(undefined);
 +    if (pages.includes(id)) set(id);
 +    else if (id === "search") {
 +      field.current?.focus();
@@ -24192,7 +24628,7 @@ index 0000000..74852c8
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 5.1</small>
++            Print My Proxy<small>FOIL EDITION 5.1.1</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -24308,7 +24744,7 @@ index 0000000..74852c8
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 5.1</b>
++                      <b>Foil Edition 5.1.1</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -24543,11 +24979,14 @@ index 0000000..74852c8
 +                <option value="">Choose card</option>
 +                {sortedSlots.map((s, i) => (
 +                  <option key={s.id} value={s.id}>
-+                    {i + 1} · {s.source?.name ?? "Local card"}
++                    {i + 1} · {describe(s).name}
 +                  </option>
 +                ))}
 +              </select>
-+              <Designer selected={target || sortedSlots[0]?.id || ""} />
++              <Designer
++                initialFace={initialFace}
++                selected={target || sortedSlots[0]?.id || ""}
++              />
 +            </section>
 +          )}
 +          {page === "carton" && (
@@ -26597,7 +27036,7 @@ index 0000000..700b3f7
 +  contain-intrinsic-size: auto 310px;
 +}
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
-index c6be4ba..0f77c5c 100644
+index c6be4ba..ffe7a85 100644
 --- a/src/context/ImagesContext.ts
 +++ b/src/context/ImagesContext.ts
 @@ -31,12 +31,47 @@ export type EmptyImageData = {
@@ -26672,10 +27111,15 @@ index c6be4ba..0f77c5c 100644
  };
  
  export const getFronts = (slots: CardSlotsMap): Image[] => {
-@@ -172,6 +215,11 @@ export type ImagesContextValue = {
+@@ -172,6 +215,16 @@ export type ImagesContextValue = {
      face: "front" | "back",
      data: GoogleImageData,
    ) => Promise<void>;
++  replaceArt?: (
++    slot: CardSlot,
++    face: "front" | "back",
++    image: LocalImageData,
++  ) => void;
 +  lockArt?: (ids: string[], value: boolean) => void;
 +  updateFinishes?: (
 +    patches: Map<string, Pick<CardSlot, "source" | "finish" | "isFoil">>,
@@ -26684,7 +27128,7 @@ index c6be4ba..0f77c5c 100644
    onRemoveBack: (slotId: string) => void;
    onRemoveBackFromSlots: (slotIds: string[]) => void;
    /** Swap front and back faces for slots that have their own back. */
-@@ -179,6 +227,8 @@ export type ImagesContextValue = {
+@@ -179,6 +232,8 @@ export type ImagesContextValue = {
    onInsertEmptySlot: (position: number) => void;
    onError: (image: FailedImage) => void;
    onRemove: (uuid: string) => void;
@@ -26693,7 +27137,7 @@ index c6be4ba..0f77c5c 100644
    onClear: (uuids?: string[]) => void;
    onClearErrors: () => void;
    projects: ProjectsMap;
-@@ -212,6 +262,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
+@@ -212,6 +267,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
    onMoveSlotToAbsoluteIndex: () => {},
    onError: () => {},
    onRemove: () => {},
@@ -26702,7 +27146,7 @@ index c6be4ba..0f77c5c 100644
    onClearErrors: () => {},
    projects: {},
 diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
-index 179d583..8e528d7 100644
+index 179d583..b2db912 100644
 --- a/src/context/ImagesProvider.tsx
 +++ b/src/context/ImagesProvider.tsx
 @@ -2,12 +2,13 @@ import { useQueryClient } from "@tanstack/react-query";
@@ -26911,7 +27355,7 @@ index 179d583..8e528d7 100644
              void removeImageQueryData(qk);
            }
          }
-@@ -759,11 +851,40 @@ export const ImagesProvider = (
+@@ -759,11 +851,62 @@ export const ImagesProvider = (
      onClear,
      onRemove,
      onAdd,
@@ -26922,6 +27366,28 @@ index 179d583..8e528d7 100644
      onAddBackToSlots,
      onReplaceScryfallPrinting,
      onReplaceWithMpcFillImage,
++    replaceArt: (
++      slot: CardSlot,
++      face: "front" | "back",
++      image: LocalImageData,
++    ) => {
++      const prior = slot[face];
++      if (prior) cancelReplacedDownloads(prior.uuid);
++      const next = {
++        ...image,
++        uuid: slot.id + (face === "back" ? ":back" : ""),
++      };
++      setSlots((old) => {
++        const current = old.get(slot.id);
++        if (!current || current[face] !== prior) return old;
++        return new Map(old).set(slot.id, {
++          ...current,
++          [face]: next,
++          artLocked: true,
++        });
++      });
++      void loadLocalImage(next);
++    },
 +    lockArt: (ids: string[], value: boolean) =>
 +      setSlots((old) => {
 +        const next = new Map(old);
@@ -30816,6 +31282,73 @@ index 0000000..c713d38
 +      return { w, h, cols, rows, count: cols * rows };
 +    })
 +    .sort((a, b) => a.count - b.count)[0];
++}
+diff --git a/src/utils/custom-art.test.ts b/src/utils/custom-art.test.ts
+new file mode 100644
+index 0000000..9ca8ed8
+--- /dev/null
++++ b/src/utils/custom-art.test.ts
+@@ -0,0 +1,34 @@
++import { expect, it } from "vitest";
++
++import { placement } from "./custom-art";
++
++it("centers and crops landscape artwork without distortion", () => {
++  expect(placement(200, 100, 63, 88, "Fill")).toEqual({
++    left: -56.5,
++    top: 0,
++    width: 176,
++    height: 88,
++  });
++});
++it("fits the entire image and respects alignment", () => {
++  expect(placement(200, 100, 63, 88, "Fit", 1, 50, 100)).toEqual({
++    left: 0,
++    top: 56.5,
++    width: 63,
++    height: 31.5,
++  });
++});
++it("stretches only when selected and supports zoom with edge anchoring", () => {
++  expect(placement(200, 100, 63, 88, "Stretch")).toEqual({
++    left: 0,
++    top: 0,
++    width: 63,
++    height: 88,
++  });
++  expect(placement(100, 100, 60, 60, "Fill", 2, 100, 0)).toEqual({
++    left: -60,
++    top: 0,
++    width: 120,
++    height: 120,
++  });
++});
+diff --git a/src/utils/custom-art.ts b/src/utils/custom-art.ts
+new file mode 100644
+index 0000000..9469146
+--- /dev/null
++++ b/src/utils/custom-art.ts
+@@ -0,0 +1,21 @@
++export type Sizing = "Fill" | "Fit" | "Stretch";
++export function placement(
++  iw: number,
++  ih: number,
++  w: number,
++  h: number,
++  mode: Sizing,
++  zoom = 1,
++  x = 50,
++  y = 50,
++) {
++  const scale = (mode === "Fit" ? Math.min : Math.max)(w / iw, h / ih);
++  const width = (mode === "Stretch" ? w : iw * scale) * zoom,
++    height = (mode === "Stretch" ? h : ih * scale) * zoom;
++  return {
++    left: x === 0 ? 0 : ((w - width) * x) / 100,
++    top: y === 0 ? 0 : ((h - height) * y) / 100,
++    width,
++    height,
++  };
 +}
 diff --git a/src/utils/cut-pdf.ts b/src/utils/cut-pdf.ts
 new file mode 100644
