@@ -726,19 +726,13 @@ index 0000000..01222b4
 +}
 diff --git a/src/components/Bench.tsx b/src/components/Bench.tsx
 new file mode 100644
-index 0000000..2e62654
+index 0000000..0cd2b42
 --- /dev/null
 +++ b/src/components/Bench.tsx
-@@ -0,0 +1,1362 @@
+@@ -0,0 +1,1359 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { get, set, update as revise } from "idb-keyval";
-+import {
-+  useState,
-+  useContext,
-+  useEffect,
-+  useRef,
-+  type CSSProperties,
-+} from "react";
++import { useState, useContext, useEffect, useRef } from "react";
 +
 +import {
 +  ImagesContext,
@@ -776,6 +770,7 @@ index 0000000..2e62654
 +} from "@/utils/desk";
 +import { downloadBlob } from "@/utils/download-blob";
 +import { driver } from "@/utils/driver";
++import { finishFor } from "@/utils/finishes";
 +import { saveJob } from "@/utils/jobs";
 +import { combine, type Plan } from "@/utils/package48";
 +import type { Proof } from "@/utils/pdf-output/print";
@@ -788,6 +783,7 @@ index 0000000..2e62654
 +import { Gallery } from "./Gallery";
 +import { sendSaved } from "./Jobs.shared";
 +import { SheetProof } from "./SheetProof";
++import { Surface54 } from "./Surface54";
 +
 +const notify = (message: string) => update({ message });
 +function scope(name: string | null) {
@@ -1603,6 +1599,8 @@ index 0000000..2e62654
 +  const active = ids.get(b.cells[menu]);
 +  const outputKey = JSON.stringify([
 +    selected.map((k) => describe(ids.get(k)!).art),
++    pack,
++    printer,
 +    b,
 +    foil,
 +    paper,
@@ -1852,62 +1850,20 @@ index 0000000..2e62654
 +              available for trim guides.
 +            </p>
 +            <div className="layout49">
-+              <div
-+                className="grid49"
-+                style={{ "--tile": width + "px" } as CSSProperties}
-+              >
-+                {visible.map((k, j) => {
-+                  const i = offset + j,
-+                    s = ids.get(k),
-+                    locked = b.locks.includes(i);
-+                  return (
-+                    <button
-+                      key={i}
-+                      aria-label={"Slot " + (i + 1)}
-+                      draggable={!!s && !locked}
-+                      aria-pressed={!!s && selected.includes(k)}
-+                      onDragStart={(e) =>
-+                        e.dataTransfer.setData(
-+                          "application/x-foil-slot",
-+                          String(i),
-+                        )
-+                      }
-+                      onDragOver={(e) => e.preventDefault()}
-+                      onDrop={(e) => {
-+                        e.preventDefault();
-+                        const n = e.dataTransfer.getData(
-+                          "application/x-foil-slot",
-+                        );
-+                        if (n) write(arrange(b, +n, i));
-+                      }}
-+                      onContextMenu={(e) => {
-+                        e.preventDefault();
-+                        context(i);
-+                      }}
-+                      onClick={() => {
-+                        context(i);
-+                        display(undefined);
-+                        if (s)
-+                          select(
-+                            selected.includes(k)
-+                              ? selected.filter((x) => x !== k)
-+                              : [...selected, k],
-+                          );
-+                      }}
-+                    >
-+                      {s?.front ? (
-+                        <Thumb face={s.front} />
-+                      ) : (
-+                        <small>Blank</small>
-+                      )}
-+                      <small>
-+                        {locked ? "🔒 " : ""}
-+                        {j + 1} · {s ? describe(s).name : ""}
-+                      </small>
-+                    </button>
-+                  );
-+                })}
-+              </div>
++              <Surface54
++                board={b}
++                ids={ids}
++                page={current}
++                turn={turn}
++                width={width}
++                selected={selected}
++                select={select}
++                menu={menu}
++                context={context}
++                write={write}
++                lock={lock}
++                foil={foil}
++              />
 +              <div className="side49">
 +                {menu >= 0 && (
 +                  <fieldset>
@@ -1919,6 +1875,47 @@ index 0000000..2e62654
 +                      <>
 +                        {active && (
 +                          <>
++                            <button
++                              onClick={() => {
++                                sessionStorage.setItem("face54", active.id);
++                                window.dispatchEvent(new Event("foil-press54"));
++                              }}
++                            >
++                              Border & quality
++                            </button>
++                            <button
++                              onClick={() => {
++                                ctx.updateFinishes?.(
++                                  new Map([
++                                    [
++                                      active.id,
++                                      {
++                                        source: active.source,
++                                        ...finishFor(
++                                          active,
++                                          foil ? "regular" : "foil",
++                                          {},
++                                        ),
++                                      },
++                                    ],
++                                  ]),
++                                );
++                                context(-1);
++                              }}
++                            >
++                              Move to {foil ? "regular" : "foil"} sheets
++                            </button>
++                            <button
++                              onClick={() => {
++                                const n = Number(
++                                  prompt("How many additional copies?", "1"),
++                                );
++                                if (Number.isInteger(n) && n > 0 && n <= 100)
++                                  for (let i = 0; i < n; i++) duplicate(active);
++                              }}
++                            >
++                              Add quantity
++                            </button>
 +                            <button onClick={() => duplicate(active)}>
 +                              Duplicate
 +                            </button>
@@ -2387,25 +2384,35 @@ index 502242e..23b45a7 100644
  import { cardSizeLabel } from "@/context/SettingsContext";
 diff --git a/src/components/Carton.tsx b/src/components/Carton.tsx
 new file mode 100644
-index 0000000..f3676e9
+index 0000000..aa125d4
 --- /dev/null
 +++ b/src/components/Carton.tsx
-@@ -0,0 +1,638 @@
+@@ -0,0 +1,816 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { get, set } from "idb-keyval";
 +import { useState, useContext, useEffect, useRef } from "react";
 +import { encode } from "uqr";
 +
 +import { ImagesContext } from "@/context/ImagesContext";
-+import { boxDefaults, net49, formats, tiles } from "@/utils/carton";
++import {
++  construction54,
++  single54,
++  constructions,
++  boxDefaults,
++  net49,
++  formats,
++  tiles,
++} from "@/utils/carton";
 +import { deckLink } from "@/utils/deck-kit";
 +import { source } from "@/utils/desk";
 +import { downloadBlob } from "@/utils/download-blob";
 +import { imageDrop } from "@/utils/import51";
++import { sheet54, print54 } from "@/utils/paper54";
 +import { canvas } from "@/utils/production";
 +
 +const names = ["Front", "Right", "Back", "Left", "Top", "Bottom"];
 +const init = {
++  style: constructions[0],
 +  dims: boxDefaults,
 +  wrap: false,
 +  identity: "",
@@ -2452,6 +2459,7 @@ index 0000000..f3676e9
 +    [templates, list] = useState<(typeof init)[]>([]),
 +    [face, pick] = useState(0),
 +    [paper, stock] = useState<keyof typeof formats>("13 × 19"),
++    [one, single] = useState(true),
 +    [test, outline] = useState(false),
 +    [cut, cuts] = useState(true),
 +    [score, scores] = useState(true),
@@ -2498,7 +2506,15 @@ index 0000000..f3676e9
 +    let stop = false;
 +    async function paint() {
 +      enable(false);
-+      const { w, h, d: depth, width, height } = net49(b),
++      const {
++          w,
++          h,
++          d: depth,
++          width,
++          height,
++          clearance,
++          rim,
++        } = construction54(b, d.style),
 +        y = depth + b.flap;
 +      const layout = tiles(width, height, paper);
 +      const ctx = canvas(
@@ -2534,53 +2550,55 @@ index 0000000..f3676e9
 +        );
 +        ctx.restore();
 +      }
-+      if (!test && d.wrap)
-+        await draw(d.panels[0].image || image, 0, y, 2 * (w + depth), h);
-+      if (!test)
-+        for (const [i, [x, t, a, c]] of [
-+          [0, y, w, h],
-+          [w, y, depth, h],
-+          [w + depth, y, w, h],
-+          [2 * w + depth, y, depth, h],
-+          [0, b.flap, w, depth],
-+          [w + depth, y + h, w, depth],
-+        ].entries()) {
-+          const p = d.panels[i];
-+          if (!d.wrap || i > 3 || (i > 0 && p.image)) {
-+            ctx.fillStyle = p.color;
-+            ctx.fillRect(x, t, a, c);
-+            await draw(p.image || (i === 0 ? image : ""), x, t, a, c);
-+          }
-+          if (i === 0) await draw(d.logo, x + a / 2 - 8, t + 5, 16, 16);
-+          ctx.fillStyle = "#0009";
-+          ctx.fillRect(x, t + c - 10, a, 10);
-+          ctx.fillStyle = "white";
-+          ctx.font = "bold 4px sans-serif";
-+          ctx.fillText(
-+            p.text || (i === 0 ? d.title : i === 1 ? d.identity : ""),
-+            x + 2,
-+            t + c - 3,
-+            a - 4,
-+          );
-+          if (i === 2 && d.qr) {
-+            const qr = encode(d.qr, { border: 4 }),
-+              z = 24 / qr.size;
++      if (d.style !== "Lid and base") {
++        if (!test && d.wrap)
++          await draw(d.panels[0].image || image, 0, y, 2 * (w + depth), h);
++        if (!test)
++          for (const [i, [x, t, a, c]] of [
++            [0, y, w, h],
++            [w, y, depth, h],
++            [w + depth, y, w, h],
++            [2 * w + depth, y, depth, h],
++            [0, b.flap, w, depth],
++            [w + depth, y + h, w, depth],
++          ].entries()) {
++            const p = d.panels[i];
++            if (!d.wrap || i > 3 || (i > 0 && p.image)) {
++              ctx.fillStyle = p.color;
++              ctx.fillRect(x, t, a, c);
++              await draw(p.image || (i === 0 ? image : ""), x, t, a, c);
++            }
++            if (i === 0) await draw(d.logo, x + a / 2 - 8, t + 5, 16, 16);
++            ctx.fillStyle = "#0009";
++            ctx.fillRect(x, t + c - 10, a, 10);
 +            ctx.fillStyle = "white";
-+            ctx.fillRect(x + 4, t + 4, 24, 24);
-+            ctx.fillStyle = "black";
-+            qr.data.forEach((row, j) =>
-+              row.forEach((on, k) => {
-+                if (on)
-+                  ctx.fillRect(
-+                    x + 4 + k * z,
-+                    t + 4 + j * z,
-+                    z + 0.02,
-+                    z + 0.02,
-+                  );
-+              }),
++            ctx.font = "bold 4px sans-serif";
++            ctx.fillText(
++              p.text || (i === 0 ? d.title : i === 1 ? d.identity : ""),
++              x + 2,
++              t + c - 3,
++              a - 4,
 +            );
++            if (i === 2 && d.qr) {
++              const qr = encode(d.qr, { border: 4 }),
++                z = 24 / qr.size;
++              ctx.fillStyle = "white";
++              ctx.fillRect(x + 4, t + 4, 24, 24);
++              ctx.fillStyle = "black";
++              qr.data.forEach((row, j) =>
++                row.forEach((on, k) => {
++                  if (on)
++                    ctx.fillRect(
++                      x + 4 + k * z,
++                      t + 4 + j * z,
++                      z + 0.02,
++                      z + 0.02,
++                    );
++                }),
++              );
++            }
 +          }
-+        }
++      }
 +      function line(x: number, y: number, a: number, t: number, f = false) {
 +        if (f ? !score : !cut) return;
 +        ctx.strokeStyle = f ? "#009888" : "#222";
@@ -2591,30 +2609,90 @@ index 0000000..f3676e9
 +        ctx.lineTo(a, t);
 +        ctx.stroke();
 +      }
-+      for (const x of [0, w, w + depth, 2 * w + depth, 2 * (w + depth), width])
-+        line(x, y, x, y + h, x !== 0 && x !== width);
-+      for (const dir of [-1, 1]) {
-+        const t = dir < 0 ? y : y + h,
-+          x = dir < 0 ? 0 : w + depth,
-+          end = t + dir * depth,
-+          tip = end + dir * b.flap;
-+        line(x, t, x + w, t, true);
-+        line(x, end, x + w, end, true);
-+        for (const j of [0, w]) {
-+          line(x + j, t, x + j, end);
-+          line(x + j, end, x + j + (j ? -3 : 3), tip);
++      if (d.style === "Lid and base") {
++        for (const lid of [false, true]) {
++          const D = lid ? rim : depth,
++            W = w + (lid ? clearance : 0),
++            H = h + (lid ? clearance : 0),
++            Y = (lid ? h + depth * 2 + 6 : 0) + D,
++            X = D,
++            tab = Math.min(b.tab, D * 0.8);
++          const panel = d.panels[lid ? 0 : 2];
++          if (!test) {
++            ctx.fillStyle = panel.color;
++            ctx.fillRect(X, Y, W, H);
++            await draw(panel.image || (lid ? image : ""), X, Y, W, H);
++            ctx.fillStyle = "#000a";
++            ctx.fillRect(X, Y + H - 12, W, 12);
++            ctx.fillStyle = "white";
++            ctx.font = "bold 4px sans-serif";
++            ctx.fillText(panel.text || d.title, X + 3, Y + H - 5, W - 6);
++            if (lid) await draw(d.logo, X + 3, Y + 3, 15, 15);
++          }
++          for (const dir of [-1, 1]) {
++            const x = dir < 0 ? X : X + W,
++              t = dir < 0 ? Y : Y + H;
++            line(x, Y, x, Y + H, true);
++            line(x + dir * D, Y, x + dir * D, Y + H);
++            line(X, t, X + W, t, true);
++            line(X, t + dir * D, X + W, t + dir * D);
++            for (const k of [-1, 1]) {
++              const edge = k < 0 ? Y : Y + H;
++              line(x, edge, x + dir * D, edge);
++              line(x, edge, x, edge + k * D, true);
++              line(x, edge, x + dir * tab, edge + k * 1.5);
++              line(
++                x + dir * tab,
++                edge + k * 1.5,
++                x + dir * tab,
++                edge + k * (D - 1.5),
++              );
++              line(x + dir * tab, edge + k * (D - 1.5), x, edge + k * D);
++            }
++          }
 +        }
-+        line(x + 3, tip, x + w - 3, tip);
-+        const other = x ? 0 : w + depth;
-+        line(other, t, other + w, t);
-+        for (const u of [w, 2 * w + depth]) {
-+          const v = t + dir * Math.min(w * 0.46, depth * 0.7);
-+          line(u, t, u + depth, t, true);
-+          line(u, t, u + 3, v);
-+          line(u + 3, v, u + depth - 3, v);
-+          line(u + depth - 3, v, u + depth, t);
++      } else {
++        for (const x of [
++          0,
++          w,
++          w + depth,
++          2 * w + depth,
++          2 * (w + depth),
++          width,
++        ])
++          line(x, y, x, y + h, x !== 0 && x !== width);
++        for (const dir of [-1, 1]) {
++          const t = dir < 0 ? y : y + h,
++            x = dir < 0 ? 0 : w + depth,
++            end = t + dir * depth,
++            tip = end + dir * b.flap;
++          line(x, t, x + w, t, true);
++          line(x, end, x + w, end, true);
++          for (const j of [0, w]) {
++            line(x + j, t, x + j, end);
++            line(x + j, end, x + j + (j ? -3 : 3), tip);
++          }
++          line(x + 3, tip, x + w - 3, tip);
++          const other = x ? 0 : w + depth;
++          line(other, t, other + w, t);
++          for (const u of [w, 2 * w + depth]) {
++            const v = t + dir * Math.min(w * 0.46, depth * 0.7);
++            line(u, t, u + depth, t, true);
++            line(u, t, u + 3, v);
++            line(u + 3, v, u + depth - 3, v);
++            line(u + depth - 3, v, u + depth, t);
++          }
++          line(2 * (w + depth), t, width, t);
 +        }
-+        line(2 * (w + depth), t, width, t);
++        if (d.style === "Token compartment") {
++          const Y = height - h + 1,
++            T = Math.min(b.tab, Math.max(4, depth * 0.25)),
++            W = w - 2 * b.wall - 1,
++            H = h - 2 * b.wall - 2;
++          for (const x of [0, T, T + W, T * 2 + W])
++            line(x, Y, x, Y + H, x === T || x === T + W);
++          for (const y0 of [Y, Y + H]) line(0, y0, T * 2 + W, y0);
++        }
 +      }
 +      if (stop || !ref.current) return;
 +      const out = ref.current;
@@ -2629,7 +2707,11 @@ index 0000000..f3676e9
 +          layout.cols +
 +          " across × " +
 +          layout.rows +
-+          " down · 5 mm tile overlap",
++          " down · " +
++          (layout.count === 1
++            ? "Single sheet"
++            : "Requires tiling. Single-sheet choice · " +
++              (single54(width, height) || "No supported size")),
 +      );
 +      enable(true);
 +    }
@@ -2717,8 +2799,12 @@ index 0000000..f3676e9
 +    const { PDFDocument } = await import("pdf-lib"),
 +      doc = await PDFDocument.create(),
 +      mm = 72 / 25.4;
-+    const { width, height } = net49(b),
++    const { width, height } = construction54(b, d.style),
 +      { w, h, rows, cols } = tiles(width, height, paper);
++    if (one && rows * cols > 1)
++      throw Error(
++        "Single sheet only. Choose a larger size or reduce box dimensions.",
++      );
 +    const img = await doc.embedPng(ref.current!.toDataURL());
 +    for (let j = 0; j < rows; j++)
 +      for (let i = 0; i < cols; i++) {
@@ -2739,6 +2825,77 @@ index 0000000..f3676e9
 +    <div className="lab-grid">
 +      <fieldset>
 +        <h3>Box & inserts</h3>
++        <label>
++          Construction
++          <select
++            aria-label="Construction"
++            value={d.style}
++            onChange={(e) => {
++              const style = e.target.value;
++              edit({
++                ...d,
++                style,
++                dims: {
++                  ...b,
++                  cards: style === "Standard tuck" ? 60 : 100,
++                  tokens:
++                    style === "Standard tuck"
++                      ? 0
++                      : style === "Token compartment"
++                        ? Math.max(b.tokens, 10)
++                        : b.tokens,
++                  sleeves: style === "Double sleeved" ? 2 : 1,
++                  measured: 0,
++                  customWidth: 0,
++                  customHeight: 0,
++                },
++              });
++            }}
++          >
++            {constructions.map((n) => (
++              <option key={n}>{n}</option>
++            ))}
++          </select>
++        </label>
++        <p>
++          Custom width and height override the card footprint in mm. Zero uses
++          the selected sleeve dimensions. The folding model illustrates a tuck
++          box. Use the flat template for the tray and divider.
++        </p>
++        <button
++          onClick={() => {
++            const g = sheet54(215.9, 279.4);
++            g.font = "bold 6px sans-serif";
++            g.fillText(d.title + " · " + d.style, 14, 22, 186);
++            g.font = "4px sans-serif";
++            [
++              "Print at actual size. Start with a paper test.",
++              "Cut the solid outline. Score the dashed lines before folding.",
++              ...(d.style === "Lid and base"
++                ? [
++                    "Cut the two crosses apart. Fold the four walls on each cross.",
++                    "Glue the four corner tabs inside each tray. Allow to dry.",
++                    "Place the shallow lid over the deep base.",
++                  ]
++                : [
++                    "Fold the side panels and glue the long narrow seam inside.",
++                    "Fold the dust flaps inward, then close the bottom tuck.",
++                    ...(d.style === "Token compartment"
++                      ? [
++                          "Fold the divider tabs. Test fit beside the token stack.",
++                          "Attach tabs to the inside walls before closing the box.",
++                        ]
++                      : []),
++                    "Load the cards and close the top flap.",
++                  ]),
++            ].forEach((v, i) =>
++              g.fillText(i + 1 + ". " + v, 14, 38 + 10 * i, 186),
++            );
++            void print54([g], "assembly").catch((e) => say(String(e)));
++          }}
++        >
++          Assembly PDF
++        </button>
 +        <label>
 +          Color identity
 +          <input
@@ -2914,7 +3071,25 @@ index 0000000..f3676e9
 +          />
 +          Score lines
 +        </label>
-+        <p>{note}</p>
++        <label>
++          <input type="checkbox" checked={one} onChange={() => single(!one)} />{" "}
++          Single sheet only · no tiling
++        </label>
++        <button
++          onClick={() => {
++            try {
++              const n = construction54(b, d.style),
++                f = single54(n.width, n.height);
++              if (f) stock(f);
++              else say("No supported sheet fits. Reduce box dimensions.");
++            } catch (e) {
++              say(String(e));
++            }
++          }}
++        >
++          Smallest fitting sheet
++        </button>
++        <p role="status">{note}</p>
 +        <canvas ref={ref} style={{ width: "100%" }} />
 +        <label>
 +          Fold preview
@@ -3027,6 +3202,350 @@ index 0000000..f3676e9
 +        </button>
 +      </fieldset>
 +    </div>
++  );
++}
+diff --git a/src/components/Controls54.tsx b/src/components/Controls54.tsx
+new file mode 100644
+index 0000000..0ac8106
+--- /dev/null
++++ b/src/components/Controls54.tsx
+@@ -0,0 +1,338 @@
++import { get, del } from "idb-keyval";
++import { useContext, useEffect, useState, useRef } from "react";
++
++import { ImagesContext, type ImageData } from "@/context/ImagesContext";
++import { getQueryKeyForImageData } from "@/queries/images";
++import { useSettingsStore } from "@/store/settingsStore";
++import { pref, save } from "@/utils/desk";
++import { readCustom } from "@/utils/edition";
++import { hydrateImageQueryData } from "@/utils/imageQueryCache";
++import { isBlobReadable } from "@/utils/is-blob-readable";
++import { jobSchema, jobs } from "@/utils/jobs";
++import { checkpoint } from "@/utils/recovery";
++
++const defaults = {
++  scale: 100,
++  text: 14,
++  panel: 330,
++  shortcuts: {} as Record<string, string>,
++  compact: false,
++};
++export function Controls54({
++  go,
++  commands,
++  settings,
++}: {
++  go: (v: string) => void;
++  commands: Record<string, string>;
++  settings: boolean;
++}) {
++  const [p, change] = useState(() => pref("ui54", defaults)),
++    [q, search] = useState("");
++  const dialog = useRef<HTMLDialogElement>(null);
++  function edit(v: Partial<typeof p>) {
++    const next = { ...p, ...v };
++    change(next);
++    save("ui54", next);
++  }
++  const options = Object.entries(commands).filter(([, name]) =>
++    name.toLowerCase().includes(q.trim().toLowerCase()),
++  );
++  function run(id: string) {
++    dialog.current?.close();
++    go(id);
++  }
++  useEffect(() => {
++    function record(e: Event) {
++      try {
++        const counts = pref<Record<string, number>>("diagnostics54", {});
++        save("diagnostics54", {
++          ...counts,
++          [e.type]: (counts[e.type] ?? 0) + 1,
++          last: Date.now(),
++        });
++      } catch {
++        return;
++      }
++    }
++    window.addEventListener("error", record);
++    window.addEventListener("unhandledrejection", record);
++    return () => {
++      window.removeEventListener("error", record);
++      window.removeEventListener("unhandledrejection", record);
++    };
++  }, []);
++  useEffect(() => {
++    function keys(e: KeyboardEvent) {
++      if (
++        e.repeat ||
++        e.isComposing ||
++        document.querySelector(
++          '[role="dialog"][data-state="open"],dialog[open]',
++        )
++      )
++        return;
++      if (
++        (e.ctrlKey || e.metaKey) &&
++        e.shiftKey &&
++        e.key.toLowerCase() === "p"
++      ) {
++        e.preventDefault();
++        search("");
++        dialog.current?.showModal();
++        return;
++      }
++      if (
++        e.altKey &&
++        e.shiftKey &&
++        !e.ctrlKey &&
++        p.shortcuts[e.key.toLowerCase()]
++      ) {
++        e.preventDefault();
++        go(p.shortcuts[e.key.toLowerCase()]);
++      }
++    }
++    window.addEventListener("keydown", keys, true);
++    return () => window.removeEventListener("keydown", keys, true);
++  }, [go, p.shortcuts]);
++  useEffect(() => {
++    const root = document.documentElement;
++    root.style.setProperty("--ui54", String(p.scale / 100));
++    root.style.setProperty("--text54", p.text + "px");
++    root.style.setProperty("--wide54", p.panel + "px");
++    root.classList.toggle("dense54", p.compact);
++  }, [p]);
++  return (
++    <>
++      <dialog ref={dialog} className="commands54">
++        <input
++          autoFocus
++          placeholder="Find a command"
++          value={q}
++          onChange={(e) => search(e.target.value)}
++          onKeyDown={(e) => {
++            if (e.key === "Enter" && options.length) run(options[0][0]);
++          }}
++        />
++        {options.map(([id, label]) => (
++          <button key={id} onClick={() => run(id)}>
++            {label}
++          </button>
++        ))}
++        <button onClick={() => dialog.current?.close()}>Close</button>
++      </dialog>
++      {settings && (
++        <section className="ws-page lab">
++          <h2>Workspace preferences</h2>
++          <fieldset>
++            {(["scale", "text", "panel"] as const).map((k, i) => (
++              <label key={k}>
++                {
++                  [
++                    "Interface scale (%)",
++                    "Text size (px)",
++                    "Tool panel width (px)",
++                  ][i]
++                }{" "}
++                · {p[k]}
++                <input
++                  type="range"
++                  min={[80, 12, 220][i]}
++                  max={[135, 22, 600][i]}
++                  value={p[k]}
++                  onChange={(e) => edit({ [k]: +e.target.value })}
++                />
++              </label>
++            ))}
++            <label>
++              <input
++                type="checkbox"
++                checked={p.compact}
++                onChange={() => edit({ compact: !p.compact })}
++              />{" "}
++              Compact spacing
++            </label>
++            <button onClick={() => edit(defaults)}>
++              Reset workspace preferences
++            </button>
++            <details>
++              <summary>Shortcut editor · Alt + Shift + number</summary>
++              {Array.from({ length: 9 }, (_, i) => (
++                <label key={i}>
++                  Alt + Shift + {i + 1}
++                  <select
++                    value={p.shortcuts[i + 1] ?? ""}
++                    onChange={(e) =>
++                      edit({
++                        shortcuts: { ...p.shortcuts, [i + 1]: e.target.value },
++                      })
++                    }
++                  >
++                    <option value="">Unassigned</option>
++                    {Object.entries(commands).map(([id, name]) => (
++                      <option value={id} key={id}>
++                        {name}
++                      </option>
++                    ))}
++                  </select>
++                </label>
++              ))}
++            </details>
++            <p>
++              Ctrl+Shift+P opens commands. Ctrl+K finds decks and tools. Ctrl+Z
++              and Ctrl+Y undo and redo project edits.
++            </p>
++          </fieldset>
++          <Integrity54 />
++        </section>
++      )}
++    </>
++  );
++}
++function Integrity54() {
++  const ctx = useContext(ImagesContext),
++    [busy, wait] = useState(false),
++    [note, say] = useState(""),
++    stop = useRef(false);
++  useEffect(
++    () => () => {
++      stop.current = true;
++    },
++    [],
++  );
++  async function inspect(fix: boolean) {
++    stop.current = false;
++    wait(true);
++    try {
++      const store = useSettingsStore.getState(),
++        projects = store.projects;
++      const custom = await readCustom(),
++        good = new Map<string, ImageData>(),
++        issues: string[] = [],
++        found = new Map<string, ImageData>();
++      for (const c of custom)
++        for (const f of [c.front, c.back])
++          if (f && (await isBlobReadable(f.file))) good.set(f.hash, f);
++      let i = 0;
++      for (const [name, project] of Object.entries(projects)) {
++        if (stop.current)
++          return say("Stopped. Completed repairs have recovery checkpoints.");
++        say("Inspecting " + ++i + " / " + Object.keys(projects).length);
++        for (const s of project.slots)
++          for (const f of [s.front, s.back]) {
++            if (!f || !("file" in f) || (await isBlobReadable(f.file)))
++              continue;
++            const cache = await hydrateImageQueryData(
++              getQueryKeyForImageData(f),
++            );
++            const copy =
++              good.get(f.hash) ??
++              (cache && "original" in cache && cache.original instanceof File
++                ? { ...f, file: cache.original }
++                : null);
++            if (copy) found.set(f.hash, copy);
++            issues.push(
++              name +
++                " · " +
++                f.file.name +
++                (copy ? " · exact reference available" : " · relink manually"),
++            );
++          }
++        if (
++          fix &&
++          project.slots.some((s) =>
++            [s.front, s.back].some(
++              (f) => f && "file" in f && found.has(f.hash),
++            ),
++          )
++        ) {
++          if (ctx.isProjectDirty && ctx.activeProjectName === name) {
++            issues.push("Save the open deck before repair.");
++            continue;
++          }
++          await checkpoint(name, project, "Previous");
++          if (useSettingsStore.getState().projects[name] !== project)
++            throw Error("Deck changed. Check again.");
++          function restore(f: ImageData | null) {
++            return f && "file" in f ? (found.get(f.hash) ?? f) : f;
++          }
++          store.importProjects({
++            [name]: {
++              ...project,
++              slots: project.slots.map((s) => ({
++                ...s,
++                front: restore(s.front),
++                back: restore(s.back),
++              })),
++            },
++          });
++          if (name === ctx.activeProjectName) ctx.loadProject(name);
++        }
++      }
++      for (const j of await jobs())
++        if (!jobSchema.safeParse(j).success || !(await isBlobReadable(j.file)))
++          issues.push(j.title + " · check saved PDF");
++      say(
++        i +
++          " decks checked. " +
++          (fix ? "Repair pass completed. Check again. " : "") +
++          issues.length +
++          " findings. " +
++          issues.slice(0, 15).join(" / "),
++      );
++    } catch (e) {
++      say(String(e));
++    } finally {
++      wait(false);
++    }
++  }
++  return (
++    <fieldset>
++      <h3>Database integrity</h3>
++      <p>
++        Check saved local faces and print jobs. Repair uses matching file hashes
++        from personal versions or the cache. No projects are deleted. Use
++        Dashboard for online cache repair.
++      </p>
++      <div>
++        <button disabled={busy} onClick={() => void inspect(false)}>
++          Inspect library
++        </button>
++        <button
++          disabled={busy}
++          onClick={() => {
++            if (
++              confirm(
++                "Checkpoint affected projects and restore available file references?",
++              )
++            )
++              void inspect(true);
++          }}
++        >
++          Repair references
++        </button>
++        {busy && (
++          <button
++            onClick={() => {
++              stop.current = true;
++            }}
++          >
++            Cancel
++          </button>
++        )}
++        <button
++          onClick={() =>
++            void get("press54pending").then(async (value) => {
++              if (value && confirm("Discard the interrupted image batch?"))
++                await del("press54pending");
++              say("No active changes removed.");
++            })
++          }
++        >
++          Clear temporary batch
++        </button>
++      </div>
++      <p role="status">{note}</p>
++    </fieldset>
 +  );
 +}
 diff --git a/src/components/CustomArt.tsx b/src/components/CustomArt.tsx
@@ -6181,6 +6700,256 @@ index 0000000..061d946
 +        })}
 +      </div>
 +    </fieldset>
++  );
++}
+diff --git a/src/components/Guide54.tsx b/src/components/Guide54.tsx
+new file mode 100644
+index 0000000..464b353
+--- /dev/null
++++ b/src/components/Guide54.tsx
+@@ -0,0 +1,244 @@
++import { useContext, useRef, useState, useEffect } from "react";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { scan } from "@/utils/accessories";
++import { pref, save } from "@/utils/desk";
++import { pack54, sheet54, print54 } from "@/utils/paper54";
++import { describe } from "@/utils/print-history";
++
++const modes = [
++  "Card",
++  "Double-sided cards",
++  "Half page",
++  "Full page",
++  "Foldable insert",
++  "Custom token",
++];
++export function Guide54() {
++  const { sortedSlots: slots, activeProjectName } = useContext(ImagesContext);
++  const leaders = slots
++    .filter((s) => s.source?.leader || s.source?.commander?.length)
++    .map((s) => describe(s).name);
++  const name =
++      activeProjectName ||
++      slots.find((s) => s.source)?.source?.title ||
++      "Play guide",
++    key = "guide54:" + JSON.stringify(name);
++  const [text, write] = useState(() =>
++      pref(
++        key,
++        leaders.join(" + ") +
++          "\nOpening hand\n\nTriggers\n\nTutor targets\n\nCommander damage · 0 / 21",
++      ),
++    ),
++    [mode, pick] = useState(modes[0]),
++    [busy, wait] = useState(false),
++    [note, say] = useState("");
++  const ctl = useRef<AbortController | undefined>(undefined);
++  useEffect(() => () => ctl.current?.abort(), []);
++  function edit(v: string) {
++    write(v);
++    save(key, v);
++  }
++  async function analyze() {
++    const task = new AbortController();
++    ctl.current = task;
++    wait(true);
++    try {
++      const r = await scan(slots, task.signal);
++      task.signal.throwIfAborted();
++      const cards = r.cards.map((c) => ({
++        name: c.name,
++        body:
++          c.oracle_text ??
++          c.card_faces?.map((f) => f.oracle_text).join("\n") ??
++          "",
++        type: c.type_line ?? "",
++      }));
++      const group = (re: RegExp) =>
++        cards.filter((c) => re.test(c.body)).map((c) => c.name);
++      const ramp = cards
++        .filter(
++          (c) =>
++            !c.type.includes("Land") &&
++            /add \{|land card.*battlefield/i.test(c.body),
++        )
++        .map((c) => c.name);
++      const draw = group(/draw (a|two|three|x) cards?/i),
++        tutors = group(/search your library/i);
++      const out = [
++        "COMMANDER",
++        ...leaders,
++        ...cards.filter((c) => leaders.includes(c.name)).map((c) => c.body),
++        "",
++        "OPENING HAND",
++        "Look for 3 lands and early access to commander colors. Check mana costs before keeping.",
++        "Mana candidates · " + ramp.slice(0, 5).join(", "),
++        "Card draw · " + draw.slice(0, 5).join(", "),
++        "",
++        "TUTOR CHECKLIST",
++        "Search effects · " + tutors.join(", "),
++        "Consider mana or draw candidates above. Check each tutor's restrictions.",
++        "",
++        "INTERACTIONS TO REVIEW",
++      ];
++      for (const [source, trigger] of [
++        [/create .*token/i, /whenever .*enters?/i],
++        [/draw .*card/i, /whenever .*draw/i],
++        [/sacrifice/i, /whenever .*dies/i],
++        [/counter on/i, /whenever .*counter/i],
++      ]) {
++        const a = group(source),
++          b = group(trigger);
++        for (const s of a.slice(0, 3)) {
++          const t = b.find((v) => v !== s);
++          if (t) out.push(s + " + " + t + " · check conditions and timing");
++        }
++      }
++      out.push("", "TRIGGERS");
++      for (const c of cards)
++        for (const line of c.body.split("\n"))
++          if (/\b(when|whenever|at the beginning)\b/i.test(line))
++            out.push(c.name + " — " + line);
++      out.push(
++        "",
++        "TOKENS AND COUNTERS",
++        ...r.rows.map((x) => x.qty + " × " + x.name),
++        ...group(/counters? on|\+1\/\+1 counter/i).map(
++          (n) => n + " · check counters",
++        ),
++        "",
++        "KEYWORDS",
++      );
++      for (const [word, meaning] of Object.entries({
++        Flying: "Blocked only by flying or reach.",
++        Haste: "Can attack and use tap abilities immediately.",
++        Trample: "After lethal to blockers, excess can hit the defender.",
++        Ward: "An opponent targeting it must pay ward or the spell or ability is countered.",
++        Vigilance: "Attacking does not tap it.",
++        Lifelink: "Damage dealt gains that much life.",
++        Eminence: "Check the listed condition and which zones enable it.",
++      }))
++        if (group(new RegExp("\\b" + word + "\\b", "i")).length)
++          out.push(word + " — " + meaning);
++      out.push(
++        "",
++        "COMMANDER DAMAGE",
++        "Track each opposing commander separately.",
++        "A ____ / 21   B ____ / 21   C ____ / 21   D ____ / 21",
++      );
++      edit(out.join("\n"));
++      say(
++        cards.length +
++          " printings analyzed · " +
++          r.skipped +
++          " copies unresolved. Review all inferred interactions, quantities and strategy.",
++      );
++    } catch (e) {
++      say(String(e));
++    } finally {
++      wait(false);
++    }
++  }
++  async function output() {
++    wait(true);
++    try {
++      const card = [0, 1, 5].includes(modes.indexOf(mode)),
++        w = card ? 63 : 190,
++        h = card ? 88 : mode === "Full page" ? 250 : 125;
++      const parts = pack54(
++        text,
++        card ? 35 : 94,
++        card ? 20 : Math.floor((h - 16) / 5),
++      );
++      if (parts.length > 90)
++        throw Error("Shorten the guide to 90 panels or fewer.");
++      const per = card ? 9 : h === 250 ? 1 : 2,
++        duplex = mode === modes[1];
++      const pages: CanvasRenderingContext2D[] = [];
++      for (let start = 0; start < parts.length; start += per * (duplex ? 2 : 1))
++        for (const back of duplex ? [false, true] : [false]) {
++          const g = sheet54(215.9, 279.4);
++          pages.push(g);
++          for (let i = 0; i < per; i++) {
++            const n = start + i * (duplex ? 2 : 1) + Number(back),
++              lines = parts[n];
++            if (!lines) continue;
++            const x = card ? 13.45 + 63 * (back ? 2 - (i % 3) : i % 3) : 12.95,
++              y = card ? 7.7 + 88 * Math.floor(i / 3) : 14.7 + i * h;
++            g.strokeRect(x, y, w, h);
++            g.font = "bold 3.3px sans-serif";
++            g.fillText(
++              name + " · " + (n + 1) + "/" + parts.length,
++              x + 3,
++              y + 6,
++              w - 6,
++            );
++            g.font = (card ? 2.65 : 3.25) + "px sans-serif";
++            lines.forEach((l, j) =>
++              g.fillText(l, x + 3, y + 12 + j * (card ? 3.64 : 5), w - 6),
++            );
++          }
++          if (mode === "Foldable insert") {
++            g.setLineDash([2, 1]);
++            g.strokeRect(12.95, 14.7, 190, 250);
++            g.fillText("Fold", 3, 139, 9);
++          }
++        }
++      await print54(pages, "commander-guide");
++    } catch (e) {
++      say(String(e));
++    } finally {
++      wait(false);
++    }
++  }
++  return (
++    <section className="ws-page lab">
++      <h2>Commander companion · {name}</h2>
++      <p>
++        Generate an editable draft from printing data. Suggestions use text
++        patterns and need review. Drafts save locally per deck. For custom
++        tokens, enter the name, type, abilities and stats.
++      </p>
++      <fieldset disabled={busy}>
++        <button
++          disabled={!slots.length}
++          onClick={() => {
++            if (confirm("Replace this draft using the current deck?"))
++              void analyze();
++          }}
++        >
++          Analyze current deck
++        </button>
++        <textarea
++          aria-label="Guide text"
++          style={{
++            width: "100%",
++            minHeight: 380,
++            padding: 14,
++            background: "var(--base)",
++          }}
++          value={text}
++          onChange={(e) => edit(e.target.value)}
++        />
++        <select
++          aria-label="Guide format"
++          value={mode}
++          onChange={(e) => pick(e.target.value)}
++        >
++          {modes.map((m) => (
++            <option key={m}>{m}</option>
++          ))}
++        </select>
++        <button disabled={!text.trim()} onClick={() => void output()}>
++          Export guide PDF
++        </button>
++        <p>Print Letter at actual size. Paired pages use a long-edge flip.</p>
++      </fieldset>
++      {busy && (
++        <button onClick={() => ctl.current?.abort()}>Stop analysis</button>
++      )}
++      <p role="status">{note}</p>
++    </section>
 +  );
 +}
 diff --git a/src/components/Header/Accessories.tsx b/src/components/Header/Accessories.tsx
@@ -14779,7 +15548,7 @@ index 0000000..4e37369
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..8bd05e7 100644
+index 5484f0b..6a1b641 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -14822,7 +15591,7 @@ index 5484f0b..8bd05e7 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 5.3 · Updates"}
++            : "Foil 5.4 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -15178,10 +15947,10 @@ index 0000000..39732a9
 +}
 diff --git a/src/components/Hub53.tsx b/src/components/Hub53.tsx
 new file mode 100644
-index 0000000..310e66e
+index 0000000..4036665
 --- /dev/null
 +++ b/src/components/Hub53.tsx
-@@ -0,0 +1,450 @@
+@@ -0,0 +1,456 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { useContext, useEffect, useRef, useState } from "react";
 +
@@ -15389,6 +16158,11 @@ index 0000000..310e66e
 +  );
 +}
 +const tasks = [
++  ["Art tools", "press54", "Borders, bleed and detail"],
++  ["Live decks", "live54", "Sync and prepare updates"],
++  ["Companion", "guide54", "Create a play guide"],
++  ["Paper tests", "material54", "Compare printed stocks"],
++  ["Workspace", "ui54", "Customize and inspect library"],
 +  ["Deck", "decks", "Open and synchronize"],
 +  ["Artwork", "database", "Find printings and favorites"],
 +  ["Organization", "organize", "Arrange by edge and finish"],
@@ -15533,7 +16307,8 @@ index 0000000..310e66e
 +                new Blob([
 +                  JSON.stringify(
 +                    {
-+                      version: "5.3",
++                      version: "5.4",
++                      runtime: pref("diagnostics54", {}),
 +                      mode,
 +                      stats,
 +                      cards: ctx.sortedSlots.length,
@@ -15546,7 +16321,7 @@ index 0000000..310e66e
 +                    2,
 +                  ),
 +                ]),
-+                "diagnostics53.json",
++                "diagnostics54.json",
 +              )
 +            }
 +          >
@@ -16299,6 +17074,358 @@ index 0000000..9e0e4b7
 +    </details>
 +  );
 +}
+diff --git a/src/components/Live54.tsx b/src/components/Live54.tsx
+new file mode 100644
+index 0000000..93cbbab
+--- /dev/null
++++ b/src/components/Live54.tsx
+@@ -0,0 +1,346 @@
++import { useState, useEffect, useContext, useRef, useEffectEvent } from "react";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { loadDeck, resolveDeck } from "@/hooks/useDeckLink";
++import { useSettingsStore } from "@/store/settingsStore";
++import { listAccount, type RemoteDeck } from "@/utils/account";
++import {
++  checkLink,
++  projectLinks,
++  scanDecks,
++  type ReadResult,
++} from "@/utils/deck-checks";
++import { pref, save } from "@/utils/desk";
++import { inventoryPlan } from "@/utils/prepare52";
++import { comparePrints } from "@/utils/print-history";
++import { planSync } from "@/utils/sync-deck";
++import { useFlow } from "@/utils/workflow";
++
++import { Thumb } from "./Bench";
++import { toaster } from "./ui/toaster.shared";
++
++type Entry = { id: string; at: number; detail: string };
++export function Live54({
++  active,
++  go,
++}: {
++  active: boolean;
++  go: (page: string) => void;
++}) {
++  const ctx = useContext(ImagesContext);
++  const [rows, list] = useState<RemoteDeck[]>([]),
++    [log, history] = useState(() => pref<Entry[]>("events54", [])),
++    [intervals, plan] = useState(() =>
++      pref<Record<string, number>>("schedule54", {}),
++    ),
++    [auto, enable] = useState(() => pref("import54", false)),
++    [note, say] = useState(""),
++    [busy, wait] = useState(false),
++    [results, show] = useState<Record<string, ReadResult>>({});
++  const task = useRef<AbortController | undefined>(undefined);
++  const links = projectLinks(ctx.projects).links.filter((l) => !l.backup);
++  function record(id: string, detail: string, notify = false) {
++    const previous = pref<Entry[]>("events54", []);
++    const next = [{ id, detail, at: Date.now() }, ...previous].slice(0, 600);
++    save("events54", next);
++    history(next);
++    if (notify && previous.find((v) => v.id === id)?.detail !== detail)
++      toaster.create({
++        type: "info",
++        title: "Archidekt · " + detail,
++        duration: 7000,
++      });
++  }
++  async function add(row: RemoteDeck, signal: AbortSignal) {
++    const id = String(row.id),
++      r = await loadDeck(id, signal);
++    signal.throwIfAborted();
++    if (r.missing)
++      throw Error("Incomplete data. Review " + row.name + " on Archidekt.");
++    const store = useSettingsStore.getState();
++    if (projectLinks(store.projects, true).links.some((l) => l.deck === id))
++      return;
++    const base = row.name.trim() || "Deck " + id;
++    let n = base;
++    for (
++      let i = 1;
++      n in store.projects || / · before sync( \d+)?$/.test(n);
++      i++
++    )
++      n = base + " (" + i + ")";
++    store.importProjects({
++      [n]: { slots: r.slotItems, library: { modified: Date.now() } },
++    });
++    record(id, "Imported " + n, true);
++  }
++  async function run(fn: (signal: AbortSignal) => Promise<void>) {
++    if (task.current) return;
++    const work = new AbortController();
++    task.current = work;
++    wait(true);
++    try {
++      say("Reading Archidekt…");
++      await fn(work.signal);
++      work.signal.throwIfAborted();
++      say("Refresh complete. Review changes before saving them.");
++    } catch (e) {
++      say(
++        work.signal.aborted
++          ? "Stopped. Completed imports remain saved."
++          : String(e),
++      );
++    } finally {
++      task.current = undefined;
++      wait(false);
++    }
++  }
++  async function refresh(signal: AbortSignal) {
++    const remote = await listAccount(signal);
++    signal.throwIfAborted();
++    const prior = pref<Record<string, string> | null>("list54", null),
++      next = Object.fromEntries(remote.map((r) => [String(r.id), r.name]));
++    list(remote);
++    if (prior) {
++      for (const id of Object.keys(prior))
++        if (!next[id])
++          record(
++            id,
++            prior[id] + " no longer listed. Local copy retained.",
++            true,
++          );
++      for (const row of remote) {
++        const id = String(row.id);
++        if (prior[id] === row.name) continue;
++        record(
++          id,
++          prior[id]
++            ? prior[id] + " renamed to " + row.name
++            : "New deck · " + row.name,
++          true,
++        );
++        if (auto && !prior[id]) {
++          await add(row, signal);
++          await new Promise((r) => setTimeout(r, 600));
++        }
++      }
++    }
++    save("list54", next);
++  }
++  async function check(ids: string[], signal: AbortSignal) {
++    const changes: Promise<void>[] = [];
++    await scanDecks(ids, signal, (id, result) => {
++      show((old) => ({ ...old, [id]: result }));
++      const current = links.filter((l) => l.deck === id);
++      for (const l of current) {
++        const status = checkLink(l, result);
++        record(
++          id,
++          l.project + " · " + status.detail,
++          status.status !== "current",
++        );
++        if ("deck" in result) {
++          window.dispatchEvent(
++            new CustomEvent("foil-deck-read", {
++              detail: { id, deck: result.deck },
++            }),
++          );
++          if (status.status === "changed")
++            changes.push(
++              (async () => {
++                const data = await resolveDeck(id, result.deck, signal);
++                signal.throwIfAborted();
++                if (data.missing)
++                  throw Error("Partial deck. Retry before saving.");
++                const diff = planSync(l.slots, data.slotItems, id),
++                  copies = inventoryPlan(
++                    diff.next,
++                    ctx.projects[l.project].printLog?.owned ?? [],
++                    useFlow.getState().extras,
++                  );
++                record(
++                  id,
++                  l.project +
++                    " · " +
++                    copies.filter((c) => c.reason === "Print").length +
++                    " need printing · " +
++                    copies.filter((c) => c.copy).length +
++                    " spares · " +
++                    diff.changes.join(" / ").slice(0, 1800),
++                );
++              })().catch(() => {
++                if (!signal.aborted)
++                  record(id, "Detailed lookup failed. Retry when online.");
++              }),
++            );
++        }
++      }
++    });
++    await Promise.all(changes);
++  }
++  const scheduled = useEffectEvent(() => {
++    if (task.current || !navigator.onLine) return;
++    const due = (id: string) =>
++      intervals[id] > 0 &&
++      Date.now() - pref<number>("checked54" + id, 0) >= intervals[id] * 60000;
++    const ids = [...new Set(links.map((l) => l.deck).filter(due))];
++    if (!ids.length && !due("list")) return;
++    void run(async (signal) => {
++      for (const id of ids) save("checked54" + id, Date.now());
++      if (ids.length) await check(ids, signal);
++      if (due("list")) {
++        save("checked54list", Date.now());
++        await refresh(signal);
++      }
++    });
++  });
++  useEffect(() => {
++    const timer = setInterval(scheduled, 60000);
++    return () => {
++      clearInterval(timer);
++      task.current?.abort();
++    };
++  }, []);
++  if (!active) return null;
++  function schedule(id: string) {
++    return (
++      <select
++        aria-label={"Schedule " + id}
++        value={intervals[id] ?? 0}
++        onChange={(e) => {
++          const next = { ...intervals, [id]: +e.target.value };
++          plan(next);
++          save("schedule54", next);
++        }}
++      >
++        {[0, 15, 60, 360, 1440].map((n) => (
++          <option value={n} key={n}>
++            {n ? "Every " + n + " min" : "No recurring check"}
++          </option>
++        ))}
++      </select>
++    );
++  }
++  return (
++    <section className="ws-page lab">
++      <h2>Archidekt live manager</h2>
++      <p>
++        Schedules run while the app is open. Set up a baseline with Refresh
++        account. Optional imports add newly listed decks only. Saved projects
++        are never deleted by a check.
++      </p>
++      <fieldset disabled={busy}>
++        <div>
++          <button onClick={() => go("account")}>Account and sign-in</button>
++          <button onClick={() => void run(refresh)}>Refresh account</button>
++          {schedule("list")}
++          <label>
++            <input
++              type="checkbox"
++              checked={auto}
++              onChange={() => {
++                enable(!auto);
++                save("import54", !auto);
++              }}
++            />
++            Import newly listed decks
++          </label>
++          <button
++            onClick={() =>
++              void run((s) =>
++                check(
++                  links.map((l) => l.deck),
++                  s,
++                ),
++              )
++            }
++          >
++            Check linked decks
++          </button>
++        </div>
++      </fieldset>
++      {busy && <button onClick={() => task.current?.abort()}>Cancel</button>}
++      <p role="status">{note}</p>
++      {rows
++        .filter((r) => !links.some((l) => l.deck === String(r.id)))
++        .map((r) => (
++          <div key={r.id}>
++            {r.name} · {r.size} cards · {r.updatedAt || "Date unavailable"}{" "}
++            <button disabled={busy} onClick={() => void run((s) => add(r, s))}>
++              Import
++            </button>
++          </div>
++        ))}
++      {links.map((l) => {
++        const p = ctx.projects[l.project],
++          remote = rows.find((r) => String(r.id) === l.deck),
++          leader = l.slots.find(
++            (s) => s.source?.leader || s.source?.commander?.length,
++          ),
++          diff = comparePrints(p.slots, p.printLog?.owned),
++          status = checkLink(l, results[l.deck]),
++          synced = Math.max(...l.slots.map((s) => s.source?.synced ?? 0));
++        return (
++          <fieldset key={l.deck + l.project}>
++            <div>
++              {leader?.front && (
++                <span className="mini52">
++                  <Thumb face={leader.front} />
++                </span>
++              )}
++              <strong>{remote?.name ?? l.title}</strong>
++              {l.project} · {l.slots.length} cards ·{" "}
++              {leader?.source?.commander?.join(" ")} · {status.detail} ·{" "}
++              {Math.round(
++                100 * (1 - diff.pending.length / Math.max(1, diff.rows.length)),
++              )}
++              % assembled
++            </div>
++            <p>
++              Remote edit · {remote?.updatedAt || "Unavailable"} · Last sync ·{" "}
++              {synced ? new Date(synced).toLocaleString() : "Unknown"} ·{" "}
++              {diff.pending.length} local replacements
++            </p>
++            <div>
++              {schedule(l.deck)}
++              <button
++                disabled={busy}
++                onClick={() => void run((s) => check([l.deck], s))}
++              >
++                Check now
++              </button>
++              <button
++                disabled={busy}
++                onClick={() => {
++                  go("prepare");
++                  window.dispatchEvent(
++                    new CustomEvent("physical54", { detail: l.project }),
++                  );
++                }}
++              >
++                Prepare physical update
++              </button>
++            </div>
++            <details>
++              <summary>Change history</summary>
++              {log
++                .filter((x) => x.id === l.deck)
++                .map((x, i) => (
++                  <p key={i}>
++                    {new Date(x.at).toLocaleString()} · {x.detail}
++                  </p>
++                ))}
++            </details>
++          </fieldset>
++        );
++      })}
++      <details>
++        <summary>All account events</summary>
++        {log.map((x, i) => (
++          <p key={i}>
++            {new Date(x.at).toLocaleString()} · {x.detail}
++          </p>
++        ))}
++      </details>
++    </section>
++  );
++}
 diff --git a/src/components/LiveSheets.tsx b/src/components/LiveSheets.tsx
 new file mode 100644
 index 0000000..4f9c6a8
@@ -16512,6 +17639,269 @@ index 0000000..4f9c6a8
 +        )}
 +      </div>
 +    </Stack>
++  );
++}
+diff --git a/src/components/Material54.tsx b/src/components/Material54.tsx
+new file mode 100644
+index 0000000..c1e5795
+--- /dev/null
++++ b/src/components/Material54.tsx
+@@ -0,0 +1,257 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { get, set } from "idb-keyval";
++import { useContext, useState } from "react";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { pref, save, source } from "@/utils/desk";
++import {
++  materialScores,
++  scoreKeys,
++  swatches,
++  sheet54,
++  print54,
++} from "@/utils/paper54";
++import { papers } from "@/utils/print-profile";
++import { acquire } from "@/utils/scanner";
++
++type Row = { paper: string; date: string; scores: number[]; notes: string[] };
++const fields = [
++  "Thickness (mm)",
++  "Rigidity",
++  "Texture",
++  "Drying time",
++  "Cut quality",
++  "Sleeved appearance",
++  "Cost per sheet",
++  "Feeding reliability",
++];
++export function Material54() {
++  const ctx = useContext(ImagesContext),
++    client = useQueryClient();
++  const [paper, choose] = useState<string>(papers[2]),
++    [name, title] = useState(""),
++    [values, edit] = useState(fields.map(() => "")),
++    [rows, change] = useState(() => pref<Row[]>("tests54", [])),
++    [note, say] = useState(""),
++    [busy, wait] = useState(false),
++    [scores, grade] = useState<number[]>([]);
++  async function target(fresh: boolean) {
++    let blob = fresh ? undefined : await get<Blob>("target54");
++    if (!blob) {
++      const g = sheet54(215.9, 279.4);
++      g.font = "bold 5px sans-serif";
++      g.fillText("PAPER TEST   /   01       ·       PRINT AT 100%", 13, 14);
++      let i = 0;
++      for (const s of ctx.sortedSlots.filter((s) => s.front).slice(0, 3)) {
++        const img = await createImageBitmap(await source(client, s.front!));
++        g.drawImage(img, 12 + 65 * i++, 21, 62, 84);
++        img.close();
++      }
++      if (!i)
++        throw Error(
++          "Load a project for reference artwork. Put dark and light cards first.",
++        );
++      g.font = "3px sans-serif";
++      g.fillText("TONE    /    SKIN    /    SATURATED COLOR", 13, 121);
++      swatches.forEach((c, j) => {
++        g.fillStyle = c;
++        g.fillRect(12 + (j % 5) * 39, 128 + Math.floor(j / 5) * 15, 36, 12);
++      });
++      const grad = g.createLinearGradient(12, 0, 204, 0);
++      grad.addColorStop(0, "black");
++      grad.addColorStop(1, "white");
++      g.fillStyle = grad;
++      g.fillRect(12, 176, 192, 12);
++      g.fillStyle = "black";
++      for (let x = 12; x < 198; ) {
++        const step = 0.15 + (x - 12) / 200;
++        g.fillRect(x, 195, step, 16);
++        x += step * 2;
++      }
++      for (let n = 0; n < 4; n++) {
++        g.font = 2 + n * 0.4 + "px serif";
++        g.fillText(
++          "Whenever another Dragon enters under your control, draw a card.   0123456789   W U B R G   " +
++            "AaBb ".repeat(12),
++          12,
++          221 + n * 6,
++          190,
++        );
++      }
++      g.strokeRect(12, 251, 100, 10);
++      g.fillText("100 mm", 49, 258);
++      for (const x of [8, 207])
++        for (const y of [9, 270]) {
++          g.fillRect(x - 3, y, 6, 0.18);
++          g.fillRect(x, y - 3, 0.18, 6);
++        }
++      for (let j = 0; j < 4; j++) {
++        g.fillStyle = ["#000", "#00afff", "#ff009e", "#ffff00"][j];
++        g.fillRect(122 + j * 20, 251, 18, 10);
++      }
++      blob = await new Promise<Blob>((ok, no) =>
++        g.canvas.toBlob((b) => (b ? ok(b) : no(Error("Image failed")))),
++      );
++      await set("target54", blob);
++    }
++    const target = sheet54(215.9, 279.4),
++      img = await createImageBitmap(blob);
++    target.drawImage(img, 0, 0, 215.9, 279.4);
++    img.close();
++    await print54([target], "paper-test");
++    say("Use this same PDF for every stock. Check the 100 mm rectangle.");
++  }
++  async function scan(f?: File) {
++    const b = await createImageBitmap(f ?? (await acquire()));
++    try {
++      if (Math.abs(b.width / b.height - 215.9 / 279.4) > 0.018)
++        throw Error("Crop the upright Letter sheet to its paper edges.");
++      const g = sheet54(215.9, 279.4);
++      g.drawImage(b, 0, 0, 215.9, 279.4);
++      const { width, height } = g.canvas;
++      grade(
++        materialScores(g.getImageData(0, 0, width, height).data, width, height),
++      );
++      say("Review the scores and record this sample.");
++    } finally {
++      b.close();
++    }
++  }
++  function run(fn: () => Promise<void>) {
++    wait(true);
++    say("Working…");
++    void fn()
++      .catch((e) => say(String(e)))
++      .finally(() => wait(false));
++  }
++  const avg = (r: Row) => Math.round(r.scores.reduce((a, b) => a + b, 0) / 4);
++  const sorted = [...rows].sort((a, b) => avg(b) - avg(a));
++  return (
++    <section className="ws-page lab">
++      <h2>Material tests</h2>
++      <p>
++        Use the same Letter target, scanner settings and lighting. Color and
++        density use RGB patches. Fine detail and text scores estimate contrast,
++        not legibility or calibrated color accuracy.
++      </p>
++      <fieldset disabled={busy}>
++        <div>
++          <button onClick={() => run(() => target(false))}>
++            Export repeatable target
++          </button>
++          <button
++            onClick={() => {
++              if (
++                confirm("Replace the reference art with the first three cards?")
++              )
++                run(() => target(true));
++            }}
++          >
++            New target from deck
++          </button>
++        </div>
++        <label>
++          Stock
++          <select value={paper} onChange={(e) => choose(e.target.value)}>
++            {papers.map((n) => (
++              <option key={n}>{n}</option>
++            ))}
++          </select>
++        </label>
++        <input
++          placeholder="Brand or batch name"
++          value={name}
++          onChange={(e) => title(e.target.value)}
++        />
++        <button onClick={() => run(() => scan())}>Scan with WIA</button>
++        <input
++          aria-label="Import test scan"
++          type="file"
++          accept="image/*"
++          onChange={(e) => {
++            const f = e.target.files?.[0];
++            if (f) run(() => scan(f));
++            e.target.value = "";
++          }}
++        />
++        <div>
++          {fields.map((k, i) => (
++            <label key={k}>
++              {k}
++              <input
++                value={values[i]}
++                onChange={(e) =>
++                  edit(values.map((v, j) => (i === j ? e.target.value : v)))
++                }
++              />
++            </label>
++          ))}
++        </div>
++        <p>{scores.map((v, i) => scoreKeys[i] + " " + v).join(" · ")}</p>
++        <button
++          disabled={!scores.length}
++          onClick={() => {
++            const next = [
++              {
++                paper: paper + " " + name,
++                scores,
++                notes: values,
++                date: new Date().toLocaleString(),
++              },
++              ...rows,
++            ];
++            save("tests54", next);
++            change(next);
++            grade([]);
++            edit(fields.map(() => ""));
++          }}
++        >
++          Record sample
++        </button>
++      </fieldset>
++      <p role="status">{note}</p>
++      {sorted.length > 0 && (
++        <>
++          <h3>Best average scan · {sorted[0].paper}</h3>
++          <p>
++            For fine text ·{" "}
++            {[...sorted].sort((a, b) => b.scores[3] - a.scores[3])[0].paper} ·
++            For color ·{" "}
++            {[...sorted].sort((a, b) => b.scores[0] - a.scores[0])[0].paper}
++          </p>
++          {sorted.map((r, i) => (
++            <details key={i}>
++              <summary>
++                {r.paper} · {avg(r)}/100 · {r.date}
++              </summary>
++              {r.scores.map((n, j) => (
++                <p key={j}>
++                  {scoreKeys[j]} · {n}
++                </p>
++              ))}
++              {r.notes.map(
++                (v, j) =>
++                  v && (
++                    <p key={j}>
++                      {fields[j]} · {v}
++                    </p>
++                  ),
++              )}
++              <button
++                onClick={() => {
++                  if (confirm("Remove this sample?")) {
++                    const next = rows.filter((x) => x !== r);
++                    change(next);
++                    save("tests54", next);
++                  }
++                }}
++              >
++                Remove sample
++              </button>
++            </details>
++          ))}
++        </>
++      )}
++    </section>
 +  );
 +}
 diff --git a/src/components/Materials.tsx b/src/components/Materials.tsx
@@ -19820,10 +21210,10 @@ index 0000000..c5b1bbe
 +}
 diff --git a/src/components/Prepare.tsx b/src/components/Prepare.tsx
 new file mode 100644
-index 0000000..3e35d03
+index 0000000..e049d5b
 --- /dev/null
 +++ b/src/components/Prepare.tsx
-@@ -0,0 +1,1383 @@
+@@ -0,0 +1,1458 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { get, set, del } from "idb-keyval";
 +import { useContext, useEffect, useRef, useState } from "react";
@@ -19836,7 +21226,7 @@ index 0000000..3e35d03
 +import { useSettingsStore } from "@/store/settingsStore";
 +import { scan, makeSlots, type Accessory } from "@/utils/accessories";
 +import { accountHeaders } from "@/utils/account";
-+import { acquire, type Review52 } from "@/utils/acquire52";
++import { acquire, common54, type Review52 } from "@/utils/acquire52";
 +import { archidektID, type Deck } from "@/utils/archidekt";
 +import { changeArt, faceKey } from "@/utils/bench";
 +import { generate, pref, save } from "@/utils/desk";
@@ -19858,6 +21248,7 @@ index 0000000..3e35d03
 +import { describe } from "@/utils/print-history";
 +import { useProfiles } from "@/utils/print-profile";
 +import { productionStocks as stocks, initialPaper } from "@/utils/quick-print";
++import { rankDefaults, type Rank54 } from "@/utils/rank54";
 +import {
 +  checkpoint,
 +  revisions,
@@ -19872,6 +21263,7 @@ index 0000000..3e35d03
 +import { Thumb } from "./Bench";
 +import { PaperLab } from "./PaperLab";
 +import { Proof52, type Run52 } from "./Proof52";
++import { Weights54 } from "./Weights54";
 +
 +type Decision = ReturnType<typeof planSync>["decisions"][number];
 +type Draft = {
@@ -19984,6 +21376,28 @@ index 0000000..3e35d03
 +    ]);
 +  }
 +  const signature = proofKey(draft, tokens);
++  useEffect(() => {
++    function updateDeck(e: Event) {
++      if (ctrl.current) return;
++      const n = (e as CustomEvent<string>).detail;
++      select(n);
++      link("");
++      refresh(true);
++      choose("Deck Upgrade");
++      aim("High");
++      stock(lastStock());
++      look(true);
++      spares(true);
++      open("Deck");
++      say(
++        "Selected " +
++          n +
++          ". Prepare Deck will check Archidekt before reviewing replacements.",
++      );
++    }
++    window.addEventListener("physical54", updateDeck);
++    return () => window.removeEventListener("physical54", updateDeck);
++  }, []);
 +  useEffect(() => {
 +    void get<Draft>(key)
 +      .then((d) => offer(!!d))
@@ -20141,7 +21555,7 @@ index 0000000..3e35d03
 +        : "No cards selected. Check Inventory or turn off reuse.",
 +    );
 +  }
-+  async function analyze(data: Draft, signal: AbortSignal) {
++  async function analyze(data: Draft, signal: AbortSignal, force = false) {
 +    if (!data.cards.length) throw Error("Choose a nonempty deck.");
 +    if (data.cards.length > 5000) throw Error("Limit 5,000 cards.");
 +    omit([]);
@@ -20162,6 +21576,14 @@ index 0000000..3e35d03
 +      reviews: Review52[] = [];
 +    const remember = pref<Record<string, boolean>>("decisions52", {});
 +    const approved: number[] = [];
++    const policy = pref<Rank54>("rank54", rankDefaults);
++    const cycle =
++      policy.cycle ||
++      rules.Land ||
++      rules.sets ||
++      (policy.enabled && rules.basics && (search || force) && navigator.onLine
++        ? await common54(data.cards, rules, policy, signal).catch(() => "")
++        : "");
 +    const basicChoices = new Map<string, Review52>();
 +    await parallel(
 +      data.cards,
@@ -20175,7 +21597,16 @@ index 0000000..3e35d03
 +        ]);
 +        let task = unique.get(id);
 +        if (!task) {
-+          task = acquire(client, s, rules, targets[target], signal, search);
++          task = acquire(
++            client,
++            s,
++            policy.enabled && rules.basics && basic(label(s)) && cycle
++              ? { ...rules, Land: cycle }
++              : rules,
++            targets[target],
++            signal,
++            search || force,
++          );
 +          unique.set(id, task);
 +        }
 +        try {
@@ -20399,9 +21830,21 @@ index 0000000..3e35d03
 +    preview([]);
 +    say("Regenerate to review your changes.");
 +  }
++  const [only, filter54] = useState(false);
 +  function pick(i: number) {
 +    const row = results[i],
 +      ids = toggle(approve, i);
++    const cfg = pref<Rank54>("rank54", rankDefaults);
++    if (cfg.learn && row.option) {
++      const k = JSON.stringify([row.option.set, row.option.artist]);
++      save("rank54", {
++        ...cfg,
++        history: {
++          ...cfg.history,
++          [k]: Math.max(0, (cfg.history[k] ?? 0) + (ids.includes(i) ? 1 : -1)),
++        },
++      });
++    }
 +    if (row.key)
 +      save("decisions52", {
 +        ...pref("decisions52", {}),
@@ -20864,6 +22307,27 @@ index 0000000..3e35d03
 +      )}
 +      {active && page === "Artwork" && (
 +        <fieldset disabled={busy}>
++          <Weights54
++            run={() => {
++              look(true);
++              filter54(true);
++              if (draft) run((signal) => analyze(draft, signal, true));
++              else {
++                say(
++                  "Weighted scoring enabled. Choose your deck and select Prepare Deck.",
++                );
++                open("Deck");
++              }
++            }}
++          />
++          <label>
++            <input
++              type="checkbox"
++              checked={only}
++              onChange={() => filter54(!only)}
++            />{" "}
++            Recommendations and warnings only
++          </label>
 +          <div>
 +            <label>
 +              <input
@@ -20974,6 +22438,7 @@ index 0000000..3e35d03
 +          {!busy &&
 +            cards.map((s, i) => {
 +              const r = results[i];
++              if (only && !r?.option && !r?.warning) return null;
 +              return (
 +                <div className="art52" key={i}>
 +                  {s.front && (
@@ -21204,6 +22669,457 @@ index 0000000..3e35d03
 +          )}
 +        </div>
 +      )}
++    </section>
++  );
++}
+diff --git a/src/components/Press54.tsx b/src/components/Press54.tsx
+new file mode 100644
+index 0000000..09e08b6
+--- /dev/null
++++ b/src/components/Press54.tsx
+@@ -0,0 +1,445 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { get, set, del, update } from "idb-keyval";
++import { useContext, useEffect, useRef, useState } from "react";
++
++import {
++  ImagesContext,
++  type CardSlot,
++  type ImageData,
++  type LocalImageData,
++} from "@/context/ImagesContext";
++import { needsBleed } from "@/utils/add-bleed";
++import { faceKey } from "@/utils/bench";
++import { pref, save, source } from "@/utils/desk";
++import {
++  borders,
++  treatments,
++  treatment,
++  defaults54,
++  type Press,
++} from "@/utils/press54";
++import { describe } from "@/utils/print-history";
++import { local } from "@/utils/production";
++import { checkpoint } from "@/utils/recovery";
++
++async function process54(blob: Blob, p: Press, signal: AbortSignal) {
++  const b = await createImageBitmap(blob),
++    bleed = !needsBleed(b.width, b.height, 63, 88);
++  b.close();
++  signal.throwIfAborted();
++  return new Promise<{ blob: Blob; bleed: boolean }>((resolve, reject) => {
++    const worker = new Worker(
++      new URL("../utils/press54.worker.ts", import.meta.url),
++      { type: "module" },
++    );
++    function done() {
++      worker.terminate();
++      signal.removeEventListener("abort", stop);
++    }
++    function stop() {
++      done();
++      reject(Error("Canceled"));
++    }
++    signal.addEventListener("abort", stop);
++    worker.onmessage = (e: MessageEvent<{ blob: Blob; error?: string }>) => {
++      done();
++      if (e.data.error) reject(Error(e.data.error));
++      else resolve({ blob: e.data.blob, bleed });
++    };
++    worker.onerror = () => {
++      done();
++      reject(Error("Image processing failed"));
++    };
++    worker.postMessage({ blob, p, bleed });
++  });
++}
++function originalKey(s: CardSlot, side: string, f: ImageData) {
++  return JSON.stringify([s.layoutKey ?? s.id, side, faceKey(f)]);
++}
++type Props = { side: "front" | "back"; id: string; group: string[] };
++type Record54 = { key: string; image: LocalImageData };
++export function Press54({ initial = "" }: { initial?: string }) {
++  const ctx = useContext(ImagesContext),
++    client = useQueryClient();
++  const [{ side, id, group }, choose] = useState<Props>({
++    side: "front",
++    id: initial,
++    group: [],
++  });
++  const [p, setP] = useState(() => pref<Press>("press54front", defaults54)),
++    [scope, range] = useState("This card"),
++    [zoom, scale] = useState(100),
++    [split, slide] = useState(45),
++    [shift, offset] = useState(0),
++    [round, corners] = useState(true),
++    [note, say] = useState(""),
++    [busy, wait] = useState(false),
++    [info, report] = useState(""),
++    [proof, show] = useState<string[]>();
++  const ctrl = useRef<AbortController | undefined>(undefined);
++  const cards = ctx.sortedSlots.filter((s) => s[side]),
++    card = cards.find((s) => s.id === id) ?? cards[0],
++    face = card?.[side];
++  const targets = cards.filter(
++    (s) =>
++      scope === "Deck" ||
++      (scope === "Selection"
++        ? group.includes(s.id)
++        : scope === "This card"
++          ? s === card
++          : !!s.isFoil === !!card?.isFoil),
++  );
++  function edit(v: Partial<Press>) {
++    const next = { ...p, ...v };
++    setP(next);
++    save("press54" + side, next);
++  }
++  useEffect(() => {
++    const work = new AbortController(),
++      urls: string[] = [];
++    const timer = setTimeout(
++      () =>
++        void (async () => {
++          if (!face) return;
++          report("Building preview…");
++          const stored =
++            await get<Record<string, ImageData>>("press54originals");
++          const blob = await source(
++              client,
++              stored?.[originalKey(card, side, face)] ?? face,
++            ),
++            out = await process54(blob, p, work.signal);
++          if (work.signal.aborted) return;
++          urls.push(URL.createObjectURL(blob), URL.createObjectURL(out.blob));
++          show(urls);
++          report(
++            out.bleed ? "Loaded image includes bleed" : "Normalized bare card",
++          );
++        })().catch((e) => {
++          if (!work.signal.aborted) report(String(e));
++        }),
++      180,
++    );
++    return () => {
++      work.abort();
++      clearTimeout(timer);
++      urls.forEach((s) => URL.revokeObjectURL(s));
++    };
++  }, [client, face, p, card, side]);
++  useEffect(() => () => ctrl.current?.abort(), []);
++  async function apply(restore = false) {
++    if (
++      !targets.length ||
++      !confirm(
++        (restore
++          ? "Restore available original faces for "
++          : "Process and lock ") +
++          targets.length +
++          " " +
++          side +
++          " faces, including any selected locked artwork?",
++      )
++    )
++      return;
++    const work = new AbortController();
++    ctrl.current = work;
++    wait(true);
++    try {
++      const key = "press54pending",
++        records = (await get<Record54[]>(key)) ?? [],
++        out = new Map<CardSlot, LocalImageData>(),
++        originals =
++          (await get<Record<string, ImageData>>("press54originals")) ?? {};
++      await checkpoint(
++        ctx.activeProjectName || "Artwork",
++        { slots: ctx.sortedSlots },
++        "Checkpoint",
++      );
++      for (const [i, s] of targets.entries()) {
++        work.signal.throwIfAborted();
++        say(i + 1 + " / " + targets.length + " · " + describe(s).name);
++        const old = s[side]!,
++          base = originals[originalKey(s, side, old)] ?? old,
++          name = describe(s).name.replace(/\.png$/i, "");
++        const k = JSON.stringify([faceKey(base), p, name, side]);
++        if (restore) continue;
++        let image = records.find((x) => x.key === k)?.image;
++        if (!image) {
++          const result = await process54(
++            await source(client, base),
++            p,
++            work.signal,
++          );
++          image = await local(result.blob, name);
++          records.push({ key: k, image });
++          if (records.length % 5 === 1) await set(key, records);
++        }
++        out.set(s, image);
++        originals[originalKey(s, side, image)] = base;
++      }
++      work.signal.throwIfAborted();
++      if (!restore)
++        await update<Record<string, ImageData>>("press54originals", (prev) => ({
++          ...prev,
++          ...originals,
++        }));
++      work.signal.throwIfAborted();
++      if (restore) {
++        const ids = new Set(targets.map((t) => t.id));
++        ctx.restoreSlots?.(
++          ctx.sortedSlots.map((s) => {
++            const f = s[side];
++            if (!ids.has(s.id) || !f || !originals[originalKey(s, side, f)])
++              return s;
++            return {
++              ...s,
++              [side]: { ...originals[originalKey(s, side, f)], uuid: f.uuid },
++            };
++          }),
++        );
++      } else for (const [s, img] of out) ctx.replaceArt?.(s, side, img);
++      await del(key);
++      say(
++        "Finished. Review the results and save your project. Undo is available.",
++      );
++    } catch (e) {
++      say(String(e) + " · Repeat the same batch to reuse staged images.");
++    } finally {
++      wait(false);
++    }
++  }
++  return (
++    <section className="ws-page lab">
++      <h2>Border & image studio</h2>
++      <p>
++        Standard 63 × 88 mm faces with 3.048 mm bleed. Reapplying starts from
++        the stored original. Detail processing uses standard frame regions and
++        never rewrites text.
++      </p>
++      <div className="lab-grid">
++        <fieldset disabled={busy}>
++          <div>
++            {(["front", "back"] as const).map((k) => (
++              <button
++                key={k}
++                aria-pressed={side === k}
++                onClick={() => {
++                  choose({ side: k, id, group });
++                  setP(pref("press54" + k, defaults54));
++                }}
++              >
++                {k}
++              </button>
++            ))}
++            <select
++              aria-label="Edit face"
++              value={card?.id ?? ""}
++              onChange={(e) => choose({ side, id: e.target.value, group })}
++            >
++              {cards.map((s, i) => (
++                <option key={s.id} value={s.id}>
++                  {i + 1} · {describe(s).name}
++                </option>
++              ))}
++            </select>
++          </div>
++          <label>
++            Border
++            <select
++              value={p.border}
++              onChange={(e) => edit({ border: e.target.value })}
++            >
++              {borders.map((n) => (
++                <option key={n}>{n}</option>
++              ))}
++            </select>
++          </label>
++          {p.border === "Custom" && (
++            <input
++              type="color"
++              value={p.color}
++              onChange={(e) => edit({ color: e.target.value })}
++            />
++          )}
++          <label>
++            Inside trim · {p.width} mm
++            <input
++              type="range"
++              min={0}
++              max={p.protect ? 1.25 : 3}
++              step=".05"
++              value={p.width}
++              onChange={(e) => edit({ width: +e.target.value })}
++            />
++          </label>
++          <label>
++            <input
++              type="checkbox"
++              checked={p.protect}
++              onChange={() =>
++                edit({ protect: !p.protect, width: Math.min(1.25, p.width) })
++              }
++            />{" "}
++            Limit intrusion to 1.25 mm to protect text
++          </label>
++          <label>
++            <input
++              type="checkbox"
++              checked={p.clean}
++              onChange={() => edit({ clean: !p.clean })}
++            />{" "}
++            Replace white edge pixels
++          </label>
++          <label>
++            Enhancement
++            <select
++              value={p.mode}
++              onChange={(e) => edit(treatment(e.target.value))}
++            >
++              {treatments.map((n) => (
++                <option key={n}>{n}</option>
++              ))}
++            </select>
++          </label>
++          {p.mode === "Custom" &&
++            (["art", "text", "black", "saturation", "lift"] as const).map(
++              (k) => (
++                <label key={k}>
++                  {k} {p[k]}
++                  <input
++                    type="range"
++                    min={k === "lift" || k === "saturation" ? -30 : 0}
++                    max={60}
++                    value={p[k]}
++                    onChange={(e) => edit({ [k]: +e.target.value })}
++                  />
++                </label>
++              ),
++            )}
++          <label>
++            Apply to
++            <select value={scope} onChange={(e) => range(e.target.value)}>
++              {["This card", "Selection", "Same finish", "Deck"].map((n) => (
++                <option key={n}>{n}</option>
++              ))}
++            </select>
++          </label>
++          {scope === "Selection" && (
++            <select
++              aria-label="Select multiple cards"
++              multiple
++              value={group}
++              onChange={(e) =>
++                choose({
++                  id,
++                  side,
++                  group: [...e.target.selectedOptions].map((o) => o.value),
++                })
++              }
++            >
++              {cards.map((s) => (
++                <option key={s.id} value={s.id}>
++                  {describe(s).name}
++                </option>
++              ))}
++            </select>
++          )}
++          <div>
++            <button disabled={!targets.length} onClick={() => void apply()}>
++              Apply to {targets.length}
++            </button>
++            <button disabled={!targets.length} onClick={() => void apply(true)}>
++              Restore originals
++            </button>
++            <button onClick={() => edit(defaults54)}>Reset</button>
++          </div>
++        </fieldset>
++        <div>
++          {face ? (
++            <>
++              <div>
++                Original ← {split}% → Processed · {info}
++              </div>
++              <input
++                aria-label="Before and after"
++                type="range"
++                value={split}
++                onChange={(e) => slide(+e.target.value)}
++              />
++              <label>
++                Zoom {zoom}%{" "}
++                <input
++                  type="range"
++                  min={100}
++                  max={800}
++                  step={25}
++                  value={zoom}
++                  onChange={(e) => scale(+e.target.value)}
++                />
++              </label>
++              <label>
++                Simulate diagonal cut error (mm)
++                <select value={shift} onChange={(e) => offset(+e.target.value)}>
++                  {[-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1].map((s) => (
++                    <option key={s}>{s}</option>
++                  ))}
++                </select>
++              </label>
++              <label>
++                <input
++                  type="checkbox"
++                  checked={round}
++                  onChange={() => corners(!round)}
++                />{" "}
++                Rounded preview
++              </label>
++              <div style={{ maxHeight: "54vh", overflow: "auto" }}>
++                <div
++                  style={{
++                    position: "relative",
++                    width: zoom * 3.4,
++                    aspectRatio: "63/88",
++                    overflow: "hidden",
++                    borderRadius: round ? "5% / 3.6%" : 0,
++                  }}
++                >
++                  {proof?.map((url, i) => (
++                    <div
++                      key={url}
++                      style={{
++                        position: "absolute",
++                        inset: 0,
++                        clipPath: i ? "inset(0 0 0 " + split + "%)" : undefined,
++                      }}
++                    >
++                      <img
++                        alt={i ? "Processed" : "Before"}
++                        src={url}
++                        style={{
++                          position: "absolute",
++                          maxWidth: "none",
++                          width: "109.676%",
++                          height: "106.927%",
++                          left: (-(3.048 + shift) * 100) / 63 + "%",
++                          top: (-(3.048 + shift) * 100) / 88 + "%",
++                        }}
++                      />
++                    </div>
++                  ))}
++                </div>
++              </div>
++            </>
++          ) : (
++            <p>
++              Load a project with this face first. Default backs are unchanged.
++            </p>
++          )}
++        </div>
++      </div>
++      {busy && (
++        <button onClick={() => ctrl.current?.abort()}>Cancel batch</button>
++      )}
++      <p role="status">{note}</p>
 +    </section>
 +  );
 +}
@@ -27229,6 +29145,301 @@ index 0ca785b..e1d6814 100644
      </VStack>
      <SettingsForm />
    </VStack>
+diff --git a/src/components/Surface54.tsx b/src/components/Surface54.tsx
+new file mode 100644
+index 0000000..6746443
+--- /dev/null
++++ b/src/components/Surface54.tsx
+@@ -0,0 +1,289 @@
++import { useContext, useState, type CSSProperties } from "react";
++
++import {
++  ImagesContext,
++  type CardSlot,
++  type SlotInputData,
++} from "@/context/ImagesContext";
++import { useSettingsStore } from "@/store/settingsStore";
++import { arrange, type Board } from "@/utils/bench";
++import { pref, save } from "@/utils/desk";
++import { describe } from "@/utils/print-history";
++
++import { Thumb } from "./Bench";
++
++export function Surface54({
++  board,
++  ids,
++  page,
++  turn,
++  width,
++  selected,
++  select,
++  menu,
++  context,
++  write,
++  lock,
++  foil,
++}: {
++  board: Board;
++  ids: Map<string, CardSlot>;
++  page: number;
++  turn: (i: number) => void;
++  width: number;
++  selected: string[];
++  select: (a: string[]) => void;
++  menu: number;
++  context: (i: number) => void;
++  write: (b: Board) => void;
++  lock: (ids: number[]) => void;
++  foil: boolean;
++}) {
++  const ctx = useContext(ImagesContext),
++    back = useSettingsStore((s) => s.defaultCardBack);
++  const [mode, view] = useState(() => pref("view54", "Single sheet")),
++    [clip, copy] = useState<SlotInputData[]>([]),
++    [ppi, dpi] = useState(() => pref("display52", 96)),
++    [anchor, start] = useState(-1);
++  const cells = board.cells;
++  const pages = Array.from({ length: cells.length / 9 }, (_, i) => i).filter(
++    (i) =>
++      mode === "Overview" ||
++      mode === "Continuous" ||
++      i === page ||
++      (mode === "Side by side" &&
++        i === (page + 1 < cells.length / 9 ? page + 1 : page - 1)),
++  );
++  function capture(keys: string[]) {
++    copy(
++      keys.flatMap((k) => {
++        const s = ids.get(k);
++        return s
++          ? [
++              {
++                front: s.front,
++                back: s.back,
++                isFoil: s.isFoil,
++                finish: s.finish,
++                artLocked: s.artLocked,
++              },
++            ]
++          : [];
++      }),
++    );
++  }
++  function paste() {
++    if (
++      clip.length &&
++      confirm(
++        "Add " + clip.length + " independent copies to the current finish?",
++      )
++    )
++      ctx.onAddSlots(
++        clip.map((c) => ({ ...c, isFoil: foil, finish: undefined })),
++      );
++  }
++  const row = Math.floor(menu / 3) * 3,
++    col = (menu % 3) + Math.floor(menu / 9) * 9;
++  const tile =
++    mode === "Overview"
++      ? 64
++      : mode === "Actual size"
++        ? (ppi * 63) / 25.4
++        : mode === "Side by side" || mode === "Front and back"
++          ? Math.min(135, width)
++          : width;
++  return (
++    <div
++      className="surface54"
++      onKeyDown={(e) => {
++        if (!e.ctrlKey || (e.target as HTMLElement).matches("input,select"))
++          return;
++        if (e.key === "c") capture(selected);
++        if (e.key === "v") paste();
++      }}
++    >
++      <div>
++        <select
++          aria-label="Page view"
++          value={mode}
++          onChange={(e) => {
++            view(e.target.value);
++            save("view54", e.target.value);
++          }}
++        >
++          {[
++            "Single sheet",
++            "Continuous",
++            "Overview",
++            "Side by side",
++            "Front and back",
++            "Actual size",
++          ].map((v) => (
++            <option key={v}>{v}</option>
++          ))}
++        </select>
++        <button
++          disabled={!selected.length}
++          title="Ctrl+C · copy selected faces"
++          onClick={() => capture(selected)}
++        >
++          Copy cards
++        </button>
++        <button onClick={() => capture(cells.slice(page * 9, page * 9 + 9))}>
++          Copy sheet
++        </button>
++        <button
++          disabled={!clip.length}
++          title="Ctrl+V · add independent copies into free positions"
++          onClick={paste}
++        >
++          Paste {clip.length || ""}
++        </button>
++        {menu >= 0 && (
++          <>
++            <button onClick={() => lock([row, row + 1, row + 2])}>
++              Toggle row lock
++            </button>
++            <button onClick={() => lock([col, col + 3, col + 6])}>
++              Toggle column lock
++            </button>
++          </>
++        )}
++      </div>
++      {mode === "Actual size" && (
++        <label>
++          Screen PPI
++          <input
++            type="number"
++            min="60"
++            max="400"
++            value={ppi}
++            onChange={(e) => {
++              const x = Math.min(400, Math.max(60, +e.target.value));
++              dpi(x);
++              save("display52", x);
++            }}
++          />
++          Check this 63 mm bar{" "}
++          <span
++            style={{
++              display: "block",
++              width: tile,
++              borderBottom: "2px solid currentColor",
++            }}
++          />
++        </label>
++      )}
++      <div
++        className="pages54"
++        style={{ flexDirection: mode === "Continuous" ? "column" : "row" }}
++      >
++        {pages.flatMap((n) =>
++          (mode === "Front and back" ? [false, true] : [false]).map(
++            (reverse) => (
++              <section key={n + String(reverse)}>
++                <strong>
++                  Sheet {n + 1} · {reverse ? "Long-edge back" : "Front"}
++                </strong>
++                <div
++                  className="grid49"
++                  style={
++                    {
++                      "--tile": tile + "px",
++                      width: tile * 3 + 10,
++                    } as CSSProperties
++                  }
++                >
++                  {Array.from({ length: 9 }, (_, j) => {
++                    const i = n * 9 + (reverse ? j + 2 - 2 * (j % 3) : j),
++                      k = cells[i],
++                      s = ids.get(k),
++                      locked = board.locks.includes(i),
++                      f = s && (reverse ? (s.back ?? back) : s.front);
++                    return (
++                      <button
++                        key={i}
++                        aria-label={(reverse ? "Back " : "Slot ") + (i + 1)}
++                        title={
++                          (s ? describe(s).name : "Blank") +
++                          (locked ? " · Locked" : "")
++                        }
++                        draggable={!!s && !locked && !reverse}
++                        aria-pressed={!!s && selected.includes(k)}
++                        style={
++                          mode === "Actual size"
++                            ? {
++                                aspectRatio: "63/88",
++                                padding: 0,
++                                gridTemplateRows: "1fr",
++                              }
++                            : undefined
++                        }
++                        onDragStart={(e) =>
++                          e.dataTransfer.setData(
++                            "application/x-foil-slot",
++                            String(i),
++                          )
++                        }
++                        onDragOver={(e) => e.preventDefault()}
++                        onDrop={(e) => {
++                          e.preventDefault();
++                          const from = e.dataTransfer.getData(
++                            "application/x-foil-slot",
++                          );
++                          if (from && !reverse) {
++                            write(arrange(board, +from, i));
++                            turn(n);
++                          }
++                        }}
++                        onContextMenu={(e) => {
++                          e.preventDefault();
++                          context(i);
++                          turn(n);
++                        }}
++                        onClick={(e) => {
++                          turn(n);
++                          context(i);
++                          if (!s) return;
++                          if (e.shiftKey && anchor >= 0)
++                            select([
++                              ...new Set([
++                                ...selected,
++                                ...cells
++                                  .slice(
++                                    Math.min(anchor, i),
++                                    Math.max(anchor, i) + 1,
++                                  )
++                                  .filter(Boolean),
++                              ]),
++                            ]);
++                          else {
++                            start(i);
++                            select(
++                              selected.includes(k)
++                                ? selected.filter((x) => x !== k)
++                                : [...selected, k],
++                            );
++                          }
++                        }}
++                      >
++                        {f ? <Thumb face={f} /> : <small>Blank</small>}
++                        {mode !== "Actual size" && (
++                          <small>
++                            {locked ? "🔒 " : ""}
++                            {j + 1} · {s ? describe(s).name : ""}
++                          </small>
++                        )}
++                      </button>
++                    );
++                  })}
++                </div>
++              </section>
++            ),
++          ),
++        )}
++      </div>
++    </div>
++  );
++}
 diff --git a/src/components/Tokens.tsx b/src/components/Tokens.tsx
 new file mode 100644
 index 0000000..ff63886
@@ -27809,6 +30020,115 @@ index 0000000..396fb4e
 +    </section>
 +  );
 +}
+diff --git a/src/components/Weights54.tsx b/src/components/Weights54.tsx
+new file mode 100644
+index 0000000..33fceb3
+--- /dev/null
++++ b/src/components/Weights54.tsx
+@@ -0,0 +1,103 @@
++import { useState } from "react";
++
++import { pref, save } from "@/utils/desk";
++import {
++  rankDefaults,
++  type Rank54,
++  type Role,
++  type Weights,
++} from "@/utils/rank54";
++
++export function Weights54({ run }: { run: () => void }) {
++  const [c, change] = useState(() => pref<Rank54>("rank54", rankDefaults)),
++    [kind, role] = useState<Role | "All">("All");
++  function patch(v: Partial<Rank54>) {
++    const next = { ...pref<Rank54>("rank54", rankDefaults), ...v };
++    change(next);
++    save("rank54", next);
++  }
++  const w = kind === "All" ? c.weights : (c.overrides[kind] ?? c.weights);
++  return (
++    <details>
++      <summary>
++        Intelligent artwork selection · {c.enabled ? "Weighted" : "Standard"}
++      </summary>
++      <p>
++        Scores estimate preference fit. Official search uses English results.
++        MPCFill language is unverified. Watermark screening uses provider tags
++        and titles.
++      </p>
++      <label>
++        Weights
++        <select
++          value={kind}
++          onChange={(e) => role(e.target.value as typeof kind)}
++        >
++          {["All", "Commander", "Creature", "Land", "Spell"].map((n) => (
++            <option key={n}>{n}</option>
++          ))}
++        </select>
++      </label>
++      {(Object.keys(w) as (keyof Weights)[]).map((k) => (
++        <label key={k}>
++          {k} {w[k]}
++          <input
++            type="range"
++            value={w[k]}
++            onChange={(e) => {
++              const next = { ...w, [k]: +e.target.value };
++              patch(
++                kind === "All"
++                  ? { weights: next }
++                  : { overrides: { ...c.overrides, [kind]: next } },
++              );
++            }}
++          />
++        </label>
++      ))}
++      <label>
++        Exclude sets, artists or treatments
++        <input
++          value={c.exclude}
++          placeholder="Comma separated"
++          onChange={(e) => patch({ exclude: e.target.value })}
++        />
++      </label>
++      <label>
++        Basic land set
++        <input
++          value={c.cycle}
++          placeholder="Auto · or enter set code"
++          onChange={(e) => patch({ cycle: e.target.value.trim() })}
++        />
++      </label>
++      {(["enabled", "clean", "learn"] as const).map((k, i) => (
++        <label key={k}>
++          <input
++            type="checkbox"
++            checked={c[k]}
++            onChange={() => patch({ [k]: !c[k] })}
++          />
++          {
++            [
++              "Use weighted scoring",
++              "Skip flagged artwork",
++              "Learn from individual approvals",
++            ][i]
++          }
++        </label>
++      ))}
++      <button
++        onClick={() => {
++          patch({ enabled: true });
++          run();
++        }}
++      >
++        Optimize entire deck
++      </button>
++      <button onClick={() => patch(rankDefaults)}>
++        Reset weights and learning
++      </button>
++    </details>
++  );
++}
 diff --git a/src/components/Workflow.tsx b/src/components/Workflow.tsx
 new file mode 100644
 index 0000000..64d068f
@@ -28342,10 +30662,10 @@ index 0000000..64d068f
 +}
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..a102de6
+index 0000000..6755966
 --- /dev/null
 +++ b/src/components/Workspace.tsx
-@@ -0,0 +1,1039 @@
+@@ -0,0 +1,1078 @@
 +import { useQuery } from "@tanstack/react-query";
 +import {
 +  useContext,
@@ -28402,9 +30722,11 @@ index 0000000..a102de6
 +
 +import { Bench, Workbar } from "./Bench";
 +import { Carton } from "./Carton";
++import { Controls54 } from "./Controls54";
 +import { Database53 } from "./Database53";
 +import { DeckWall } from "./DeckWall";
 +import { Designer } from "./Designer";
++import { Guide54 } from "./Guide54";
 +import { Accessories } from "./Header/Accessories";
 +import { Artwork } from "./Header/Artwork";
 +import { DeckChecks } from "./Header/DeckChecks";
@@ -28417,10 +30739,13 @@ index 0000000..a102de6
 +import { Hub53, Physical53, Resume53 } from "./Hub53";
 +import { Inspector } from "./Inspector";
 +import { Jobs } from "./Jobs";
++import { Live54 } from "./Live54";
++import { Material54 } from "./Material54";
 +import { Optimizer } from "./Optimizer";
 +import { Organizer } from "./Organizer";
 +import { Personal } from "./Personal";
 +import { Prepare } from "./Prepare";
++import { Press54 } from "./Press54";
 +import { Production } from "./Production";
 +import { Dashboard, Runs } from "./Runs";
 +import { Tokens } from "./Tokens";
@@ -28445,6 +30770,7 @@ index 0000000..a102de6
 +const groups: Record<string, [string, string][]> = {
 +  collection: [
 +    ["collection", "My decks"],
++    ["live54", "Archidekt live"],
 +    ["copies", "Physical collection"],
 +    ["physical", "Physical deck"],
 +    ["decks", "Decks"],
@@ -28454,6 +30780,7 @@ index 0000000..a102de6
 +  ],
 +  bench: [
 +    ["bench", "Sheet Editor"],
++    ["press54", "Borders & quality"],
 +    ["quality", "Quality inspector"],
 +    ["studio", "Print Studio"],
 +    ["artwork", "Artwork"],
@@ -28462,12 +30789,14 @@ index 0000000..a102de6
 +  design: [
 +    ["design", "Card designer"],
 +    ["carton", "Deck boxes"],
++    ["guide54", "Commander companion"],
 +    ["accessories", "Accessories"],
 +  ],
 +  runs: [
 +    ["prepare", "Prepare deck"],
 +    ["runs", "Print runs"],
 +    ["verify", "Verify sheet"],
++    ["material54", "Material tests"],
 +    ["optimize", "Optimizer"],
 +    ["tokens", "Tokens"],
 +    ["lab", "Guided run"],
@@ -28481,6 +30810,11 @@ index 0000000..a102de6
 +};
 +const labels = Object.fromEntries(Object.values(groups).flat());
 +const pages = [
++  "live54",
++  "guide54",
++  "material54",
++  "press54",
++  "ui54",
 +  "hub",
 +  "database",
 +  "physical",
@@ -28734,10 +31068,13 @@ index 0000000..a102de6
 +  const busy = isRendering || isLoadingProject;
 +  const update = status?.Phase === "ready";
 +  const title =
-+    labels[page] ?? nav.find(([id]) => id === page)?.[1] ?? "Organize cards";
++    (page === "ui54" ? "Workspace preferences" : labels[page]) ??
++    nav.find(([id]) => id === page)?.[1] ??
++    "Organize cards";
 +  useEffect(() => {
 +    if (current) write("recent", history);
 +  }, [current, history]);
++  useLaunch("press54", () => set("press54"));
 +  useLaunch("studio", () => set("studio"));
 +  useLaunch("auto-theme", () => set("bench"));
 +  function go(id: string) {
@@ -28905,7 +31242,7 @@ index 0000000..a102de6
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 5.3</small>
++            Print My Proxy<small>FOIL EDITION 5.4</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -29045,7 +31382,7 @@ index 0000000..a102de6
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 5.3</b>
++                      <b>Foil Edition 5.4</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -29308,6 +31645,23 @@ index 0000000..a102de6
 +          {page === "physical" && <Physical53 go={go} />}
 +          {page === "database" && <Database53 />}
 +          {page === "verify" && <Verify53 />}
++          <Controls54
++            settings={page === "ui54"}
++            go={go}
++            commands={{
++              ...Object.fromEntries(nav.map(([id, title]) => [id, title])),
++              ...labels,
++              ui54: "Workspace preferences",
++              account: "Archidekt account",
++              updates: "Check for updates",
++            }}
++          />
++          <Live54 active={page === "live54"} go={go} />
++          {page === "press54" && (
++            <Press54 initial={sessionStorage.getItem("face54") ?? ""} />
++          )}
++          {page === "material54" && <Material54 />}
++          {page === "guide54" && <Guide54 key={name ?? "draft"} />}
 +          <Prepare active={page === "prepare"} go={go} />
 +          {page === "runs" && <Runs />}
 +          {page === "changes" && <Runs updates />}
@@ -29328,6 +31682,11 @@ index 0000000..a102de6
 +                  <h3>Printing & maintenance</h3>
 +                  {(
 +                    [
++                      [
++                        "Interface, shortcuts & database integrity",
++                        "ui54",
++                        LuSettings,
++                      ],
 +                      ["ET-8550 printer profiles", "printer", LuPrinter],
 +                      ["Foil settings", "foils", LuSparkles],
 +                      ["Backups & recovery", "recovery", LuHistory],
@@ -30256,10 +32615,10 @@ index 4338ab9..b005296 100644
 +export { ToggleIndicator };
 diff --git a/src/components/workspace.css b/src/components/workspace.css
 new file mode 100644
-index 0000000..8a2ff28
+index 0000000..20cc4dd
 --- /dev/null
 +++ b/src/components/workspace.css
-@@ -0,0 +1,1261 @@
+@@ -0,0 +1,1366 @@
 +.ws {
 +  --surface: #fff;
 +  --base: #f4f5fa;
@@ -31520,6 +33879,111 @@ index 0000000..8a2ff28
 +  max-width: 290px;
 +  padding: 6px;
 +  border-radius: 6px;
++}
++.surface54 {
++  flex: 2;
++  min-width: 0;
++  display: block !important;
++}
++.lab .pages54 {
++  display: flex;
++  align-items: flex-start;
++  flex-wrap: wrap;
++  overflow: auto;
++  max-height: 66vh;
++  gap: 18px;
++  padding: 8px;
++}
++.pages54 section {
++  background: var(--surface);
++  padding: 10px;
++  content-visibility: auto;
++  contain-intrinsic-size: auto 315px;
++}
++.lab .pages54 .grid49 button {
++  border-radius: 1px;
++  border: 1px dashed #8e8aab;
++  position: relative;
++}
++.pages54 .grid49 button:before {
++  content: "";
++  position: absolute;
++  inset: 0;
++  pointer-events: none;
++  border: 1px solid transparent;
++}
++.pages54 .grid49 button[aria-pressed="true"]:before {
++  border: 3px solid var(--accent);
++}
++.pages54 .grid49 button > span {
++  height: 100%;
++  min-height: 0 !important;
++  overflow: hidden;
++}
++.pages54 .grid49 button img {
++  object-fit: cover;
++}
++.ws {
++  zoom: var(--ui54, 1);
++  height: calc(100dvh / var(--ui54, 1));
++  font-size: var(--text54, 14px);
++}
++.ws .lab,
++.ws .lab :is(input, select, button, textarea) {
++  font-size: var(--text54, 14px);
++}
++.ws .lab .side49 {
++  flex: 0 1 var(--wide54, 330px);
++  resize: horizontal;
++  overflow: auto;
++  max-height: 70vh;
++}
++.ws .lab .surface54 {
++  flex: 1 1 450px;
++}
++.dense54 .ws .ws-page {
++  padding: 14px;
++}
++.dense54 .ws .lab fieldset {
++  padding: 9px;
++  margin: 4px;
++}
++.ws .lab details {
++  padding: 9px 4px;
++}
++.ws .lab summary {
++  cursor: pointer;
++  color: var(--accent);
++  font-weight: 600;
++}
++.commands54 {
++  position: fixed;
++  inset: 10% auto auto 50%;
++  transform: translateX(-50%);
++  background: var(--surface);
++  color: var(--ink);
++  width: min(540px, 90vw);
++  max-height: 75vh;
++  padding: 18px;
++  border: 1px solid var(--line);
++  border-radius: 16px;
++}
++.commands54::backdrop {
++  background: #0009;
++}
++.commands54 input,
++.commands54 button {
++  display: block;
++  width: 100%;
++  text-align: left;
++  padding: 10px;
++  border-radius: 8px;
++}
++.commands54 input {
++  background: var(--base);
++}
++.commands54 button:hover {
++  background: var(--tint);
 +}
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
 index c6be4ba..8629707 100644
@@ -34023,10 +36487,10 @@ index 0000000..1ccb0a6
 +}
 diff --git a/src/utils/account.ts b/src/utils/account.ts
 new file mode 100644
-index 0000000..bff859b
+index 0000000..87f2bdb
 --- /dev/null
 +++ b/src/utils/account.ts
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,44 @@
 +export function accountHeaders() {
 +  const key = (globalThis as unknown as Window & { __FOIL_SESSION__?: string })
 +    .__FOIL_SESSION__;
@@ -34035,6 +36499,7 @@ index 0000000..bff859b
 +export type RemoteDeck = {
 +  id: number;
 +  name: string;
++  updatedAt?: string;
 +  size: number;
 +  private: boolean;
 +  unlisted: boolean;
@@ -34072,10 +36537,10 @@ index 0000000..bff859b
 +}
 diff --git a/src/utils/acquire52.ts b/src/utils/acquire52.ts
 new file mode 100644
-index 0000000..74157a7
+index 0000000..8bc5e71
 --- /dev/null
 +++ b/src/utils/acquire52.ts
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,284 @@
 +import type { QueryClient } from "@tanstack/react-query";
 +import { get, set, keys, delMany } from "idb-keyval";
 +
@@ -34092,6 +36557,7 @@ index 0000000..74157a7
 +import { scoreArt, type Rules52 } from "./prepare52";
 +import { describe } from "./print-history";
 +import { canvas } from "./production";
++import { rankDefaults, rating54, type Rank54 } from "./rank54";
 +import { samePixels } from "./smart-quality";
 +import { basic } from "./studio";
 +import { inspect } from "./vision51";
@@ -34142,32 +36608,7 @@ index 0000000..74157a7
 +  before?: number;
 +  after?: number;
 +};
-+export async function acquire(
-+  client: QueryClient,
-+  s: Slot,
-+  r: Rules52,
-+  target: number,
-+  signal: AbortSignal,
-+  search: boolean,
-+): Promise<Review52> {
-+  if (!s.front) return { quality: "Missing front", warning: "Missing front" };
-+  const blob = await image(client, s.front, signal),
-+    before = await inspect(blob);
-+  const quality =
-+    before.ppi +
-+    " PPI · detail " +
-+    before.sharp +
-+    " · " +
-+    before.issues.join(", ");
-+  const result = { quality, before: before.ppi };
-+  if (
-+    s.artLocked ||
-+    "file" in s.front ||
-+    !search ||
-+    !navigator.onLine ||
-+    (before.ppi >= target && r.theme === "Keep current")
-+  )
-+    return result;
++async function candidates54(s: Slot, signal: AbortSignal) {
 +  const name = describe(s).name,
 +    oracle = s.source?.oracle;
 +  const prefs = useArt.getState(),
@@ -34211,6 +36652,90 @@ index 0000000..74157a7
 +      await set(cache, { time: Date.now(), items: choices.slice(0, 600) });
 +    }
 +  }
++
++  return { choices, warning };
++}
++export async function common54(
++  cards: Slot[],
++  rules: Rules52,
++  policy: Rank54,
++  signal: AbortSignal,
++) {
++  const lands = new Map(
++    cards
++      .filter(
++        (s) =>
++          s.front &&
++          !s.artLocked &&
++          !("file" in s.front) &&
++          basic(describe(s).name),
++      )
++      .map((s) => [describe(s).name, s]),
++  );
++  if (lands.size < 2) return "";
++  const counts = new Map<string, number>();
++  for (const card of lands.values()) {
++    signal.throwIfAborted();
++    const { choices } = await candidates54(card, signal);
++    const sets = new Set(
++      choices
++        .filter(
++          (o) =>
++            o.set !== "MPCFill" &&
++            !rating54(o, rules, "Land", policy, "", false).blocked,
++        )
++        .map((o) => o.set),
++    );
++    for (const code of sets) counts.set(code, (counts.get(code) ?? 0) + 1);
++  }
++  return [...counts].find(([, n]) => n === lands.size)?.[0] ?? "";
++}
++export async function acquire(
++  client: QueryClient,
++  s: Slot,
++  r: Rules52,
++  target: number,
++  signal: AbortSignal,
++  search: boolean,
++): Promise<Review52> {
++  if (!s.front) return { quality: "Missing front", warning: "Missing front" };
++  const policy = pref<Rank54>("rank54", rankDefaults);
++  const blob = await image(client, s.front, signal),
++    before = await inspect(blob);
++  const quality =
++    before.ppi +
++    " PPI · detail " +
++    before.sharp +
++    " · " +
++    before.issues.join(", ");
++  const result = { quality, before: before.ppi };
++  if (
++    s.artLocked ||
++    "file" in s.front ||
++    !search ||
++    !navigator.onLine ||
++    (!policy.enabled && before.ppi >= target && r.theme === "Keep current")
++  )
++    return policy.enabled
++      ? {
++          ...result,
++          quality:
++            quality +
++            " · Resolution fit " +
++            Math.min(
++              100,
++              Math.round(
++                (before.ppi * 100) / (Number.isFinite(target) ? target : 600),
++              ),
++            ) +
++            "%",
++        }
++      : result;
++  const { choices, warning: initialWarning } = await candidates54(s, signal);
++  let warning = initialWarning;
++  const name = describe(s).name,
++    oracle = s.source?.oracle,
++    prefs = useArt.getState();
 +  const type = choices.find((c) => c.type)?.type ?? "";
 +  const kind = s.source?.leader
 +    ? "Commander"
@@ -34219,10 +36744,21 @@ index 0000000..74157a7
 +      : type.includes("Creature")
 +        ? "Creature"
 +        : "Spell";
-+  const score = (o: PickArt) => scoreArt(o, r, kind);
++  const info = (o: PickArt) =>
++    rating54(
++      o,
++      r,
++      kind,
++      policy,
++      s.source?.printing ?? "",
++      faceKey(o.front) === faceKey(s.front!),
++    );
++  const score = (o: PickArt) =>
++    policy.enabled ? info(o).score : scoreArt(o, r, kind);
 +  const list = choices
 +    .filter(
 +      (o) =>
++        (!policy.enabled || !info(o).blocked) &&
 +        (!oracle || !o.oracle || oracle === o.oracle) &&
 +        !prefs.hidden[
 +          "id" in o.front ? o.front.id : "uri" in o.front ? o.front.uri : ""
@@ -34235,13 +36771,21 @@ index 0000000..74157a7
 +      ("uri" in s.front! && o.printing && s.front.uri.includes(o.printing)),
 +  );
 +  const outlier =
-+    r.theme !== "Keep current" && (!current || score(current) < 10000);
++    r.theme !== "Keep current" &&
++    (!current || scoreArt(current, r, kind) < 10000);
++  const weighted = policy.enabled
++    ? current
++      ? " · " + score(current) + "/100 · " + info(current).why
++      : " · Current print unranked"
++    : "";
 +  const options = list.filter(
 +    (o) =>
 +      faceKey(o.front) !== faceKey(s.front!) &&
-+      (r.theme !== "Keep current"
-+        ? score(o) >= 10000 && (!current || score(o) > score(current))
-+        : o.ppi > before.ppi),
++      (policy.enabled
++        ? !current || score(o) > score(current)
++        : r.theme !== "Keep current"
++          ? score(o) >= 10000 && (!current || score(o) > score(current))
++          : o.ppi > before.ppi),
 +  );
 +  for (const option of options.slice(0, 3)) {
 +    await pace(signal);
@@ -34250,12 +36794,22 @@ index 0000000..74157a7
 +        after = await inspect(candidate);
 +      const match = samePixels(await sample(blob), await sample(candidate));
 +      if (
++        !policy.enabled &&
 +        r.theme === "Keep current" &&
 +        (after.ppi <= before.ppi || after.sharp < before.sharp * 0.8)
 +      )
 +        continue;
 +      return {
-+        quality: quality + " → " + after.ppi + " PPI · detail " + after.sharp,
++        quality:
++          quality +
++          weighted +
++          " → " +
++          after.ppi +
++          " PPI · detail " +
++          after.sharp +
++          (policy.enabled
++            ? " · " + score(option) + "/100 · " + info(option).why
++            : ""),
 +        match,
 +        option,
 +        warning,
@@ -34269,7 +36823,7 @@ index 0000000..74157a7
 +      warning = "Candidate download failed";
 +    }
 +  }
-+  return { ...result, warning, outlier };
++  return { ...result, quality: quality + weighted, warning, outlier };
 +}
 diff --git a/src/utils/archidekt.test.ts b/src/utils/archidekt.test.ts
 new file mode 100644
@@ -34536,7 +37090,7 @@ index 0000000..585b6c1
 +}
 diff --git a/src/utils/archive50.ts b/src/utils/archive50.ts
 new file mode 100644
-index 0000000..deddc03
+index 0000000..61d1522
 --- /dev/null
 +++ b/src/utils/archive50.ts
 @@ -0,0 +1,189 @@
@@ -34546,9 +37100,9 @@ index 0000000..deddc03
 +import { useEdition, configSchema } from "./edition";
 +
 +const entry =
-+  /^(preferred53|foil50-art|foil-design48|boxes49|versions49:layout:.+|edit49:.+)$/;
++  /^(press54originals|target54|preferred53|foil50-art|foil-design48|boxes49|versions49:layout:.+|edit49:.+)$/;
 +const pref =
-+  /^(desk49:([a-zA-Z0-9_-]+|layout:.+|physical53:.+|arrange53:.+)|foil-theme48-.+)$/;
++  /^(desk49:([a-zA-Z0-9_-]+|layout:.+|guide54:.+|physical53:.+|arrange53:.+)|foil-theme48-.+)$/;
 +const schema = z.object({
 +  config: configSchema,
 +  settings: z.record(z.string().regex(pref), z.string()),
@@ -34637,7 +37191,7 @@ index 0000000..deddc03
 +        ];
 +      return o;
 +    });
-+    if (k === "preferred53")
++    if (k === "preferred53" || k === "press54originals")
 +      z.record(
 +        z.string(),
 +        z.union([
@@ -34731,10 +37285,10 @@ index 0000000..deddc03
 +}
 diff --git a/src/utils/art-sources.ts b/src/utils/art-sources.ts
 new file mode 100644
-index 0000000..cc368b8
+index 0000000..e1616be
 --- /dev/null
 +++ b/src/utils/art-sources.ts
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,98 @@
 +import type { ScryfallCard } from "@scryfall/api-types";
 +
 +import { getPrintingImages } from "@/components/Preview/Card/ScryfallPrintings.shared";
@@ -34783,6 +37337,7 @@ index 0000000..cc368b8
 +        preview: pair.front.previewUri,
 +        artist: c.artist ?? "",
 +        type: "type_line" in c ? c.type_line : c.card_faces?.[0]?.type_line,
++        marked: "watermark" in c && !!c.watermark,
 +        printing: c.id,
 +        set: c.set,
 +        year: c.released_at.slice(0, 4),
@@ -35484,10 +38039,10 @@ index 0000000..13946bb
 +});
 diff --git a/src/utils/bench.ts b/src/utils/bench.ts
 new file mode 100644
-index 0000000..d4dbec3
+index 0000000..a83b59a
 --- /dev/null
 +++ b/src/utils/bench.ts
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,234 @@
 +import type {
 +  CardSlot,
 +  SlotInputData,
@@ -35671,6 +38226,7 @@ index 0000000..d4dbec3
 +  Custom: "",
 +};
 +export type PickArt = {
++  marked?: boolean;
 +  type?: string;
 +  printing?: string;
 +  front: ImageData;
@@ -36241,17 +38797,20 @@ index 0000000..5c232cf
 +}
 diff --git a/src/utils/carton.ts b/src/utils/carton.ts
 new file mode 100644
-index 0000000..c713d38
+index 0000000..503047c
 --- /dev/null
 +++ b/src/utils/carton.ts
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,115 @@
 +export const formats = {
 +  Letter: [215.9, 279.4],
++  Legal: [215.9, 355.6],
 +  A4: [210, 297],
 +  "11 × 17": [279.4, 431.8],
 +  "13 × 19": [330.2, 482.6],
 +};
 +export const boxDefaults = {
++  customWidth: 0,
++  customHeight: 0,
 +  cards: 100,
 +  tokens: 10,
 +  sleeves: 1,
@@ -36270,8 +38829,8 @@ index 0000000..c713d38
 +      (b.cardThickness ?? 0.3) +
 +      (b.sleeves ? b.sleeveThickness || [0, 0.25, 0.4][b.sleeves] : 0),
 +    extra = b.clearance + 2 * b.wall;
-+  const w = [63, 67, 68][b.sleeves] + extra,
-+    h = [88, 92, 93][b.sleeves] + extra,
++  const w = (b.customWidth || [63, 67, 68][b.sleeves]) + extra,
++    h = (b.customHeight || [88, 92, 93][b.sleeves]) + extra,
 +    d =
 +      (b.measured || b.cards * t + b.tokens * (b.tokenThickness || t)) +
 +      (b.accessorySpace || 0) +
@@ -36294,6 +38853,9 @@ index 0000000..c713d38
 +    b.flap < 5 ||
 +    d < 10 ||
 +    d > 130 ||
++    w < 30 ||
++    h < 40 ||
++    h > 150 ||
 +    w > 95 ||
 +    b.tab > 35 ||
 +    b.flap > 35
@@ -36317,6 +38879,42 @@ index 0000000..c713d38
 +      return { w, h, cols, rows, count: cols * rows };
 +    })
 +    .sort((a, b) => a.count - b.count)[0];
++}
++
++export const constructions = [
++  "Commander tuck",
++  "Standard tuck",
++  "Double sleeved",
++  "Token compartment",
++  "Lid and base",
++  "Custom",
++];
++export function construction54(b: typeof boxDefaults, style: string) {
++  const net = net49(b),
++    { w, h, d } = net;
++  const clearance = 2 * b.wall + 1.2;
++  const rim = Math.min(22, d * 0.65);
++  if (style === "Lid and base")
++    return {
++      ...net,
++      width: Math.max(w + 2 * d, w + clearance + 2 * rim),
++      height: 2 * h + 2 * d + clearance + 2 * rim + 6,
++      clearance,
++      rim,
++    };
++  return {
++    ...net,
++    height: net.height + (style === "Token compartment" ? h + 5 : 0),
++    clearance,
++    rim,
++  };
++}
++export function single54(width: number, height: number) {
++  return (Object.keys(formats) as (keyof typeof formats)[])
++    .filter((f) => tiles(width, height, f).count === 1)
++    .sort(
++      (a, b) => formats[a][0] * formats[a][1] - formats[b][0] * formats[b][1],
++    )[0];
 +}
 diff --git a/src/utils/custom-art.test.ts b/src/utils/custom-art.test.ts
 new file mode 100644
@@ -41316,6 +43914,138 @@ index 0000000..faf9980
 +  save("profiles52", { ...pref("profiles52", {}), [key]: profile });
 +  useProfiles.setState({ [foil ? "foil" : "regular"]: { paper, profile } });
 +}
+diff --git a/src/utils/paper54.ts b/src/utils/paper54.ts
+new file mode 100644
+index 0000000..5a6547d
+--- /dev/null
++++ b/src/utils/paper54.ts
+@@ -0,0 +1,126 @@
++export const swatches = [
++  "#151619",
++  "#393942",
++  "#797875",
++  "#c7c4c1",
++  "#f4f5f0",
++  "#b75d42",
++  "#f3caa4",
++  "#8c553c",
++  "#593e30",
++  "#d3a589",
++  "#ed2642",
++  "#168456",
++  "#2566e8",
++  "#f4bb22",
++  "#871ac0",
++];
++export const scoreKeys = ["Color", "Black", "Fine detail", "Text"];
++export function materialScores(data: Uint8ClampedArray, w: number, h: number) {
++  const px = (x: number, y: number, k: number) =>
++    data[
++      4 * (Math.floor((y * h) / 279.4) * w + Math.floor((x * w) / 215.9)) + k
++    ];
++  const cap = (n: number) => Math.round(Math.max(0, Math.min(100, n)));
++  let difference = 0,
++    black = 0;
++  swatches.forEach((color, i) => {
++    const x = 21 + (i % 5) * 39,
++      y = 132 + Math.floor(i / 5) * 15;
++    for (let k = 0; k < 3; k++) {
++      let total = 0;
++      for (let dx = 0; dx < 5; dx++)
++        for (let dy = 0; dy < 5; dy++) total += px(x + dx, y + dy, k) / 25;
++      difference += Math.abs(
++        total - parseInt(color.slice(1 + 2 * k, 3 + 2 * k), 16),
++      );
++      if (!i) black += total / 3;
++    }
++  });
++  function contrast(y: number, height: number) {
++    const vals: number[] = [];
++    for (
++      let j = Math.floor((y * h) / 279.4);
++      j < Math.floor(((y + height) * h) / 279.4);
++      j++
++    )
++      for (
++        let x = Math.floor((14 * w) / 215.9);
++        x < Math.floor((134 * w) / 215.9);
++        x++
++      )
++        vals.push(data[4 * (j * w + x) + 1]);
++    vals.sort((a, b) => a - b);
++    return cap(
++      ((vals[Math.floor(vals.length * 0.95)] -
++        vals[Math.floor(vals.length * 0.03)]) *
++        100) /
++        255,
++    );
++  }
++  return [
++    cap(100 - ((difference / 45) * 100) / 255),
++    cap(100 - (black * 100) / 255),
++    contrast(196, 14),
++    contrast(218, 25),
++  ];
++}
++export function pack54(text: string, cols: number, lines: number) {
++  const pages: string[][] = [];
++  let block: string[] = [];
++  for (const line of text.split("\n")) {
++    let rest = line;
++    do {
++      if (block.length === lines) {
++        pages.push(block);
++        block = [];
++      }
++      const end =
++        rest.length <= cols
++          ? rest.length
++          : rest.lastIndexOf(" ", cols) > cols * 0.45
++            ? rest.lastIndexOf(" ", cols)
++            : cols;
++      block.push(rest.slice(0, end));
++      rest = rest.slice(end).trimStart();
++    } while (rest.length);
++  }
++  if (block.length) pages.push(block);
++  return pages;
++}
++export function sheet54(w: number, h: number, scale = 8) {
++  const c = document.createElement("canvas");
++  c.width = Math.round(w * scale);
++  c.height = Math.round(h * scale);
++  const g = c.getContext("2d")!;
++  g.scale(scale, scale);
++  g.fillStyle = "white";
++  g.fillRect(0, 0, w, h);
++  g.fillStyle = "#152535";
++  g.lineWidth = 0.15;
++  return g;
++}
++export async function print54(pages: CanvasRenderingContext2D[], name: string) {
++  const { PDFDocument } = await import("pdf-lib"),
++    doc = await PDFDocument.create(),
++    { downloadBlob } = await import("./download-blob");
++  for (const { canvas: c } of pages) {
++    const [width, height] = [c.width, c.height].map(
++        (x) => ((x / 8) * 72) / 25.4,
++      ),
++      page = doc.addPage([width, height]);
++    const b = await new Promise<Blob>((resolve, reject) =>
++      c.toBlob((v) => (v ? resolve(v) : reject(Error("Image export failed")))),
++    );
++    page.drawImage(await doc.embedPng(await b.arrayBuffer()), {
++      x: 0,
++      y: 0,
++      width,
++      height,
++    });
++  }
++  await downloadBlob(
++    new Blob([new Uint8Array(await doc.save())], { type: "application/pdf" }),
++    name + ".pdf",
++  );
++}
 diff --git a/src/utils/parse-decklist.test.ts b/src/utils/parse-decklist.test.ts
 index 2adcc2e..09b94d6 100644
 --- a/src/utils/parse-decklist.test.ts
@@ -42723,6 +45453,199 @@ index 0000000..ce392f8
 +    black: pct(black),
 +  };
 +}
+diff --git a/src/utils/press54.ts b/src/utils/press54.ts
+new file mode 100644
+index 0000000..783b130
+--- /dev/null
++++ b/src/utils/press54.ts
+@@ -0,0 +1,140 @@
++export const borders = [
++  "Original",
++  "Black",
++  "Mirror",
++  "Stretch",
++  "Blur",
++  "Match edge",
++  "Custom",
++];
++export const treatments = [
++  "Original",
++  "Natural",
++  "Text Clarity",
++  "Vibrant",
++  "Professional Matte",
++  "Glossy",
++  "Foil Optimized",
++  "Custom",
++];
++export const defaults54 = {
++  border: "Original",
++  width: 0.5,
++  color: "#191923",
++  clean: false,
++  protect: true,
++  mode: "Original",
++  art: 20,
++  text: 30,
++  black: 10,
++  saturation: 5,
++  lift: 0,
++};
++export type Press = typeof defaults54;
++export function treatment(name: string) {
++  const [art, text, black, saturation, lift] = [
++    [0, 0, 0, 0, 0],
++    [15, 20, 4, 3, 0],
++    [4, 48, 8, 0, 0],
++    [24, 23, 7, 20, 0],
++    [26, 32, 12, 12, 5],
++    [14, 22, 6, 4, -2],
++    [18, 26, 6, 7, 14],
++    [20, 30, 10, 5, 0],
++  ][Math.max(0, treatments.indexOf(name))];
++  return { mode: name, art, text, black, saturation, lift };
++}
++export function band54(x: number, y: number) {
++  if (x < 0.04 || x > 0.96 || y < 0.03 || y > 0.97) return "edge";
++  if (y > 0.9) return "collector";
++  if (y < 0.12) return x > 0.69 ? "mana" : "name";
++  if (y > 0.52) return "rules";
++  return "art";
++}
++export function reflect(n: number, length: number) {
++  const k = ((n % (length * 2)) + length * 2) % (length * 2);
++  return k < length ? k : 2 * length - 1 - k;
++}
++export function enhance54(
++  a: Uint8ClampedArray,
++  w: number,
++  h: number,
++  p: Press,
++  unit: number,
++) {
++  const src = a.slice(),
++    X = Math.round(unit * 3.048),
++    W = w - 2 * X,
++    H = h - 2 * X;
++  const custom = [1, 3, 5].map((n) => parseInt(p.color.slice(n, n + 2), 16));
++  const limit = Math.round(unit * Math.min(p.width, p.protect ? 1.25 : 3));
++  const clamp = (x: number, n: number) => Math.max(0, Math.min(n - 1, x));
++  for (let y = 0; y < h; y++)
++    for (let x = 0; x < w; x++) {
++      const l = x - X,
++        t = y - X,
++        i = (y * w + x) * 4;
++      const depth = Math.min(l, t, W - 1 - l, H - 1 - t);
++      const white =
++        p.clean &&
++        depth < unit * 0.7 &&
++        Math.min(src[i], src[i + 1], src[i + 2]) > 232;
++      if ((depth < limit && p.border !== "Original") || white) {
++        const inset = white ? Math.max(limit, Math.ceil(unit * 0.8)) : limit;
++        const sample = (v: number, n: number) =>
++          inset +
++          (p.border === "Stretch"
++            ? clamp(v - inset, n - 2 * inset)
++            : reflect(v - inset, n - 2 * inset));
++        const L = sample(l, W),
++          T = sample(t, H);
++        for (let k = 0; k < 3; k++) {
++          if (p.border === "Black" || p.border === "Custom") {
++            a[i + k] = p.border === "Black" ? 0 : custom[k];
++            continue;
++          }
++          const d =
++            p.border === "Match edge"
++              ? Math.max(2, Math.round(unit * 1.5))
++              : p.border === "Blur"
++                ? Math.max(1, Math.round(unit * 0.45))
++                : 0;
++          let sum = 0;
++          for (let j = -1; j <= 1; j++)
++            for (let m = -1; m <= 1; m++)
++              sum +=
++                src[
++                  4 *
++                    ((X + clamp(T + j * d, H)) * w + X + clamp(L + m * d, W)) +
++                    k
++                ];
++          a[i + k] = sum / 9;
++        }
++        a[i + 3] = 255;
++        continue;
++      }
++      if (p.mode === "Original" || depth < 0) continue;
++      const section = band54(l / W, t / H),
++        art = section === "art",
++        strength =
++          ((art ? p.art : p.text) *
++            (section === "collector" ? 0.65 : section === "mana" ? 0.85 : 1)) /
++          100;
++      const avg = (src[i] + src[i + 1] + src[i + 2]) / 3;
++      for (let k = 0; k < 3; k++) {
++        const z = i + k,
++          v = src[z],
++          blur =
++            (src[z - 4] + src[z + 4] + src[z - w * 4] + src[z + w * 4]) / 4;
++        const detail = Math.max(-20, Math.min(20, (v - blur) * strength));
++        a[z] =
++          v +
++          detail +
++          (art
++            ? ((v - avg) * p.saturation) / 100 + p.lift * (1 - v / 128)
++            : 0) -
++          (section === "edge" && avg < 64 ? p.black : 0);
++      }
++    }
++  return a;
++}
+diff --git a/src/utils/press54.worker.ts b/src/utils/press54.worker.ts
+new file mode 100644
+index 0000000..da0279d
+--- /dev/null
++++ b/src/utils/press54.worker.ts
+@@ -0,0 +1,41 @@
++import { enhance54, type Press } from "./press54";
++
++self.onmessage = async (
++  e: MessageEvent<{ blob: Blob; p: Press; bleed: boolean }>,
++) => {
++  try {
++    const { blob, p, bleed } = e.data,
++      b = await createImageBitmap(blob);
++    try {
++      const unit = Math.min(
++          42,
++          Math.max(
++            4,
++            Math.round((b.width / (bleed ? 69.096 : 63)) * 100) / 100,
++          ),
++        ),
++        w = Math.round(unit * 69.096),
++        h = Math.round(unit * 94.096);
++      const c = new OffscreenCanvas(w, h),
++        g = c.getContext("2d")!,
++        pad = bleed ? 0 : Math.round(unit * 3.048);
++      g.drawImage(b, pad, pad, w - pad * 2, h - pad * 2);
++      const im = g.getImageData(0, 0, w, h);
++      enhance54(
++        im.data,
++        w,
++        h,
++        !bleed && p.border === "Original"
++          ? { ...p, border: "Mirror", width: 0 }
++          : p,
++        unit,
++      );
++      g.putImageData(im, 0, 0);
++      self.postMessage({ blob: await c.convertToBlob({ type: "image/png" }) });
++    } finally {
++      b.close();
++    }
++  } catch (e) {
++    self.postMessage({ error: String(e) });
++  }
++};
 diff --git a/src/utils/print-history.test.ts b/src/utils/print-history.test.ts
 new file mode 100644
 index 0000000..7746095
@@ -44418,6 +47341,118 @@ index 0000000..b64ae5b
 +  }
 +  return labels.join(", ");
 +}
+diff --git a/src/utils/rank54.ts b/src/utils/rank54.ts
+new file mode 100644
+index 0000000..9d41390
+--- /dev/null
++++ b/src/utils/rank54.ts
+@@ -0,0 +1,106 @@
++import type { PickArt } from "./bench";
++import { scoreArt, type Rules52 } from "./prepare52";
++
++export const weights54 = {
++  Official: 100,
++  Resolution: 95,
++  Borderless: 90,
++  Theme: 90,
++  English: 85,
++  Extended: 80,
++  Frame: 75,
++  Original: 30,
++};
++export type Weights = typeof weights54;
++export type Role = "Commander" | "Land" | "Creature" | "Spell";
++export type Rank54 = {
++  enabled: boolean;
++  exclude: string;
++  clean: boolean;
++  learn: boolean;
++  history: Record<string, number>;
++  overrides: Partial<Record<Role, Weights>>;
++  weights: Weights;
++  cycle: string;
++};
++export const rankDefaults: Rank54 = {
++  enabled: false,
++  exclude: "",
++  clean: true,
++  learn: false,
++  history: {},
++  overrides: {},
++  weights: weights54,
++  cycle: "",
++};
++export function suspect(o: PickArt) {
++  return (
++    !!o.marked ||
++    /watermark|sample text|not for sale|placeholder|advertisement/i.test(
++      o.frame,
++    )
++  );
++}
++export function rating54(
++  o: PickArt,
++  r: Rules52,
++  kind: Role,
++  config: Rank54,
++  original: string,
++  previous: boolean,
++) {
++  const w = config.overrides[kind] ?? config.weights;
++  const values = {
++    Official: +(o.set !== "MPCFill"),
++    Resolution: Math.min(1, o.ppi / 600),
++    Borderless: +/borderless/i.test(o.frame),
++    Theme: +(scoreArt(o, r, kind) >= 10000),
++    English: o.set === "MPCFill" ? 0.5 : 1,
++    Extended: +/extended/i.test(o.frame),
++    Frame: +(
++      r.theme !== "Keep current" &&
++      o.frame.toLowerCase().includes(r.theme.toLowerCase())
++    ),
++    Original: +(!!original && original === o.printing),
++  };
++  const keys = Object.keys(values) as (keyof Weights)[];
++  const reasons = keys.filter((k) => values[k] === 1 && w[k] > 0);
++  const learned = config.learn
++    ? Math.min(10, (config.history[JSON.stringify([o.set, o.artist])] ?? 0) * 2)
++    : 0;
++  const percent =
++    keys.reduce((s, k) => s + values[k] * w[k], 0) /
++    Math.max(
++      1,
++      keys.reduce((s, k) => s + w[k], 0),
++    );
++  const blocked =
++    (config.clean && suspect(o)) ||
++    config.exclude
++      .toLowerCase()
++      .split(",")
++      .some(
++        (v) =>
++          v.trim() &&
++          [o.set, o.artist, o.frame].some((s, i) =>
++            i
++              ? s.toLowerCase().includes(v.trim())
++              : s.toLowerCase() === v.trim(),
++          ),
++      );
++  return {
++    score: Math.min(
++      100,
++      Math.round(percent * 100) + learned + (previous ? 8 : 0),
++    ),
++    why: [
++      ...reasons,
++      previous ? "Prior choice" : "",
++      learned ? "Learned preference" : "",
++      suspect(o) ? "Check watermark" : "",
++    ]
++      .filter(Boolean)
++      .join(" · "),
++    blocked,
++  };
++}
 diff --git a/src/utils/recovery.test.ts b/src/utils/recovery.test.ts
 new file mode 100644
 index 0000000..e2f8a69
@@ -44804,6 +47839,106 @@ index 0000000..c3503c0
 +  };
 +  expect(net49(b).d).toBeCloseTo(59.94);
 +  expect(net49({ ...b, measured: 61 }).d).toBeCloseTo(67.94);
++});
+diff --git a/src/utils/release54.test.ts b/src/utils/release54.test.ts
+new file mode 100644
+index 0000000..fac5994
+--- /dev/null
++++ b/src/utils/release54.test.ts
+@@ -0,0 +1,94 @@
++import { expect, it } from "vitest";
++
++import type { CardSlot } from "@/context/ImagesContext";
++
++import {
++  arrange,
++  empty,
++  gap,
++  identify,
++  reconcile,
++  selectedPages,
++} from "./bench";
++import {
++  boxDefaults,
++  construction54,
++  constructions,
++  single54,
++  tiles,
++} from "./carton";
++import { materialScores, pack54 } from "./paper54";
++import { ruleDefaults } from "./prepare52";
++import { borders, defaults54, enhance54 } from "./press54";
++import { rankDefaults, rating54 } from "./rank54";
++
++it.each([1, 9, 100, 250, 500, 1000])(
++  "preserves %i mixed finish copies and locked positions",
++  (n) => {
++    const cards: CardSlot[] = Array.from({ length: n }, (_, i) => ({
++      id: String(i),
++      position: i,
++      isFoil: i % 3 === 0,
++      front: { uuid: String(i), name: "Test", uri: "sample" + i },
++      back: null,
++    }));
++    for (const foil of [true, false]) {
++      const list = cards.filter((s) => s.isFoil === foil);
++      const map = identify(list),
++        ids = [...map.keys()];
++      const board = { ...reconcile(empty, ids), locks: [0] };
++      expect(arrange(board, 0, 8)).toBe(board);
++      const moved = arrange(board, 1, board.cells.length - 1);
++      expect(
++        selectedPages(moved, map, ids, foil).filter((s) => s.front !== gap),
++      ).toHaveLength(list.length);
++      expect(moved.cells[0]).toBe(ids[0] ?? "");
++    }
++  },
++);
++it.each(borders)("preserves card interiors with %s bleed", (border) => {
++  const pixels = new Uint8ClampedArray(138 * 188 * 4).fill(146);
++  enhance54(pixels, 138, 188, { ...defaults54, border }, 2);
++  expect(pixels[(94 * 138 + 69) * 4]).toBe(146);
++  if (border === "Black") expect(pixels[0]).toBe(0);
++});
++it.each(constructions)("checks the single sheet constraint for %s", (style) => {
++  const { width, height } = construction54(boxDefaults, style);
++  const paper = single54(width, height);
++  if (paper) expect(tiles(width, height, paper).count).toBe(1);
++  expect(single54(600, 700)).toBeUndefined();
++  expect(single54(180, 320)).toBe("Legal");
++});
++it("wraps long guide text across panels without clipping", () => {
++  const text = "x".repeat(1001);
++  const pages = pack54(text, 25, 10);
++  expect(pages).toHaveLength(5);
++  expect(pages.flat().join("")).toBe(text);
++});
++it("bounds four scan estimates", () => {
++  const scores = materialScores(new Uint8ClampedArray(216 * 279 * 4), 216, 279);
++  expect(scores).toHaveLength(4);
++  expect(scores.every((v) => v >= 0 && v <= 100)).toBe(true);
++});
++it("respects artwork exclusions and role weights", () => {
++  const o = {
++    front: { uuid: "1", uri: "test", name: "Test" },
++    frame: "Borderless",
++    year: "",
++    artist: "A",
++    set: "ltr",
++    ppi: 600,
++  };
++  const rate = (set: string, marked = false) =>
++    rating54(
++      { ...o, set, marked },
++      { ...ruleDefaults, Land: "ltr" },
++      "Land",
++      { ...rankDefaults, exclude: "abc" },
++      "",
++      false,
++    );
++  expect(rate("abc").blocked).toBe(true);
++  expect(rate("ltr", true).blocked).toBe(true);
++  expect(rate("ltr").score).toBeGreaterThan(rate("other").score);
 +});
 diff --git a/src/utils/report-picked-file-error.ts b/src/utils/report-picked-file-error.ts
 index ccfb366..2d18fd5 100644

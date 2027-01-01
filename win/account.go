@@ -134,13 +134,14 @@ func accountRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 type deckSummary struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Private  bool   `json:"private"`
-	Unlisted bool   `json:"unlisted"`
-	Size     int    `json:"size"`
-	Folder   string `json:"parentFolderName"`
-	Owner    struct {
+	UpdatedAt string `json:"updatedAt"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Private   bool   `json:"private"`
+	Unlisted  bool   `json:"unlisted"`
+	Size      int    `json:"size"`
+	Folder    string `json:"parentFolderName"`
+	Owner     struct {
 		Username string `json:"username"`
 	} `json:"owner"`
 }
