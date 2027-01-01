@@ -78,6 +78,332 @@ index 87345e6..15aa2f0 100644
 +    </>
 +  );
  };
+diff --git a/src/components/Automatic.tsx b/src/components/Automatic.tsx
+new file mode 100644
+index 0000000..949e913
+--- /dev/null
++++ b/src/components/Automatic.tsx
+@@ -0,0 +1,320 @@
++import { Button, Stack, Text, HStack } from "@chakra-ui/react";
++import { useQueryClient } from "@tanstack/react-query";
++import { keys, set, get, del } from "idb-keyval";
++import { useEffect, useContext, useRef, useState } from "react";
++import { create } from "zustand";
++
++import { ImagesContext, type ImageData } from "@/context/ImagesContext";
++import { getQueryKeyForImageData } from "@/queries/images";
++import { useSettingsStore } from "@/store/settingsStore";
++import { loadFace } from "@/utils/art-upgrade";
++import { downloadBlob } from "@/utils/download-blob";
++import {
++  cacheSize,
++  persistImageQueryData,
++  hydrateImageQueryData,
++} from "@/utils/imageQueryCache";
++import { backupName } from "@/utils/library";
++import { useFlow } from "@/utils/workflow";
++
++const prefix = "foil-auto-47-";
++const state = create(() => ({
++  cache: "",
++  status: "",
++  saved: [] as string[],
++  busy: false,
++}));
++async function snapshots() {
++  const saved = (await keys())
++    .filter((k): k is string => typeof k === "string" && k.startsWith(prefix))
++    .sort()
++    .reverse();
++  state.setState({ saved });
++  return saved;
++}
++export function Automatic({ backup }: { backup: () => Promise<Blob> }) {
++  const { projects, sortedSlots } = useContext(ImagesContext);
++  const client = useQueryClient();
++  const cache = useFlow((s) => s.cache);
++  const days = useFlow((s) => s.days);
++  const [retry, setRetry] = useState(0);
++  const ref = useRef(backup);
++  useEffect(() => {
++    ref.current = backup;
++  }, [backup]);
++  useEffect(() => {
++    if (!cache) return;
++    let stop = false;
++    async function prepare() {
++      const unique = new Map<string, ImageData>();
++      const slots = [
++        ...sortedSlots,
++        ...Object.entries(projects)
++          .filter(([name, p]) => !p.library?.archived && !backupName(name))
++          .flatMap(([, p]) => p.slots),
++      ];
++      for (const slot of slots)
++        for (const img of [slot.front, slot.back]) {
++          if (img && !("file" in img))
++            unique.set(JSON.stringify(getQueryKeyForImageData(img)), img);
++        }
++      let n = 0,
++        failed = 0;
++      for (const img of unique.values()) {
++        if (stop) return;
++        const key = getQueryKeyForImageData(img);
++        if (n % 5 === 0)
++          state.setState({
++            cache: "Checking artwork · " + n + " / " + unique.size,
++          });
++        n++;
++        if (await hydrateImageQueryData(key)) continue;
++        if (!navigator.onLine) {
++          state.setState({ cache: "Paused offline · resumes when connected" });
++          return;
++        }
++        for (let attempt = 0; attempt < 3 && !stop; attempt++) {
++          try {
++            const data = await loadFace(
++              client,
++              { ...img, uuid: "background" },
++              useSettingsStore.getState().settings,
++            );
++            if (!stop) await persistImageQueryData(key, data);
++            break;
++          } catch {
++            if (attempt === 2) failed++;
++            else await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
++          }
++        }
++      }
++      if (!stop)
++        state.setState({
++          cache: n - failed + " cached · " + failed + " unavailable",
++        });
++    }
++    const timer = setTimeout(
++      () =>
++        void prepare().catch(() =>
++          state.setState({ cache: "Storage unavailable. Retry in Recovery." }),
++        ),
++      1250,
++    );
++    const restart = () => setRetry((v) => v + 1);
++    window.addEventListener("online", restart);
++    window.addEventListener("foil-cache", restart);
++    return () => {
++      stop = true;
++      clearTimeout(timer);
++      window.removeEventListener("online", restart);
++      window.removeEventListener("foil-cache", restart);
++    };
++  }, [cache, client, projects, sortedSlots, retry]);
++  useEffect(() => {
++    async function save(force = false) {
++      if (state.getState().busy) return false;
++      state.setState({ busy: true });
++      try {
++        const prior = await snapshots();
++        if (
++          !force &&
++          (!days ||
++            Date.now() - Number(prior[0]?.slice(prefix.length) || 0) <
++              days * 86400000)
++        )
++          return true;
++        state.setState({ status: "Saving local backup…" });
++        const blob = await ref.current();
++        await set(prefix + Date.now(), blob);
++        for (const k of prior.slice(useFlow.getState().retain - 1))
++          await del(k);
++        await snapshots();
++        state.setState({ status: "Local backup saved." });
++        return true;
++      } catch {
++        state.setState({
++          status: "Backup failed. Check storage and export a manual ZIP.",
++        });
++        return false;
++      } finally {
++        state.setState({ busy: false });
++      }
++    }
++    const win = window as Window & {
++      foilBeforeUpdate?: () => Promise<boolean>;
++    };
++    win.foilBeforeUpdate = () => save(true);
++    const now = () => void save(true);
++    const unsub = client.getQueryCache().subscribe((e) => {
++      if (
++        e.type !== "updated" ||
++        (e.query.queryKey as readonly unknown[])[0] !== "foil" ||
++        (e.query.queryKey as readonly unknown[])[1] !== "updates"
++      )
++        return;
++      const data = e.query.state.data as
++        | { Phase?: string; Available?: number }
++        | undefined;
++      if (
++        data?.Phase === "ready" &&
++        data.Available &&
++        localStorage.getItem("foil-before-build") !== String(data.Available)
++      ) {
++        const build = String(data.Available);
++        void save(true).then((ok) => {
++          if (ok) localStorage.setItem("foil-before-build", build);
++        });
++      }
++    });
++    const timer = setTimeout(() => void save(), 15000);
++    const interval = setInterval(() => void save(), 3600000);
++    window.addEventListener("foil-snapshot", now);
++    return () => {
++      unsub();
++      delete win.foilBeforeUpdate;
++      clearInterval(interval);
++      clearTimeout(timer);
++      window.removeEventListener("foil-snapshot", now);
++    };
++  }, [days, client]);
++  return null;
++}
++export function BackupSettings({
++  choose,
++}: {
++  choose: (blob: Blob) => Promise<void>;
++}) {
++  const { days, retain } = useFlow();
++  const { status, saved, busy } = state();
++  const [error, say] = useState("");
++  useEffect(() => {
++    void snapshots().catch(() => say("Storage unavailable"));
++  }, []);
++  async function load(k: string, preview: boolean) {
++    try {
++      const blob = await get<Blob>(k);
++      if (!blob) throw Error();
++      if (preview) await choose(blob);
++      else
++        await downloadBlob(
++          blob,
++          "foil-backup-" + k.slice(prefix.length) + ".zip",
++        );
++    } catch {
++      say("Unable to read snapshot. Try a different ZIP.");
++    }
++  }
++  return (
++    <Stack gap="2">
++      <Text fontWeight="bold">Local backups · {saved.length} saved</Text>
++      <Text fontSize="sm">
++        While the app is running. Export a ZIP before moving PCs. Choose
++        Production during restore to include jobs, supplies and preferences.
++      </Text>
++      <HStack wrap="wrap">
++        <label>
++          Schedule{" "}
++          <select
++            value={days}
++            onChange={(e) => useFlow.setState({ days: +e.target.value })}
++          >
++            {[0, 1, 7, 30].map((d) => (
++              <option key={d} value={d}>
++                {d ? "Every " + d + " days" : "Off"}
++              </option>
++            ))}
++          </select>
++        </label>
++        <label>
++          Keep{" "}
++          <select
++            value={retain}
++            onChange={(e) => useFlow.setState({ retain: +e.target.value })}
++          >
++            {[1, 2, 3, 5, 10].map((n) => (
++              <option key={n}>{n}</option>
++            ))}
++          </select>
++        </label>
++        <Button
++          size="xs"
++          disabled={busy}
++          onClick={() => window.dispatchEvent(new Event("foil-snapshot"))}
++        >
++          Back up now
++        </Button>
++      </HStack>
++      {saved.map((k) => (
++        <HStack key={k}>
++          <Text fontSize="xs">
++            {new Date(+k.slice(prefix.length)).toLocaleString()}
++          </Text>
++          <Button size="xs" onClick={() => void load(k, true)}>
++            Preview restore
++          </Button>
++          <Button size="xs" onClick={() => void load(k, false)}>
++            Download ZIP
++          </Button>
++        </HStack>
++      ))}
++      <Text role="status">{error || status}</Text>
++    </Stack>
++  );
++}
++export function CacheSettings() {
++  const enabled = useFlow((s) => s.cache),
++    status = state((s) => s.cache);
++  const [size, say] = useState("");
++  async function check(clear: boolean) {
++    if (
++      clear &&
++      !window.confirm(
++        "Remove cached images, including offline copies? Saved projects remain. Reconnect to download again.",
++      )
++    )
++      return;
++    try {
++      if (clear) useFlow.setState({ cache: false });
++      const result = await cacheSize(clear);
++      say(
++        (clear ? "Cleared " : "") +
++          result.count +
++          " images · " +
++          (result.bytes / 1048576).toFixed(1) +
++          " MB",
++      );
++    } catch {
++      say("Storage unavailable.");
++    }
++  }
++  return (
++    <Stack>
++      <label>
++        <input
++          type="checkbox"
++          checked={enabled}
++          onChange={(e) => useFlow.setState({ cache: e.target.checked })}
++        />{" "}
++        Automatically cache active and saved decks
++      </label>
++      <Text>
++        {enabled ? status : "Background downloads paused"} · {size}
++      </Text>
++      <HStack wrap="wrap">
++        <Button
++          size="xs"
++          disabled={!enabled}
++          onClick={() => window.dispatchEvent(new Event("foil-cache"))}
++        >
++          Retry missing
++        </Button>
++        <Button size="xs" onClick={() => void check(false)}>
++          Storage used
++        </Button>
++        <Button size="xs" variant="outline" onClick={() => void check(true)}>
++          Clear cache &amp; pause
++        </Button>
++      </HStack>
++    </Stack>
++  );
++}
 diff --git a/src/components/BottomBar/PaginationControls.tsx b/src/components/BottomBar/PaginationControls.tsx
 index dd35406..c6b7ab2 100644
 --- a/src/components/BottomBar/PaginationControls.tsx
@@ -5462,10 +5788,10 @@ index 0000000..f8d9a82
 +}
 diff --git a/src/components/Header/PrintQueue.tsx b/src/components/Header/PrintQueue.tsx
 new file mode 100644
-index 0000000..b095256
+index 0000000..27d4930
 --- /dev/null
 +++ b/src/components/Header/PrintQueue.tsx
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,602 @@
 +import { Button, HStack, Text, Badge, Input } from "@chakra-ui/react";
 +import { useContext, useState, useMemo, useRef, useEffect } from "react";
 +
@@ -5488,6 +5814,7 @@ index 0000000..b095256
 +import { progressEvents } from "@/utils/progress-events";
 +import { saveGuide } from "@/utils/queue-guide";
 +
++import { FillPanel } from "../Workflow";
 +import "./queue.css";
 +
 +const storage = "foil.printQueue.1";
@@ -5801,6 +6128,14 @@ index 0000000..b095256
 +        >
 +          Skip printed elsewhere
 +        </Button>
++        {mode === "fronts-only" && !busy && (
++          <FillPanel
++            decks={decks}
++            keys={keys}
++            capacity={capacity}
++            change={change}
++          />
++        )}
 +        {!!smart.fill.length && (
 +          <Button
 +            size="xs"
@@ -7239,10 +7574,10 @@ index 0000000..de79627d
 +}
 diff --git a/src/components/Header/Recovery.tsx b/src/components/Header/Recovery.tsx
 new file mode 100644
-index 0000000..663d192
+index 0000000..801d9a5
 --- /dev/null
 +++ b/src/components/Header/Recovery.tsx
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,713 @@
 +import { Button, HStack, Stack, Text, Input, Box } from "@chakra-ui/react";
 +import { useQueryClient } from "@tanstack/react-query";
 +import { get } from "idb-keyval";
@@ -7283,8 +7618,12 @@ index 0000000..663d192
 +} from "@/utils/recovery";
 +import { categories, type Category } from "@/utils/transfer/portable";
 +
++import { Automatic, BackupSettings, CacheSettings } from "../Automatic";
++
 +function available(p: ImportPreview, c: Category) {
 +  switch (c) {
++    case "Production":
++      return !!p.foil?.production;
 +    case "Projects":
 +      return !!p.projects.length;
 +    case "Presets":
@@ -7300,6 +7639,18 @@ index 0000000..663d192
 +function summary(p: ImportPreview, c: Category) {
 +  const f = p.foil;
 +  switch (c) {
++    case "Production":
++      return (
++        f?.production &&
++        f.production.jobs.length +
++          " jobs (keep existing IDs), " +
++          f.production.flow.extras.length +
++          " stored copies, " +
++          Object.keys(f.production.stocks).length +
++          " stock counts, " +
++          Object.keys(f.production.cuts).length +
++          " cutting profiles. Replaces supplies, spares, priorities and preferences."
++      );
 +    case "Projects":
 +      return (
 +        p.projects.length +
@@ -7524,6 +7875,7 @@ index 0000000..663d192
 +      >
 +        Recovery{drafts.length ? " · " + drafts.length : error ? " !" : ""}
 +      </Button>
++      <Automatic backup={transfer.localBackup} />
 +      <DialogRoot
 +        size="xl"
 +        scrollBehavior="inside"
@@ -7697,6 +8049,7 @@ index 0000000..663d192
 +              )}
 +              {tab === "Offline artwork" && (
 +                <>
++                  <CacheSettings />
 +                  <Text>
 +                    Artwork loaded in the editor is cached locally. Prepare
 +                    imported decks before disconnecting. Archidekt sync, search
@@ -7754,6 +8107,15 @@ index 0000000..663d192
 +              )}
 +              {tab === "ZIP backup" && (
 +                <>
++                  <BackupSettings
++                    choose={async (blob) =>
++                      choose(
++                        await transfer.prepareImport(
++                          new File([blob], "snapshot.zip"),
++                        ),
++                      )
++                    }
++                  />
 +                  <Text>
 +                    Back up {Object.keys(projects).length} saved projects, print
 +                    history, library folders, presets, current layout and cached
@@ -8204,10 +8566,10 @@ index 0000000..454dc27
 +}
 diff --git a/src/components/Header/Studio.tsx b/src/components/Header/Studio.tsx
 new file mode 100644
-index 0000000..f4575f6
+index 0000000..b452dd0
 --- /dev/null
 +++ b/src/components/Header/Studio.tsx
-@@ -0,0 +1,1060 @@
+@@ -0,0 +1,1092 @@
 +import { Button, Stack, HStack, Text, Input, Box } from "@chakra-ui/react";
 +import type { ScryfallCard } from "@scryfall/api-types";
 +import { useQueryClient } from "@tanstack/react-query";
@@ -8261,10 +8623,12 @@ index 0000000..f4575f6
 +  matches,
 +  type Details,
 +} from "@/utils/studio";
++import { useFlow, artDefault } from "@/utils/workflow";
 +
 +import { Zoom } from "../Preview/Card/ArtControls";
 +import { getPrintingImages } from "../Preview/Card/ScryfallPrintings";
 +import { StudioFilters, useStyle } from "../Preview/Card/StudioFilters";
++import { ArtPolicy } from "../Workflow";
 +
 +type Option = { pick: PickArt; label: string; dpi?: number };
 +type Result = {
@@ -8345,11 +8709,14 @@ index 0000000..f4575f6
 +  const live = useRef(ctx);
 +  live.current = ctx;
 +  const gallery = useRef<HTMLDialogElement>(null);
-+  const strict = style.official || prefs.official;
++  const rules = useFlow((s) => s.art);
++  const policy = rules[scope] ?? rules["*"] ?? artDefault;
++  const strict = policy.official || style.official || prefs.official;
 +  const cancel = useRef(false);
 +  const useOfficial = strict || special || provider === "Scryfall";
 +  const signature = JSON.stringify([
 +    style,
++    policy,
 +    server,
 +    provider,
 +    special,
@@ -8530,9 +8897,9 @@ index 0000000..f4575f6
 +    const name = label(v).split(" // ")[0];
 +    if (useOfficial || provider === "Official first") {
 +      const url = new URL(getScryfallPrintingsUrl(name));
-+      url.searchParams.set("include_multilingual", "false");
++      url.searchParams.set("include_multilingual", String(!policy.english));
 +      const data = await client.fetchQuery({
-+        queryKey: ["studio-official", name],
++        queryKey: ["studio-official", name, policy.english],
 +        staleTime: 300000,
 +        retry: false,
 +        queryFn: async () => {
@@ -8561,37 +8928,60 @@ index 0000000..f4575f6
 +        },
 +      });
 +      const active = current(v);
-+      const options = data.flatMap((c) => {
-+        if (
-+          (special && !specialPrinting(c)) ||
-+          (v.source?.oracle &&
-+            "oracle_id" in c &&
-+            c.oracle_id &&
-+            c.oracle_id !== v.source.oracle)
-+        )
-+          return [];
-+        const x = getPrintingImages(c);
-+        if (
-+          !x ||
-+          prefs.hidden[x.front.uri] ||
-+          (active && x.front.uri === artId(active)) ||
-+          !matches(officialInfo(c), style, true)
-+        )
-+          return [];
-+        return [
-+          {
-+            pick: x,
-+            label: [
-+              c.set.toUpperCase(),
-+              c.collector_number,
-+              c.artist,
-+              officialInfo(c).frame,
-+            ]
-+              .filter(Boolean)
-+              .join(" · "),
-+          },
++      function rank(c: ScryfallCard.Any) {
++        const effects: string[] = Array.from(c.frame_effects ?? []);
++        const features = [
++          c.border_color === "borderless" ? "Borderless" : "",
++          effects.includes("extendedart") ? "Extended art" : "",
++          effects.includes("showcase") ? "Showcase" : "",
++          c.id === v.source?.printing ? "Archidekt" : "",
++          c.highres_image ? "Highest resolution" : "",
 +        ];
-+      });
++        const pos = policy.order.findIndex((x) => features.includes(x));
++        return (
++          (basic(name) && policy.set && c.set === policy.set ? -100 : 0) +
++          (pos < 0 ? 10 : pos) +
++          (c.highres_image ? 0 : 0.5)
++        );
++      }
++      const options = [...data]
++        .sort((a, b) => rank(a) - rank(b))
++        .flatMap((c) => {
++          if (
++            (policy.english && c.lang !== "en") ||
++            (policy.white && c.border_color === "white")
++          )
++            return [];
++          if (
++            (special && !specialPrinting(c)) ||
++            (v.source?.oracle &&
++              "oracle_id" in c &&
++              c.oracle_id &&
++              c.oracle_id !== v.source.oracle)
++          )
++            return [];
++          const x = getPrintingImages(c);
++          if (
++            !x ||
++            prefs.hidden[x.front.uri] ||
++            (active && x.front.uri === artId(active)) ||
++            !matches(officialInfo(c), style, true)
++          )
++            return [];
++          return [
++            {
++              pick: x,
++              label: [
++                c.set.toUpperCase(),
++                c.collector_number,
++                c.artist,
++                officialInfo(c).frame,
++              ]
++                .filter(Boolean)
++                .join(" · "),
++            },
++          ];
++        });
 +      if (useOfficial || options.length) return options;
 +    }
 +    const { cardType, query } = parseMpcFillQuery(name),
@@ -8827,7 +9217,7 @@ index 0000000..f4575f6
 +      }
 +      const pick = row.options[row.index].pick;
 +      try {
-+        if (filter === "Below 300 PPI") {
++        if (filter === "Below 300 PPI" || policy.min > 0) {
 +          const data = await client.fetchQuery({
 +            ...getQueryDataForImage(
 +              { ...pick.front, uuid: "review" },
@@ -8850,7 +9240,10 @@ index 0000000..f4575f6
 +            0,
 +          ).ppi;
 +          b.close();
-+          if (!(next > ppi[v.id])) {
++          if (
++            next < policy.min ||
++            (filter === "Below 300 PPI" && !(next > ppi[v.id]))
++          ) {
 +            errors++;
 +            continue;
 +          }
@@ -8928,6 +9321,7 @@ index 0000000..f4575f6
 +      </Text>
 +      <fieldset disabled={busy}>
 +        <Stack gap="3">
++          <ArtPolicy scope={scope} />
 +          <StudioFilters scope={scope} />
 +          <HStack wrap="wrap">
 +            <Button size="xs" onClick={() => void prepare(false)}>
@@ -9270,10 +9664,10 @@ index 0000000..f4575f6
 +}
 diff --git a/src/components/Header/SyncAll.tsx b/src/components/Header/SyncAll.tsx
 new file mode 100644
-index 0000000..92318fa
+index 0000000..4c53207
 --- /dev/null
 +++ b/src/components/Header/SyncAll.tsx
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,191 @@
 +import { Button, HStack, Text, VStack } from "@chakra-ui/react";
 +import { useEffect, useContext, useState, useRef } from "react";
 +
@@ -9287,6 +9681,8 @@ index 0000000..92318fa
 +  scanDecks,
 +  type ReadResult,
 +} from "@/utils/deck-checks";
++import { queueDecks } from "@/utils/print-queue";
++import { useFlow, enqueue, queueNeeds } from "@/utils/workflow";
 +
 +export function SyncAll({
 +  close,
@@ -9369,6 +9765,12 @@ index 0000000..92318fa
 +        dirty,
 +      );
 +      store.importProjects(entries);
++      const flow = useFlow.getState();
++      if (flow.autoQueue)
++        enqueue(
++          queueNeeds(queueDecks(entries, null), flow),
++          ready.map((r) => r.name),
++        );
 +      if (activeProjectName && entries[activeProjectName])
 +        void loadProject(activeProjectName);
 +      close(
@@ -9407,6 +9809,15 @@ index 0000000..92318fa
 +          {error}
 +        </Text>
 +      )}
++      <label>
++        <input
++          type="checkbox"
++          defaultChecked={useFlow.getState().autoQueue}
++          onChange={(e) => useFlow.setState({ autoQueue: e.target.checked })}
++        />{" "}
++        Replace updated decks’ queue selections with pending copies, excluding
++        matching spares
++      </label>
 +      <HStack justify="end">
 +        <Button size="sm" variant="outline" onClick={() => close()}>
 +          {items && !ready.length ? "Done" : "Cancel"}
@@ -9449,7 +9860,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..9f3f68b 100644
+index 5484f0b..0d8c588 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -9491,7 +9902,7 @@ index 5484f0b..9f3f68b 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 4.6 · Updates"}
++            : "Foil 4.7 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -9854,6 +10265,601 @@ index e34fe24..860548b 100644
      return null;
    }
  
+diff --git a/src/components/Jobs.tsx b/src/components/Jobs.tsx
+new file mode 100644
+index 0000000..719c33f
+--- /dev/null
++++ b/src/components/Jobs.tsx
+@@ -0,0 +1,374 @@
++import { Button, HStack, Stack, Text } from "@chakra-ui/react";
++import { useEffect, useState, useRef } from "react";
++
++import { useSettingsStore } from "@/store/settingsStore";
++import { downloadBlob } from "@/utils/download-blob";
++import { health, driver } from "@/utils/driver";
++import { jobs, revise, removeJob, progress, type SavedJob } from "@/utils/jobs";
++import { useMaterials } from "@/utils/materials";
++import { configure, message, nativePrint } from "@/utils/native-print";
++import { comparePrints, physicalKey, record } from "@/utils/print-history";
++import { quickStock, stocks, printSheets, supply } from "@/utils/quick-print";
++
++import { SheetProof } from "./SheetProof";
++
++export function Jobs() {
++  const [list, show] = useState<SavedJob[]>([]),
++    [error, say] = useState(""),
++    [busy, wait] = useState(false);
++  function refresh() {
++    return jobs()
++      .then(show)
++      .catch(() => say("Could not open local jobs."));
++  }
++  useEffect(() => {
++    void refresh();
++  }, []);
++  async function run(fn: () => Promise<unknown>) {
++    wait(true);
++    say("");
++    try {
++      await fn();
++      await refresh();
++    } catch (e) {
++      say(message(e));
++    } finally {
++      wait(false);
++    }
++  }
++  return (
++    <section className="ws-page">
++      <h2>Print jobs</h2>
++      <p>
++        Saved Quick Print PDFs include your exact artwork and page order. Verify
++        actual sheets before confirming. Resume only after checking the printer
++        queue.
++      </p>
++      {error && <Text role="alert">{error}</Text>}
++      {!list.length && (
++        <p>Choose Save job in Ctrl+P or send a batch to the printer.</p>
++      )}
++      <fieldset disabled={busy}>
++        {list.map((j) => (
++          <JobRow key={j.id} j={j} run={(fn) => void run(fn)} />
++        ))}
++      </fieldset>
++    </section>
++  );
++}
++function JobRow({
++  j,
++  run,
++}: {
++  j: SavedJob;
++  run: (fn: () => Promise<unknown>) => void;
++}) {
++  const [page, turn] = useState(1),
++    [range, select] = useState(""),
++    [view, open] = useState(false),
++    [status, say] = useState("");
++  const abort = useRef<AbortController | null>(null);
++  useEffect(() => () => abort.current?.abort(), []);
++  const remaining = j.wanted.filter((n) => !j.done.includes(n));
++  const pages = range ? printSheets(range, j.sheets.length) : remaining;
++  const proof = {
++    file: j.file,
++    name: "job.pdf",
++    size: j.size,
++    test: false,
++    count: j.sheets.length,
++  };
++  async function print() {
++    if (
++      !pages.length ||
++      !window.confirm(
++        "Send sheets " +
++          pages.join(", ") +
++          " to " +
++          j.printer +
++          " on " +
++          j.paper +
++          "? Check for duplicates first.",
++      )
++    )
++      return;
++    const c = new AbortController();
++    abort.current = c;
++    try {
++      if (
++        !(await driver("", false, c.signal)).Names.includes(j.printer) ||
++        !stocks.some((p) => p === j.paper)
++      )
++        throw Error(
++          "Original printer or paper unavailable. Save the PDF to print manually.",
++        );
++      const h = await health(j.printer, c.signal);
++      if (h.Blocked) throw Error(h.Message);
++      const { stock, capture, profile } = quickStock(j.paper, j.printer);
++      if (
++        (j.feed && profile.feed !== j.feed) ||
++        (j.quality && profile.quality !== j.quality) ||
++        (j.colorMode && profile.colorMode !== j.colorMode) ||
++        stock.options.media !== j.media
++      )
++        throw Error(
++          "The saved paper profile has changed. Restore its settings or print the saved PDF manually.",
++        );
++      const check = capture
++        ? await configure(capture, false)
++        : await configure(
++            { Name: j.printer, Token: "" },
++            true,
++            stock.recipe,
++            "quick",
++          );
++      const token = capture?.Token || check.Token;
++      if (
++        check.Warning ||
++        check.Normalized ||
++        check.Name !== j.printer ||
++        !token ||
++        Object.values(check.Check?.Checks ?? {}).includes("different") ||
++        (j.driver && j.driver !== check.Driver)
++      )
++        throw Error(
++          check.Warning ||
++            "Printer settings changed. Review the profile in Quick Print.",
++        );
++      await nativePrint(
++        proof,
++        {
++          paper: j.paper,
++          foil: j.foil,
++          pages,
++          capture: { Name: j.printer, Token: token },
++        },
++        false,
++        say,
++        c.signal,
++      );
++      await revise(j.id, (x) => progress(x, "sent", pages));
++    } finally {
++      abort.current = null;
++    }
++  }
++  async function confirm() {
++    if (
++      !pages.length ||
++      !window.confirm(
++        "Confirm successful output for sheets " +
++          pages.join(", ") +
++          "? Supply counts are recorded separately.",
++      )
++    )
++      return;
++    const store = useSettingsStore.getState();
++    const p = Object.hasOwn(store.projects, j.title)
++      ? store.projects[j.title]
++      : undefined;
++    const unlogged = pages.filter((n) => !j.logged.includes(n));
++    const cards = unlogged.flatMap((n) => j.sheets[n - 1]);
++    let log = false;
++    if (p && cards.length) {
++      const rows = new Set(
++        comparePrints(p.slots, p.printLog?.owned).rows.sort(
++          (a, b) =>
++            Number(a.reason === "Printed") - Number(b.reason === "Printed"),
++        ),
++      );
++      const indices: number[] = [];
++      for (const card of cards) {
++        const r = [...rows].find(
++          (x) => physicalKey(x.card) === physicalKey(card),
++        );
++        if (r) {
++          indices.push(r.index);
++          rows.delete(r);
++        }
++      }
++      if (
++        indices.length === cards.length &&
++        window.confirm(
++          "Also mark " +
++            indices.length +
++            " matching copies printed in " +
++            j.title +
++            "?",
++        )
++      ) {
++        if (useSettingsStore.getState().projects[j.title] !== p)
++          throw Error("Project changed. Reopen jobs.");
++        store.importProjects({
++          [j.title]: record(p, "Printed", indices, [], {
++            mode: "Resumed job",
++            pages: unlogged.length,
++          }),
++        });
++        log = true;
++      }
++    }
++    await revise(j.id, (x) =>
++      progress(progress(x, "done", pages), "logged", log ? unlogged : []),
++    );
++    select("");
++    say("Confirmed. Check supply totals below.");
++  }
++  async function usage() {
++    const used = window.prompt(
++      "Total sheets consumed for this job so far, including prior runs and waste",
++      String(j.used),
++    );
++    if (used === null) return;
++    const waste = window.prompt("Total wasted sheets so far", String(j.waste));
++    if (waste === null) return;
++    const film = j.film
++      ? window.prompt("Total laminate sheets used so far", String(j.films))
++      : "0";
++    if (film === null) return;
++    if (
++      ![used, waste, film].every((v) => /^\d{1,6}$/.test(v)) ||
++      +used < j.used ||
++      +waste < j.waste ||
++      +film < j.films ||
++      +waste > +used
++    )
++      throw Error("Use cumulative totals. Counts cannot go backwards.");
++    const delta = +used - j.used,
++      f = +film - j.films;
++    if (
++      !window.confirm(
++        "Deduct " +
++          delta +
++          " paper and " +
++          f +
++          " laminate sheets from tracked stock?",
++      )
++    )
++      return;
++    await revise(j.id, (x) => {
++      if (x.used !== j.used || x.films !== j.films)
++        throw Error("Totals changed. Reload jobs.");
++      return { ...x, used: +used, waste: +waste, films: +film };
++    });
++    const k = "foil-stock-count-" + j.paper,
++      val = localStorage.getItem(k);
++    if (val) localStorage.setItem(k, supply(val, delta));
++    const lost = +waste - j.waste;
++    useMaterials.setState((s) => ({
++      film: f ? supply(s.film, f) : s.film,
++      losses: lost
++        ? [
++            {
++              date: new Date().toISOString(),
++              paper: j.paper,
++              count: lost,
++              film: 0,
++              reason: "Resumed print job",
++              ml: lost * s.ml,
++              cost: lost * (j.rate - (j.filmRate ?? 0)),
++            },
++            ...s.losses,
++          ].slice(0, 200)
++        : s.losses,
++    }));
++  }
++  return (
++    <details className="ws-block">
++      <summary>
++        {j.title} · {j.paper} · {j.foil ? "Foil" : "Regular"} ·{" "}
++        {j.wanted.length - remaining.length}/{j.wanted.length} confirmed ·{" "}
++        {remaining.length ? "Paused" : "Complete"}
++      </summary>
++      <Stack gap="3" py="3">
++        <Text>
++          {new Date(j.when).toLocaleString()} · {j.printer} · {j.media} ·{" "}
++          {j.feed} · {j.quality} · {j.colorMode} · {j.layout} · $
++          {(j.wanted.length * j.rate).toFixed(2)} estimated
++        </Text>
++        <Text>
++          Pending {remaining.join(", ") || "none"} · Sent{" "}
++          {j.sent.join(", ") || "none"} · Failed {j.failed.join(", ") || "none"}
++        </Text>
++        <Text>
++          Used {j.used} sheets · {j.waste} wasted · {j.films} film · $
++          {(
++            j.used * (j.rate - (j.filmRate ?? 0)) +
++            j.films * (j.filmRate ?? 0)
++          ).toFixed(2)}{" "}
++          estimated at original rate
++        </Text>
++        <HStack wrap="wrap">
++          <Button size="xs" onClick={() => open(!view)}>
++            {view ? "Hide" : "Inspect"} sheets
++          </Button>
++          <Button
++            size="xs"
++            onClick={() => run(() => downloadBlob(j.file, "saved-job.pdf"))}
++          >
++            Save PDF
++          </Button>
++          {j.guides[page - 1] && (
++            <Button
++              size="xs"
++              onClick={() =>
++                run(() =>
++                  downloadBlob(j.guides[page - 1], "guide-" + page + ".pdf"),
++                )
++              }
++            >
++              Guide {page}
++            </Button>
++          )}
++          <Button size="xs" onClick={() => run(usage)}>
++            Record usage totals
++          </Button>
++          <Button
++            size="xs"
++            variant="outline"
++            onClick={() => {
++              if (window.confirm("Delete this job and its saved PDF?"))
++                run(() => removeJob(j.id));
++            }}
++          >
++            Delete job
++          </Button>
++        </HStack>
++        {view && (
++          <SheetProof proof={proof} page={page} turn={turn} disabled={false} />
++        )}
++        <label>
++          Sheets to act on{" "}
++          <input
++            style={{ border: "1px solid #8888", padding: 6 }}
++            placeholder="All pending · e.g. 1, 3-5"
++            value={range}
++            onChange={(e) => select(e.target.value)}
++          />
++        </label>
++        <HStack wrap="wrap">
++          <Button size="sm" disabled={!pages.length} onClick={() => run(print)}>
++            Resume ({pages.length})
++          </Button>
++          <Button
++            size="sm"
++            disabled={!pages.length}
++            onClick={() => run(confirm)}
++          >
++            Confirm successful
++          </Button>
++          <Button
++            size="sm"
++            variant="outline"
++            disabled={!pages.length}
++            onClick={() =>
++              run(() => revise(j.id, (x) => progress(x, "failed", pages)))
++            }
++          >
++            Mark for reprint
++          </Button>
++        </HStack>
++        <Text role="status">{status}</Text>
++      </Stack>
++    </details>
++  );
++}
+diff --git a/src/components/LiveSheets.tsx b/src/components/LiveSheets.tsx
+new file mode 100644
+index 0000000..4f9c6a8
+--- /dev/null
++++ b/src/components/LiveSheets.tsx
+@@ -0,0 +1,209 @@
++import { Stack, Text, Button, HStack } from "@chakra-ui/react";
++import { useQueryClient } from "@tanstack/react-query";
++import { useRef, useState, useEffect } from "react";
++
++import {
++  getIsEmptyImage,
++  type PossiblyEmptyImage,
++} from "@/context/ImagesContext";
++import type { PreviewPage } from "@/hooks/usePreviewData";
++import { getQueryKeyForImage, type ImageQueryData } from "@/queries/images";
++import { getImageName } from "@/utils/change-print-queue";
++import type { Plan } from "@/utils/cutting";
++import { hydrateImageQueryData } from "@/utils/imageQueryCache";
++
++function Thumb({ img }: { img: PossiblyEmptyImage }) {
++  const [src, set] = useState("");
++  const client = useQueryClient();
++  useEffect(() => {
++    if (getIsEmptyImage(img)) return;
++    let url = "",
++      cancel = false;
++    const k = getQueryKeyForImage(img);
++    async function get() {
++      const data =
++        client.getQueryData<ImageQueryData>(k) ??
++        (await hydrateImageQueryData(k));
++      if (data && !cancel) {
++        url = URL.createObjectURL(data.data);
++        set(url);
++      }
++    }
++    void get();
++    return () => {
++      cancel = true;
++      if (url) URL.revokeObjectURL(url);
++    };
++  }, [img, client]);
++  return src ? (
++    <img
++      src={src}
++      style={{ height: "100%", width: "100%", objectFit: "contain" }}
++      alt={getIsEmptyImage(img) ? "" : getImageName(img)}
++    />
++  ) : (
++    <span>{getIsEmptyImage(img) ? "" : getImageName(img)}</span>
++  );
++}
++function Mini({ sheet }: { sheet: PreviewPage }) {
++  const canvas = useRef<HTMLCanvasElement>(null);
++  const client = useQueryClient();
++  useEffect(() => {
++    const el = canvas.current;
++    if (!el) return;
++    let stop = false;
++    const ctx = el.getContext("2d")!;
++    ctx.clearRect(0, 0, el.width, el.height);
++    async function paint() {
++      const w = 96 / sheet.gridColumns,
++        h = 132 / Math.ceil(sheet.items.length / sheet.gridColumns);
++      for (const [i, cell] of sheet.items.entries()) {
++        if (stop) return;
++        if (getIsEmptyImage(cell.image)) continue;
++        const k = getQueryKeyForImage(cell.image);
++        const data =
++          client.getQueryData<ImageQueryData>(k) ??
++          (await hydrateImageQueryData(k));
++        if (!data || stop) continue;
++        const bit = await createImageBitmap(data.data, {
++          resizeWidth: Math.ceil(w),
++          resizeHeight: Math.ceil(h),
++        });
++        if (!stop)
++          ctx.drawImage(
++            bit,
++            (i % sheet.gridColumns) * w,
++            Math.floor(i / sheet.gridColumns) * h,
++            w - 1,
++            h - 1,
++          );
++        bit.close();
++      }
++    }
++    const observer = new IntersectionObserver((entries) => {
++      if (entries.some((e) => e.isIntersecting)) {
++        observer.disconnect();
++        void paint().catch(() => undefined);
++      }
++    });
++    observer.observe(el);
++    return () => {
++      stop = true;
++      observer.disconnect();
++    };
++  }, [sheet, client]);
++  return (
++    <canvas
++      width={96}
++      height={132}
++      style={{ width: 44, height: 61 }}
++      ref={canvas}
++    />
++  );
++}
++export function LiveSheets({
++  pages,
++  cuts,
++  page,
++  turn,
++}: {
++  pages: PreviewPage[];
++  cuts?: Plan[];
++  page: number;
++  turn: (n: number) => void;
++}) {
++  const [focus, inspect] = useState(-1);
++  const i = Math.min(page, pages.length) - 1;
++  const sheet = pages[i],
++    a = cuts?.[i];
++  if (!sheet) return null;
++  const item = sheet.items[focus];
++  return (
++    <Stack gap="2">
++      <HStack overflowX="auto" maxW="100%" pb="2">
++        {pages.map((p, j) => (
++          <Button
++            key={j}
++            height="auto"
++            py="2"
++            flexDirection="column"
++            flexShrink={0}
++            size="xs"
++            variant={j === i ? "solid" : "outline"}
++            onClick={() => {
++              turn(j + 1);
++              inspect(-1);
++            }}
++          >
++            <Mini sheet={p} />
++            {p.isFoil ? "Foil" : "Regular"} {j + 1}
++          </Button>
++        ))}
++      </HStack>
++      <Text fontSize="xs">
++        Live artwork · click to inspect. Preview sheets shows final color, trim
++        marks and print margins.
++      </Text>
++      <div
++        style={{
++          resize: "both",
++          overflow: "auto",
++          margin: "auto",
++          width: 435,
++          minWidth: 160,
++          maxWidth: "100%",
++          height: 575,
++          minHeight: 180,
++        }}
++      >
++        {item ? (
++          <button
++            style={{ width: "100%", height: "100%" }}
++            onClick={() => inspect(-1)}
++          >
++            <Thumb key={item.image.uuid} img={item.image} />
++          </button>
++        ) : (
++          <div
++            style={{
++              width: "100%",
++              aspectRatio: a ? a.p.w / a.p.h : 0.77,
++              position: "relative",
++              background: "#ddd",
++              display: "grid",
++              gridTemplateColumns:
++                "repeat(" + sheet.gridColumns + ",minmax(0,1fr))",
++            }}
++          >
++            {sheet.items.map(({ image }, n) => {
++              const c = a?.cells[n];
++              return (
++                <button
++                  key={image.uuid + n}
++                  disabled={getIsEmptyImage(image)}
++                  style={{
++                    overflow: "hidden",
++                    fontSize: 10,
++                    cursor: "zoom-in",
++                    ...(a && c
++                      ? {
++                          position: "absolute",
++                          left: (c.x / a.p.w) * 100 + "%",
++                          top: (c.y / a.p.h) * 100 + "%",
++                          width: (a.w / a.p.w) * 100 + "%",
++                          height: (a.h / a.p.h) * 100 + "%",
++                        }
++                      : { aspectRatio: "63/88" }),
++                  }}
++                  onClick={() => inspect(n)}
++                >
++                  <Thumb img={image} />
++                </button>
++              );
++            })}
++          </div>
++        )}
++      </div>
++    </Stack>
++  );
++}
 diff --git a/src/components/Materials.tsx b/src/components/Materials.tsx
 new file mode 100644
 index 0000000..ff38175
@@ -11010,10 +12016,10 @@ index 0000000..80694db
 +}
 diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
 new file mode 100644
-index 0000000..9250a36
+index 0000000..34244cf
 --- /dev/null
 +++ b/src/components/Preflight.tsx
-@@ -0,0 +1,1104 @@
+@@ -0,0 +1,1105 @@
 +import {
 +  Button,
 +  Stack,
@@ -11679,6 +12685,7 @@ index 0000000..9250a36
 +        pages={pages}
 +        slots={slots}
 +        ready={ready}
++        issues={issues.map((i) => i.text)}
 +        critical={critical}
 +      />
 +    );
@@ -13320,11 +14327,12 @@ index d24ae9a..e24307a 100644
          setTotalProgressAmount(100);
 diff --git a/src/components/QuickPrint.tsx b/src/components/QuickPrint.tsx
 new file mode 100644
-index 0000000..9ee8145
+index 0000000..641ea26
 --- /dev/null
 +++ b/src/components/QuickPrint.tsx
-@@ -0,0 +1,1034 @@
+@@ -0,0 +1,1210 @@
 +import { Button, Stack, Text, HStack, Box } from "@chakra-ui/react";
++import { nanoid } from "nanoid";
 +import { useContext, useEffect, useState, useRef } from "react";
 +
 +import {
@@ -13341,8 +14349,17 @@ index 0000000..9ee8145
 +import { usePreviewData, type PreviewPage } from "@/hooks/usePreviewData";
 +import { useSettingsStore } from "@/store/settingsStore";
 +import { getImageName } from "@/utils/change-print-queue";
++import { referencePDF } from "@/utils/cut-pdf";
 +import { downloadBlob } from "@/utils/download-blob";
 +import { driver, health, type Health } from "@/utils/driver";
++import {
++  newJobTime,
++  saveJob,
++  revise,
++  progress,
++  merge,
++  type SavedJob,
++} from "@/utils/jobs";
 +import { backupName } from "@/utils/library";
 +import { loss, priced, useMaterials } from "@/utils/materials";
 +import {
@@ -13373,6 +14390,7 @@ index 0000000..9ee8145
 +import { automatic, off } from "@/utils/smart-quality";
 +
 +import { Cutting } from "./Cutting";
++import { LiveSheets } from "./LiveSheets";
 +import { Materials } from "./Materials";
 +import { SheetProof } from "./SheetProof";
 +
@@ -13439,6 +14457,7 @@ index 0000000..9ee8145
 +  pages,
 +  slots,
 +  ready,
++  issues,
 +  critical,
 +  foilBatch,
 +  range,
@@ -13451,6 +14470,7 @@ index 0000000..9ee8145
 +  pages: PreviewPage[];
 +  slots: CardSlot[];
 +  ready: boolean;
++  issues: string[];
 +  critical: number;
 +}) {
 +  const [names, set] = useState<string[]>([]);
@@ -13479,6 +14499,10 @@ index 0000000..9ee8145
 +  const layout = job.layout;
 +  const count = layout.length;
 +  const [proof, save] = useState<Proof>();
++  const [live, expand] = useState(
++    () => sessionStorage.getItem("foil-live") === "on",
++  );
++  const savedId = useRef("");
 +  const [view, show] = useState(false);
 +  const [page, turn] = useState(1);
 +  const [enhance, toggle] = useState(
@@ -13521,6 +14545,7 @@ index 0000000..9ee8145
 +  const blocked =
 +    !!job.error || job.loading || !!blocker || !ready || !!critical || !count;
 +  function invalidate() {
++    savedId.current = "";
 +    save(undefined);
 +    show(false);
 +    turn(1);
@@ -13564,6 +14589,13 @@ index 0000000..9ee8145
 +        : materials.losses,
 +    });
 +    if (stockLeft !== "") changeStock(supply(stockLeft, +used));
++    if (savedId.current)
++      void revise(savedId.current, (j) => ({
++        ...j,
++        used: j.used + +used,
++        waste: j.waste + +wasted,
++        films: j.films + (film ? +laminated : 0),
++      })).catch(() => say("Stock recorded. Job totals could not be saved."));
 +    mark(true);
 +  }
 +  async function build() {
@@ -13584,6 +14616,76 @@ index 0000000..9ee8145
 +      throw Error("Could not prepare the selected sheets.");
 +    save(result);
 +    return result;
++  }
++  const rate =
++    rates.ink + (foilBatch ? rates.foil + rates.laminate : rates.regular);
++  async function archive(result: Proof, wanted: number[], driverName = "") {
++    if (savedId.current) {
++      await revise(savedId.current, (j) => ({
++        ...j,
++        driver: driverName || j.driver,
++        printer: name || j.printer,
++        wanted: merge(j.wanted, wanted),
++      }));
++      return;
++    }
++    const guides: Blob[] = [];
++    for (const a of job.cuts ?? [])
++      guides.push(await referencePDF(a, job.o, false));
++    const snapshot: SavedJob = {
++      id: nanoid(),
++      title: activeProjectName || "Unsaved batch",
++      when: newJobTime(),
++      feed: profile.feed,
++      quality: profile.quality,
++      colorMode: profile.colorMode,
++      filmRate: film ? rates.laminate : 0,
++      printer: name,
++      driver: driverName,
++      media: stock.options.media,
++      paper,
++      foil: foilBatch,
++      film,
++      layout: job.active ? job.o.mode : "Original",
++      size: result.size,
++      file: result.file,
++      guides,
++      guide: !!guides.length,
++      rate,
++      wanted,
++      sent: [],
++      done: [],
++      failed: [],
++      logged: [],
++      used: 0,
++      waste: 0,
++      films: 0,
++      sheets: layout.map((p) =>
++        p.items.flatMap((i) => {
++          const slot = slots.find((s) => s.id === i.slotId);
++          return slot && i.face === "front" ? [describe(slot)] : [];
++        }),
++      ),
++    };
++    await saveJob(snapshot);
++    savedId.current = snapshot.id;
++  }
++  async function keep(pdf: boolean) {
++    wait(true);
++    try {
++      const result = await build();
++      if (pdf) {
++        await downloadBlob(result.file, "print-batch.pdf");
++        say("");
++      } else {
++        await archive(result, selected);
++        say("Saved in Print Jobs.");
++      }
++    } catch (e) {
++      say(message(e));
++    } finally {
++      wait(false);
++    }
 +  }
 +  async function run(numbers?: number[], next: number[] = []) {
 +    if (
@@ -13652,6 +14754,18 @@ index 0000000..9ee8145
 +      abort.signal.throwIfAborted();
 +      const result = await build();
 +      abort.signal.throwIfAborted();
++      try {
++        await archive(result, merge(numbers, next), settings.Driver || "");
++      } catch {
++        if (
++          !window.confirm(
++            "Job recovery unavailable. Print without saving this batch?",
++          )
++        )
++          return;
++        savedId.current = "";
++      }
++      abort.signal.throwIfAborted();
 +      await nativePrint(
 +        result,
 +        {
@@ -13664,6 +14778,10 @@ index 0000000..9ee8145
 +        say,
 +        abort.signal,
 +      );
++      if (savedId.current)
++        await revise(savedId.current, (j) =>
++          progress(j, "sent", numbers),
++        ).catch(() => say("Sent. Check the queue before resuming."));
 +      setLogged(false);
 +      finish(numbers);
 +      reserve(next);
@@ -13730,6 +14848,10 @@ index 0000000..9ee8145
 +        { mode: "Quick Print · " + paper, pages: sent.length },
 +      ),
 +    });
++    if (savedId.current)
++      void revise(savedId.current, (j) =>
++        progress(progress(j, "logged", sent), "done", sent),
++      ).catch(() => say("Copies recorded. Check job status before resuming."));
 +    setLogged(true);
 +  }
 +  const selected = printSheets(range, count);
@@ -13749,7 +14871,7 @@ index 0000000..9ee8145
 +  return (
 +    <DialogRoot
 +      open
-+      size={view ? "xl" : "md"}
++      size={view || live ? "full" : "lg"}
 +      scrollBehavior="inside"
 +      onOpenChange={(e) => {
 +        if (!busy && !e.open) close();
@@ -13764,9 +14886,22 @@ index 0000000..9ee8145
 +        <DialogBody>
 +          <Box
 +            display="grid"
-+            gridTemplateColumns={view ? { base: "1fr", md: "1fr 1fr" } : "1fr"}
++            gridTemplateColumns={
++              view || live
++                ? { base: "1fr", md: "minmax(0,1fr) minmax(0,1fr)" }
++                : "1fr"
++            }
++            minW="0"
 +            gap="5"
 +          >
++            {live && !view && (
++              <LiveSheets
++                pages={layout}
++                cuts={job.cuts}
++                page={page}
++                turn={turn}
++              />
++            )}
 +            {view && proof && (
 +              <SheetProof
 +                key={page}
@@ -13777,6 +14912,54 @@ index 0000000..9ee8145
 +              />
 +            )}
 +            <Stack gap="3">
++              <HStack wrap="wrap">
++                <Text fontWeight="bold">
++                  {selected.length} selected · $
++                  {(rate * selected.length).toFixed(2)}
++                </Text>
++                <Button
++                  size="xs"
++                  variant="outline"
++                  onClick={() => {
++                    show(false);
++                    sessionStorage.setItem(
++                      "foil-live",
++                      !live || view ? "on" : "off",
++                    );
++                    expand(!live || view);
++                  }}
++                >
++                  {live && !view ? "Hide layout" : "Live layout"}
++                </Button>
++                <Button
++                  size="xs"
++                  disabled={busy || blocked || !selected.length}
++                  onClick={() => void keep(false)}
++                >
++                  Save job
++                </Button>
++                <Button
++                  size="xs"
++                  variant="outline"
++                  disabled={busy || blocked}
++                  onClick={() => void keep(true)}
++                >
++                  Save batch PDF
++                </Button>
++              </HStack>
++              {!!issues.length && (
++                <details>
++                  <summary>
++                    Preflight · {critical} blocking · {issues.length - critical}{" "}
++                    warnings across project
++                  </summary>
++                  {issues.map((v, i) => (
++                    <Text key={i} fontSize="xs">
++                      {v}
++                    </Text>
++                  ))}
++                </details>
++              )}
 +              {names.length > 1 ? (
 +                <select
 +                  style={input}
@@ -14460,10 +15643,10 @@ index 0000000..4583e27
 +}
 diff --git a/src/components/Sidebar/DeckSync.tsx b/src/components/Sidebar/DeckSync.tsx
 new file mode 100644
-index 0000000..c128d21
+index 0000000..0f1ae4f
 --- /dev/null
 +++ b/src/components/Sidebar/DeckSync.tsx
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,430 @@
 +import { Button, Input, Text, VStack } from "@chakra-ui/react";
 +import { useEffect, useContext, useRef, useState } from "react";
 +
@@ -14482,7 +15665,10 @@ index 0000000..c128d21
 +import { loadDeck } from "@/hooks/useDeckLink";
 +import { useSettingsStore } from "@/store/settingsStore";
 +import { archidektID } from "@/utils/archidekt";
++import { comparePrints } from "@/utils/print-history";
++import { queueDecks } from "@/utils/print-queue";
 +import { planSync } from "@/utils/sync-deck";
++import { useFlow, enqueue, queueNeeds } from "@/utils/workflow";
 +
 +export function DeckSync({
 +  reviewID,
@@ -14509,7 +15695,31 @@ index 0000000..c128d21
 +  const [busy, setBusy] = useState(false);
 +  const [error, setError] = useState("");
 +  const [plan, setPlan] = useState<ReturnType<typeof planSync>>();
-+  const original = useRef(slots);
++  const [options, choose] = useState<Record<number, string>>({});
++  const flow = useFlow();
++  const saved = useSettingsStore((s) =>
++    activeProjectName ? s.projects[activeProjectName] : undefined,
++  );
++  const reviewed =
++    plan?.decisions.flatMap(({ before, after, remote }, i) => {
++      if (options[i] === "skip") return before ? [before] : [];
++      if (before && after && options[i] === "local")
++        return [
++          { ...after, front: before.front, back: before.back, artLocked: true },
++        ];
++      if (after && remote && options[i] === "remote")
++        return [
++          {
++            ...after,
++            front: remote.front,
++            back: remote.back,
++            artLocked: false,
++          },
++        ];
++      return after ? [after] : [];
++    }) ?? [];
++  const diff = comparePrints(reviewed, saved?.printLog?.owned);
++  const [original, rememberOriginal] = useState(slots);
 +  const request = useRef<AbortController | null>(null);
 +  function saveLinked() {
 +    const base = [...decks.values()][0]?.trim() || "Linked deck";
@@ -14535,7 +15745,7 @@ index 0000000..c128d21
 +    }
 +    const controller = new AbortController();
 +    request.current = controller;
-+    original.current = slots;
++    rememberOriginal(slots);
 +    setError("");
 +    setBusy(true);
 +    try {
@@ -14545,6 +15755,7 @@ index 0000000..c128d21
 +        throw new Error(
 +          "Refresh stopped to avoid losing cards. " + result.summary,
 +        );
++      choose({});
 +      setPlan(planSync(sortedSlots, result.slotItems, id, legacy));
 +    } catch (e) {
 +      if (!controller.signal.aborted)
@@ -14554,12 +15765,26 @@ index 0000000..c128d21
 +    }
 +  }
 +  function apply() {
-+    if (!plan || original.current !== slots) return;
++    if (!plan || original !== slots) return;
 +    const base = (activeProjectName || plan.title) + " · before sync";
 +    const projects = useSettingsStore.getState().projects;
 +    let backup = base;
 +    for (let n = 2; projects[backup]; n++) backup = base + " " + n;
-+    applySync(plan.next, backup);
++    applySync(reviewed, backup);
++    if (flow.autoQueue && activeProjectName && saved) {
++      const deck = queueDecks(
++        {
++          [activeProjectName]: {
++            ...saved,
++            slots: [...reviewed].sort(
++              (a, b) => Number(!!a.isFoil) - Number(!!b.isFoil),
++            ),
++          },
++        },
++        null,
++      )[0];
++      if (deck) enqueue(queueNeeds([deck], flow), [deck.name]);
++    }
 +    close();
 +    toaster.create({
 +      type: "success",
@@ -14711,11 +15936,99 @@ index 0000000..c128d21
 +                {plan.changed && (
 +                  <>
 +                    <div style={{ maxHeight: "32vh", overflowY: "auto" }}>
-+                      {plan.changes.map((line, i) => (
-+                        <Text fontSize="sm" key={i}>
-+                          {line}
++                      <Text>
++                        {diff.pending.length} pending ·{" "}
++                        {diff.rows.length - diff.pending.length} reusable ·{" "}
++                        {diff.removed.length} to pull
++                      </Text>
++                      {diff.removed.map((c, i) => (
++                        <Text key={i} fontSize="xs">
++                          Pull · {c.name} · {c.version}
 +                        </Text>
 +                      ))}
++                      <label>
++                        <input
++                          type="checkbox"
++                          checked={flow.autoQueue}
++                          onChange={(e) =>
++                            useFlow.setState({ autoQueue: e.target.checked })
++                          }
++                        />{" "}
++                        Queue pending copies on sync for saved decks. Save the
++                        refreshed project before opening the queue.
++                      </label>
++                      {plan.decisions.map(
++                        ({ before, after, remote, label }, i) =>
++                          !label ? null : (
++                            <div
++                              key={i}
++                              style={{
++                                paddingBlock: 8,
++                                borderBottom: "1px solid #8886",
++                              }}
++                            >
++                              <Text fontSize="sm">{label}</Text>
++                              <div
++                                style={{
++                                  display: "flex",
++                                  gap: 8,
++                                  alignItems: "center",
++                                  flexWrap: "wrap",
++                                }}
++                              >
++                                {[before, remote ?? after].map((s, j) =>
++                                  s?.front &&
++                                  "uri" in s.front &&
++                                  /^https:\/\/cards\.scryfall\.io\//.test(
++                                    s.front.uri,
++                                  ) ? (
++                                    <img
++                                      key={j}
++                                      loading="lazy"
++                                      alt={j ? "Incoming" : "Local"}
++                                      width={64}
++                                      src={s.front.uri}
++                                    />
++                                  ) : (
++                                    <small key={j}>
++                                      {s?.front
++                                        ? "name" in s.front
++                                          ? s.front.name
++                                          : "Local file"
++                                        : "—"}
++                                    </small>
++                                  ),
++                                )}
++                                <select
++                                  aria-label={label}
++                                  value={options[i] ?? "accept"}
++                                  style={{ maxWidth: "100%" }}
++                                  onChange={(e) =>
++                                    choose({ ...options, [i]: e.target.value })
++                                  }
++                                >
++                                  <option value="accept">
++                                    Accept · protect swaps
++                                  </option>
++                                  <option value="skip">Skip change</option>
++                                  {before && after && (
++                                    <option value="local">
++                                      Accept · lock local art
++                                    </option>
++                                  )}
++                                  {before &&
++                                    after &&
++                                    remote &&
++                                    !before.artLocked && (
++                                      <option value="remote">
++                                        Use Archidekt faces
++                                      </option>
++                                    )}
++                                </select>
++                              </div>
++                            </div>
++                          ),
++                      )}
 +                    </div>
 +                    <Text fontSize="sm">
 +                      A copy of your current layout will be saved in Projects
@@ -14723,7 +16036,7 @@ index 0000000..c128d21
 +                    </Text>
 +                  </>
 +                )}
-+                {original.current !== slots && (
++                {original !== slots && (
 +                  <Text color="fg.error">
 +                    The project changed. Close and refresh again.
 +                  </Text>
@@ -14747,7 +16060,10 @@ index 0000000..c128d21
 +              <Button
 +                colorPalette="accent"
 +                disabled={
-+                  original.current !== slots || isLoadingProject || isRendering
++                  !reviewed.length ||
++                  original !== slots ||
++                  isLoadingProject ||
++                  isRendering
 +                }
 +                onClick={apply}
 +              >
@@ -14781,12 +16097,485 @@ index 0ca785b..e1d6814 100644
      </VStack>
      <SettingsForm />
    </VStack>
+diff --git a/src/components/Workflow.tsx b/src/components/Workflow.tsx
+new file mode 100644
+index 0000000..1243df1
+--- /dev/null
++++ b/src/components/Workflow.tsx
+@@ -0,0 +1,467 @@
++import { Button, Stack, HStack, Text } from "@chakra-ui/react";
++import { nanoid } from "nanoid";
++import { useContext, useState } from "react";
++
++import { ImagesContext, type ProjectsMap } from "@/context/ImagesContext";
++import { useSettingsStore } from "@/store/settingsStore";
++import { backupName } from "@/utils/library";
++import {
++  physicalKey,
++  type PrintedCard,
++  comparePrints,
++} from "@/utils/print-history";
++import type { QueueDeck } from "@/utils/print-queue";
++import { useFlow, artDefault, fillers, type Workflow } from "@/utils/workflow";
++
++const field = {
++  border: "1px solid #8887",
++  padding: 6,
++  borderRadius: 5,
++  maxWidth: "100%",
++};
++function Priority({
++  order,
++  enabled,
++  save,
++}: {
++  order: string[];
++  enabled?: string[];
++  save: (order: string[], enabled?: string[]) => void;
++}) {
++  return (
++    <Stack gap="1">
++      {order.map((g, i) => (
++        <HStack key={g}>
++          <Button
++            variant="outline"
++            size="xs"
++            disabled={!i}
++            aria-label={"Move up " + g}
++            onClick={() => {
++              const next = [...order];
++              next.splice(i, 1);
++              next.splice(i - 1, 0, g);
++              save(next, enabled);
++            }}
++          >
++            ↑
++          </Button>
++          <label>
++            {enabled && (
++              <input
++                type="checkbox"
++                checked={enabled.includes(g)}
++                onChange={(e) =>
++                  save(
++                    order,
++                    e.target.checked
++                      ? [...enabled, g]
++                      : enabled.filter((x) => x !== g),
++                  )
++                }
++              />
++            )}{" "}
++            {i + 1}. {g}
++          </label>
++        </HStack>
++      ))}
++    </Stack>
++  );
++}
++export function ArtPolicy({ scope }: { scope: string }) {
++  const rules = useFlow((s) => s.art);
++  const [global, all] = useState(false);
++  const key = global ? "*" : scope;
++  const rule = rules[key] ?? rules["*"] ?? artDefault;
++  function patch(change: Partial<typeof rule>) {
++    useFlow.setState({ art: { ...rules, [key]: { ...rule, ...change } } });
++  }
++  return (
++    <details>
++      <summary>
++        Artwork priorities ·{" "}
++        {rules[scope] ? "deck override" : "global defaults"}
++      </summary>
++      <Stack gap="2" fontSize="sm">
++        <label>
++          <input
++            type="checkbox"
++            checked={global}
++            onChange={(e) => all(e.target.checked)}
++          />{" "}
++          Edit global defaults
++        </label>
++        <Text>
++          Find alternatives ranks official candidates below. Manual selections
++          stay in place until you approve a change. Locked copies are excluded.
++        </Text>
++        <Priority order={rule.order} save={(order) => patch({ order })} />
++        <label>
++          <input
++            type="checkbox"
++            checked={rule.official}
++            onChange={(e) => patch({ official: e.target.checked })}
++          />{" "}
++          Official only
++        </label>
++        <label>
++          <input
++            type="checkbox"
++            checked={rule.english}
++            onChange={(e) => patch({ english: e.target.checked })}
++          />{" "}
++          English only (official searches)
++        </label>
++        <label>
++          <input
++            type="checkbox"
++            checked={rule.white}
++            onChange={(e) => patch({ white: e.target.checked })}
++          />{" "}
++          Exclude white borders
++        </label>
++        <label>
++          Basic land cycle · set code{" "}
++          <input
++            style={field}
++            value={rule.set}
++            onChange={(e) =>
++              patch({ set: e.target.value.trim().toLowerCase() })
++            }
++          />
++        </label>
++        <label>
++          Minimum measured PPI on approval{" "}
++          <input
++            style={field}
++            type="number"
++            min={0}
++            max={3000}
++            value={rule.min}
++            onChange={(e) =>
++              patch({ min: Math.min(3000, Math.max(0, +e.target.value)) })
++            }
++          />
++        </label>
++        <Button
++          size="xs"
++          onClick={() => {
++            const art = { ...rules };
++            delete art[key];
++            useFlow.setState({ art });
++          }}
++        >
++          Reset {global ? "global rules" : "deck override"}
++        </Button>
++      </Stack>
++    </details>
++  );
++}
++export function FillPanel({
++  decks,
++  keys,
++  capacity,
++  change,
++}: {
++  decks: QueueDeck[];
++  keys: Set<string>;
++  capacity: number;
++  change: (ids: string[], add?: boolean) => void;
++}) {
++  const flow = useFlow();
++  const [foil, pick] = useState(false);
++  const [added, mark] = useState<string[]>([]);
++  const k = foil ? "foil" : "regular";
++  const policy = flow[k];
++  function patch(delta: Partial<typeof policy>) {
++    useFlow.setState({ [k]: { ...policy, ...delta } });
++  }
++  const list = fillers(decks, keys, capacity, flow, foil);
++  const available = decks
++    .flatMap((d) => d.rows)
++    .filter(
++      (r) =>
++        keys.has(r.key) &&
++        flow.extras.some(
++          (e) =>
++            e.status === "Available" &&
++            physicalKey(e.card) === physicalKey(r.card),
++        ),
++    );
++  const shared = decks
++    .flatMap((d) => d.rows)
++    .filter(
++      (r) =>
++        keys.has(r.key) &&
++        decks.some(
++          (d) =>
++            d.name !== r.name &&
++            d.project.printLog?.owned.some(
++              (c) => physicalKey(c) === physicalKey(r.card),
++            ),
++        ),
++    );
++  return (
++    <details>
++      <summary>
++        Automatic sheet completion · {added.filter((k) => keys.has(k)).length}{" "}
++        fillers queued
++      </summary>
++      <Stack p="3" gap="2" fontSize="sm">
++        {available.length > 0 && (
++          <Text>
++            Matching spares in Collection ·{" "}
++            {available.map((r) => r.card.name).join(", ")}. Assign them there
++            before printing.
++          </Text>
++        )}
++        <label>
++          <input
++            type="checkbox"
++            checked={flow.share}
++            onChange={(e) => useFlow.setState({ share: e.target.checked })}
++          />{" "}
++          Suggest sharing matching cards in other decks
++        </label>
++        {flow.share && shared.length > 0 && (
++          <Text>
++            Check shared copies · {shared.map((r) => r.card.name).join(", ")}
++          </Text>
++        )}
++        <select
++          style={field}
++          aria-label="Filler finish"
++          value={k}
++          onChange={(e) => pick(e.target.value === "foil")}
++        >
++          <option value="regular">Regular</option>
++          <option value="foil">Foil</option>
++        </select>
++        <Text>
++          Use cards from saved decks, including saved token and helper projects.
++          Only enabled categories are proposed. Named categories can include
++          previously printed cards. One slot per saved copy.
++        </Text>
++        <Priority
++          order={policy.order}
++          enabled={policy.enabled}
++          save={(order, enabled) => patch({ order, enabled })}
++        />
++        <label>
++          Wishlist, comma separated{" "}
++          <input
++            style={field}
++            value={policy.wish}
++            onChange={(e) => patch({ wish: e.target.value })}
++          />
++        </label>
++        <label>
++          Staples{" "}
++          <input
++            style={field}
++            value={policy.staples}
++            onChange={(e) => patch({ staples: e.target.value })}
++          />
++        </label>
++        {list.map(({ r, group }) => (
++          <Text key={r.key}>
++            {group} · {r.card.name} · {r.name}
++          </Text>
++        ))}
++        <HStack>
++          <Button
++            size="xs"
++            disabled={!list.length}
++            onClick={() => {
++              const ids = list.map((x) => x.r.key);
++              change(ids);
++              mark([...added, ...ids]);
++            }}
++          >
++            Add proposed fillers ({list.length})
++          </Button>
++          <Button
++            size="xs"
++            disabled={!added.length}
++            onClick={() => {
++              change(added, false);
++              mark([]);
++            }}
++          >
++            Remove fillers
++          </Button>
++        </HStack>
++        {decks
++          .flatMap((d) => d.rows)
++          .filter((r) => added.includes(r.key) && keys.has(r.key))
++          .map((r) => (
++            <Text key={r.key}>
++              Filler · {r.name} · {r.card.name}
++            </Text>
++          ))}
++      </Stack>
++    </details>
++  );
++}
++type Extra = Workflow["extras"][number];
++export function Inventory() {
++  const { projects, activeProjectName, isProjectDirty } =
++    useContext(ImagesContext);
++  const extras = useFlow((s) => s.extras);
++  const [filter, find] = useState(""),
++    [location, place] = useState("Storage binder"),
++    [target, to] = useState("");
++  const names = Object.keys(projects).filter(
++    (n) => !backupName(n) && !(isProjectDirty && activeProjectName === n),
++  );
++  const rows = names.flatMap((deck) =>
++    (projects[deck].printLog?.owned ?? []).map((card, index) => ({
++      deck,
++      index,
++      card,
++    })),
++  );
++  function move(
++    card: PrintedCard,
++    source: { deck: string; index: number } | Extra,
++    status: Extra["status"] | "Deck",
++  ) {
++    const store = useSettingsStore.getState();
++    if (store.projects !== projects || useFlow.getState().extras !== extras)
++      return;
++    const updates = Object.create(null) as ProjectsMap;
++    function update(name: string, owned: PrintedCard[], added: boolean) {
++      const p = projects[name];
++      updates[name] = {
++        ...p,
++        printLog: {
++          owned,
++          events: [
++            {
++              kind: added ? "Printed" : "Removed",
++              when: Date.now(),
++              mode: "Inventory transfer",
++              cards: added ? [card] : [],
++              removed: added ? [] : [card],
++            },
++            ...(p.printLog?.events ?? []),
++          ],
++        },
++      };
++    }
++    if (status === "Deck") {
++      if (
++        !names.includes(target) ||
++        ("deck" in source && source.deck === target)
++      )
++        return;
++      const dest = projects[target];
++      if (
++        !comparePrints(dest.slots, dest.printLog?.owned).pending.some(
++          (r) => physicalKey(r.card) === physicalKey(card),
++        )
++      ) {
++        window.alert("Choose a deck that needs this exact artwork and finish.");
++        return;
++      }
++      update(target, [...(dest.printLog?.owned ?? []), card], true);
++    }
++    if (status === "Discarded" && !window.confirm("Mark this copy discarded?"))
++      return;
++    if ("deck" in source)
++      update(
++        source.deck,
++        projects[source.deck].printLog!.owned.filter(
++          (_, i) => i !== source.index,
++        ),
++        false,
++      );
++    const rest = extras.filter((x) => x !== source);
++    if (status !== "Deck")
++      rest.push({
++        id: nanoid(),
++        card,
++        status,
++        location: location.trim() || "Storage",
++      });
++    useFlow.setState({ extras: rest });
++    if (Object.keys(updates).length) store.importProjects(updates);
++  }
++  return (
++    <details className="ws-block">
++      <summary>
++        Manage physical copies ·{" "}
++        {extras.filter((e) => e.status === "Available").length} spares
++      </summary>
++      <div className="ws-filters">
++        <input
++          placeholder="Card, deck, location or status"
++          value={filter}
++          onChange={(e) => find(e.target.value)}
++        />
++        <input
++          aria-label="Storage location"
++          value={location}
++          onChange={(e) => place(e.target.value)}
++        />
++        <select
++          aria-label="Destination deck"
++          value={target}
++          onChange={(e) => to(e.target.value)}
++        >
++          <option value="">Destination deck</option>
++          {names.map((n) => (
++            <option key={n}>{n}</option>
++          ))}
++        </select>
++      </div>
++      <p>
++        Set a storage location or destination above. Moving one copy updates
++        physical counts only. Save edits before moving cards in the open deck.
++      </p>
++      <Stack maxH="50vh" overflowY="auto">
++        {[...extras, ...rows]
++          .filter((r) =>
++            [
++              r.card.name,
++              r.card.version,
++              r.card.foil ? "foil" : "regular",
++              "deck" in r ? r.deck : r.location + " " + r.status,
++            ]
++              .join(" ")
++              .toLowerCase()
++              .includes(filter.toLowerCase()),
++          )
++          .map((r, i) => (
++            <HStack key={i} wrap="wrap" borderBottomWidth="1px" py="2">
++              <Text flex="1">
++                {r.card.name} · {r.card.foil ? "Foil" : "Regular"} ·{" "}
++                {r.card.version} ·{" "}
++                {"deck" in r ? r.deck : r.location + " / " + r.status}
++              </Text>
++              {(["Available", "Damaged", "Discarded", "Deck"] as const).map(
++                (k) => (
++                  <Button
++                    key={k}
++                    size="xs"
++                    variant="outline"
++                    disabled={
++                      k === "Deck" &&
++                      (!target || (!("deck" in r) && r.status !== "Available"))
++                    }
++                    onClick={() => move(r.card, r, k)}
++                  >
++                    {k === "Deck"
++                      ? "Move to deck"
++                      : k === "Available"
++                        ? "Store"
++                        : k}
++                  </Button>
++                ),
++              )}
++            </HStack>
++          ))}
++      </Stack>
++    </details>
++  );
++}
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..e282c03
+index 0000000..db875d9
 --- /dev/null
 +++ b/src/components/Workspace.tsx
-@@ -0,0 +1,818 @@
+@@ -0,0 +1,823 @@
 +import { useQuery } from "@tanstack/react-query";
 +import {
 +  useContext,
@@ -14849,7 +16638,9 @@ index 0000000..e282c03
 +import { Recovery } from "./Header/Recovery";
 +import { SocialLinks } from "./Header/SocialLinks";
 +import { UpdateButton } from "./Header/UpdateButton";
++import { Jobs } from "./Jobs";
 +import { Organizer } from "./Organizer";
++import { Inventory } from "./Workflow";
 +import { WorkspaceArt } from "./WorkspaceArt";
 +import { useColorMode } from "./ui/color-mode";
 +import { toaster } from "./ui/toaster";
@@ -14861,12 +16652,13 @@ index 0000000..e282c03
 +  ["artwork", "Artwork", LuPalette],
 +  ["studio", "Print Studio", LuPrinter],
 +  ["queue", "Print Queue", LuListOrdered],
++  ["jobs", "Print Jobs", LuHistory],
 +  ["collection", "Collection", LuLibrary],
 +  ["foils", "Foils", LuSparkles],
 +  ["accessories", "Accessories", LuPackage],
 +  ["settings", "Settings", LuSettings],
 +] as const;
-+const pages = ["home", "studio", "collection", "settings", "organize"];
++const pages = ["home", "studio", "jobs", "collection", "settings", "organize"];
 +const widgets = [
 +  "Quick start",
 +  "Printing statistics",
@@ -14962,6 +16754,7 @@ index 0000000..e282c03
 +        Physical copies marked printed in Print center or the queue. Includes
 +        archived decks and excludes sync backups.
 +      </p>
++      <Inventory />
 +      <div className="ws-filters">
 +        <input
 +          placeholder="Search cards or printings"
@@ -15229,7 +17022,7 @@ index 0000000..e282c03
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 4.6</small>
++            Print My Proxy<small>FOIL EDITION 4.7</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -15343,7 +17136,7 @@ index 0000000..e282c03
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 4.6</b>
++                      <b>Foil Edition 4.7</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -15547,6 +17340,7 @@ index 0000000..e282c03
 +              )}
 +            </section>
 +          )}
++          {page === "jobs" && <Jobs />}
 +          {page === "collection" && <Collection open={open} />}
 +          {page === "organize" && <Organizer />}
 +          {page === "settings" && (
@@ -17779,7 +19573,7 @@ index 0000000..993a553
 +  return { history, travel, blocked, status, error, draft: draft.current };
 +}
 diff --git a/src/hooks/useTransfer.ts b/src/hooks/useTransfer.ts
-index b5fa96b..5ce2932 100644
+index b5fa96b..f836013 100644
 --- a/src/hooks/useTransfer.ts
 +++ b/src/hooks/useTransfer.ts
 @@ -1,4 +1,5 @@
@@ -17796,7 +19590,7 @@ index b5fa96b..5ce2932 100644
  import { getQueryKeyForImageData, ImageQueryData } from "@/queries/images";
  import {
    BasePdfsMap,
-@@ -16,10 +18,14 @@ import {
+@@ -16,10 +18,16 @@ import {
    PresetData,
    useSettingsStore,
  } from "@/store/settingsStore";
@@ -17805,13 +19599,15 @@ index b5fa96b..5ce2932 100644
    hydrateImageQueryData,
    persistImageQueryData,
  } from "@/utils/imageQueryCache";
++import { settingsExtras, jobs, saveJob } from "@/utils/jobs";
++import { useMaterials } from "@/utils/materials";
 +import { useProfiles } from "@/utils/print-profile";
 +import { checkpoint, readVersion, revisions } from "@/utils/recovery";
 +import { buildBundle } from "@/utils/transfer/build-bundle";
  import {
    BundleImageInput,
    BundlePresetInput,
-@@ -27,8 +33,15 @@ import {
+@@ -27,8 +35,16 @@ import {
  } from "@/utils/transfer/build-bundle";
  import { bundleImageId } from "@/utils/transfer/image-id";
  import { ParsedBundle, parseBundle } from "@/utils/transfer/parse-bundle";
@@ -17824,10 +19620,11 @@ index b5fa96b..5ce2932 100644
  import { resolveNameCollisions } from "@/utils/transfer/resolve-name-collisions";
  import { saveBundle } from "@/utils/transfer/save-bundle";
 +import { portableSchema, type Portable } from "@/utils/transfer/schema";
++import { useFlow } from "@/utils/workflow";
  
  export type ImportPreview = ParsedBundle & {
    presetNameMap: Map<string, string>;
-@@ -141,17 +154,25 @@ export function useTransfer() {
+@@ -141,17 +157,25 @@ export function useTransfer() {
      );
    };
  
@@ -17857,7 +19654,7 @@ index b5fa96b..5ce2932 100644
            front: null,
            back: null,
          };
-@@ -168,7 +189,7 @@ export function useTransfer() {
+@@ -168,7 +192,7 @@ export function useTransfer() {
              imageInputs.set(id, {
                id,
                ref: toImageRef(image, queryData?.mimeType ?? "image/png"),
@@ -17866,7 +19663,7 @@ index b5fa96b..5ce2932 100644
              });
            }
          }
-@@ -176,7 +197,12 @@ export function useTransfer() {
+@@ -176,7 +200,12 @@ export function useTransfer() {
          slots.push(slotIds);
        }
  
@@ -17880,7 +19677,7 @@ index b5fa96b..5ce2932 100644
      }
  
      return {
-@@ -215,6 +241,7 @@ export function useTransfer() {
+@@ -215,6 +244,7 @@ export function useTransfer() {
      preview: ImportPreview,
      options: { overwrite: boolean; applySettings: boolean },
    ) => {
@@ -17888,7 +19685,7 @@ index b5fa96b..5ce2932 100644
      const presetNameMap = options.overwrite
        ? resolveNameCollisions(
            [],
-@@ -230,7 +257,7 @@ export function useTransfer() {
+@@ -230,7 +260,7 @@ export function useTransfer() {
          )
        : preview.projectNameMap;
  
@@ -17897,7 +19694,7 @@ index b5fa96b..5ce2932 100644
      const basePdfEntries: BasePdfsMap = {};
      for (const preset of preview.presets) {
        const resolvedName = presetNameMap.get(preset.name) ?? preset.name;
-@@ -307,7 +334,10 @@ export function useTransfer() {
+@@ -307,7 +337,10 @@ export function useTransfer() {
            name: ref.name,
            ...withQuery(ref.query),
          };
@@ -17909,7 +19706,7 @@ index b5fa96b..5ce2932 100644
            await persistImageQueryData(getQueryKeyForImageData(image), {
              data: ref.blob,
              mimeType: ref.mimeType,
-@@ -316,7 +346,10 @@ export function useTransfer() {
+@@ -316,7 +349,10 @@ export function useTransfer() {
          resolvedImages.set(id, image);
        } else {
          const image: ScryfallImageData = { uri: ref.uri, name: ref.name };
@@ -17921,7 +19718,7 @@ index b5fa96b..5ce2932 100644
            await persistImageQueryData(getQueryKeyForImageData(image), {
              data: ref.blob,
              mimeType: ref.mimeType,
-@@ -326,14 +359,22 @@ export function useTransfer() {
+@@ -326,14 +362,22 @@ export function useTransfer() {
        }
      }
  
@@ -17946,7 +19743,7 @@ index b5fa96b..5ce2932 100644
      }
      if (Object.keys(projectEntries).length > 0) importProjects(projectEntries);
  
-@@ -343,9 +384,154 @@ export function useTransfer() {
+@@ -343,9 +387,182 @@ export function useTransfer() {
          useSettingsStore.getState().setSettings(() => settings);
        }
      }
@@ -17969,7 +19766,15 @@ index b5fa96b..5ce2932 100644
 +      );
 +      history.push({ when: r.when, kind: r.kind, project: row.projects[0] });
 +    }
++    const jobFiles = await jobs();
 +    const foil = portableSchema.parse({
++      production: {
++        version: 1,
++        flow: useFlow.getState(),
++        materials: useMaterials.getState(),
++        ...settingsExtras(),
++        jobs: jobFiles,
++      },
 +      version: 1,
 +      art: useArt.getState(),
 +      printers: useProfiles.getState(),
@@ -17978,6 +19783,7 @@ index b5fa96b..5ce2932 100644
 +    });
 +    return {
 +      ...input,
++      jobFiles,
 +      images: [...images.values()],
 +      foil,
 +      presets: Object.entries(presets).map(([name, p]) =>
@@ -18075,6 +19881,24 @@ index b5fa96b..5ce2932 100644
 +        v.when,
 +      );
 +    }
++    if (selected.has("Production") && f.production) {
++      const { flow, materials, stocks, cuts, prefs } = f.production;
++      const existing = new Set((await jobs()).map((j) => j.id));
++      for (const j of preview.jobFiles ?? []) {
++        if (!existing.has(j.id))
++          await saveJob({ ...j, title: names.get(j.title) ?? j.title });
++      }
++      useFlow.setState(flow, true);
++      useMaterials.setState(materials, true);
++      for (const k of Object.keys(localStorage))
++        if (k.startsWith("foil-stock-count-") || k.startsWith("foil-cut-v1-"))
++          localStorage.removeItem(k);
++      for (const [k, v] of Object.entries(stocks))
++        localStorage.setItem("foil-stock-count-" + k, v);
++      for (const [k, v] of Object.entries(cuts))
++        localStorage.setItem("foil-cut-v1-" + k, JSON.stringify(v));
++      for (const [k, v] of Object.entries(prefs)) localStorage.setItem(k, v);
++    }
 +    if (selected.has("Artwork")) useArt.setState(f.art, true);
 +    if (selected.has("Printers")) useProfiles.setState(f.printers, true);
 +    if (selected.has("Queue")) {
@@ -18090,6 +19914,7 @@ index b5fa96b..5ce2932 100644
 +    return 0;
 +  }
 +  return {
++    localBackup: async () => buildBundle(await collectLibrary()),
 +    backupLibrary,
 +    protect,
 +    restoreSelected,
@@ -21944,6 +23769,216 @@ index 0000000..ad6320e
 +    b.height * sy,
 +  );
 +  ctx.restore();
++}
+diff --git a/src/utils/imageQueryCache.ts b/src/utils/imageQueryCache.ts
+index ea1d466..9e356b1 100644
+--- a/src/utils/imageQueryCache.ts
++++ b/src/utils/imageQueryCache.ts
+@@ -44,3 +44,23 @@ export const hydrateImageQueryData = async (
+   await removeImageQueryData(queryKey).catch(() => undefined);
+   return null;
+ };
++
++export async function cacheSize(clear = false) {
++  const { keys } = await import("idb-keyval");
++  const ids = await keys(imageStore);
++  let bytes = 0,
++    count = 0;
++  for (const key of ids) {
++    const entry = await get<ImageQueryData>(key, imageStore);
++    if (!entry) continue;
++    for (const b of new Set([
++      entry.data,
++      "original" in entry ? entry.original : null,
++      "upscaledOriginal" in entry ? entry.upscaledOriginal : null,
++    ]))
++      if (b instanceof Blob) bytes += b.size;
++    count++;
++    if (clear) await del(key, imageStore);
++  }
++  return { bytes, count };
++}
+diff --git a/src/utils/jobs.ts b/src/utils/jobs.ts
+new file mode 100644
+index 0000000..5161bba
+--- /dev/null
++++ b/src/utils/jobs.ts
+@@ -0,0 +1,176 @@
++import { get, keys, del, set, update } from "idb-keyval";
++import { z } from "zod";
++
++import { copySchema, workflowSchema } from "./workflow";
++
++const s = z.string().max(1024),
++  num = z.number().nonnegative(),
++  page = z.number().int().positive();
++export const jobSchema = z
++  .object({
++    id: z.string().regex(/^[a-zA-Z0-9_-]{5,80}$/),
++    when: num,
++    title: s,
++    printer: s,
++    driver: s,
++    media: s,
++    feed: s.optional(),
++    quality: s.optional(),
++    colorMode: s.optional(),
++    filmRate: num.optional(),
++    paper: s,
++    foil: z.boolean(),
++    film: z.boolean(),
++    layout: s,
++    size: s,
++    sheets: z.array(z.array(copySchema)).min(1),
++    rate: num,
++    wanted: z.array(page),
++    sent: z.array(page),
++    done: z.array(page),
++    failed: z.array(page),
++    used: num,
++    waste: num,
++    films: num,
++    logged: z.array(page),
++    guide: z.boolean(),
++  })
++  .refine((j) =>
++    [...j.wanted, ...j.sent, ...j.done, ...j.failed, ...j.logged].every(
++      (n) => n <= j.sheets.length,
++    ),
++  );
++export type Job = z.infer<typeof jobSchema>;
++export type SavedJob = Job & { file: Blob; guides: Blob[] };
++const prefix = "foil-job47:";
++export async function jobs() {
++  const ids = (await keys()).filter(
++    (k) => typeof k === "string" && k.startsWith(prefix),
++  );
++  return (await Promise.all(ids.map((k) => get<SavedJob>(k))))
++    .filter((v): v is SavedJob => !!v)
++    .sort((a, b) => b.when - a.when);
++}
++export function newJobTime() {
++  return Date.now();
++}
++export const saveJob = (j: SavedJob) => set(prefix + j.id, j);
++export const removeJob = (id: string) => del(prefix + id);
++export const merge = (a: number[], b: number[]) =>
++  [...new Set([...a, ...b])].sort((x, y) => x - y);
++export function progress(
++  j: SavedJob,
++  action: "sent" | "failed" | "done" | "logged",
++  pages: number[],
++) {
++  return {
++    ...j,
++    [action]: merge(j[action], pages),
++    done:
++      action === "failed"
++        ? j.done.filter((n) => !pages.includes(n))
++        : action === "done"
++          ? merge(j.done, pages)
++          : j.done,
++    failed:
++      action === "done"
++        ? j.failed.filter((n) => !pages.includes(n))
++        : action === "failed"
++          ? merge(j.failed, pages)
++          : j.failed,
++  };
++}
++export function revise(id: string, fn: (j: SavedJob) => SavedJob) {
++  return update<SavedJob>(prefix + id, (j) => {
++    if (!j) throw Error("Job no longer exists");
++    return fn(j);
++  });
++}
++const pack = z.object({ cost: num, units: num.positive() });
++const materials = z.object({
++  packs: z.record(s, pack),
++  ml: num,
++  film: z.string().regex(/^\d*$/),
++  laminate: z.boolean(),
++  losses: z
++    .array(
++      z.object({
++        date: s,
++        paper: s,
++        count: num,
++        film: num,
++        cost: num,
++        reason: s,
++        ml: num,
++      }),
++    )
++    .max(200),
++});
++const cut = z.object({
++  mode: z.enum(["Original", "Speed", "Balanced", "Precision", "Adaptive"]),
++  cutter: s,
++  fence: num.max(120),
++  spacer: num.max(60),
++  stack: z.boolean(),
++  loss: num.max(2),
++  dx: z.number().min(-5).max(5),
++  dy: z.number().min(-5).max(5),
++  barX: num.min(98).max(102),
++  barY: num.min(98).max(102),
++  marks: s,
++  width: num.min(0.05).max(0.5),
++  opacity: num.max(100),
++  colors: z.boolean(),
++  numbers: z.boolean(),
++  drift: z.boolean(),
++  priority: s,
++  seconds: num.max(60),
++  readings: z.array(s).length(18),
++});
++export const extraSchema = z.object({
++  version: z.literal(1),
++  flow: workflowSchema,
++  materials,
++  stocks: z.record(s, z.string().regex(/^\d{0,7}$/)),
++  cuts: z.record(s, cut),
++  prefs: z.record(
++    z
++      .string()
++      .regex(
++        /^foil-(last-stock|last-foil|improve|costs-1)$|^foil\.ws\.(compact|widgets|recent)$/,
++      ),
++    z.string(),
++  ),
++  jobs: z.array(jobSchema),
++});
++export function settingsExtras() {
++  const by = (prefix: string) =>
++    Object.fromEntries(
++      Object.keys(localStorage)
++        .filter((k) => k.startsWith(prefix))
++        .map((k) => [k.slice(prefix.length), localStorage.getItem(k)!]),
++    );
++  const costs = [
++    "foil-last-stock",
++    "foil-last-foil",
++    "foil-improve",
++    "foil-costs-1",
++    "foil.ws.compact",
++    "foil.ws.widgets",
++    "foil.ws.recent",
++  ];
++  return {
++    stocks: by("foil-stock-count-"),
++    cuts: Object.fromEntries(
++      Object.entries(by("foil-cut-v1-")).map(([k, v]) => [
++        k,
++        JSON.parse(v) as unknown,
++      ]),
++    ),
++    prefs: Object.fromEntries(
++      costs
++        .filter((k) => localStorage.getItem(k) !== null)
++        .map((k) => [k, localStorage.getItem(k)]),
++    ),
++  };
 +}
 diff --git a/src/utils/library.test.ts b/src/utils/library.test.ts
 new file mode 100644
@@ -26202,10 +28237,10 @@ index 0000000..6fb7b57
 +});
 diff --git a/src/utils/sync-deck.ts b/src/utils/sync-deck.ts
 new file mode 100644
-index 0000000..dafe31a
+index 0000000..88b787b
 --- /dev/null
 +++ b/src/utils/sync-deck.ts
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,207 @@
 +import type {
 +  SlotInputData,
 +  ImageData,
@@ -26314,6 +28349,12 @@ index 0000000..dafe31a
 +      }
 +    }
 +  }
++  const decisions: {
++    before?: SlotInputData;
++    after?: SlotInputData;
++    remote?: SlotInputData;
++    label?: string;
++  }[] = [];
 +  const changes: string[] = [];
 +  let preserved = 0,
 +    removed = 0,
@@ -26332,6 +28373,7 @@ index 0000000..dafe31a
 +            a.source.name +
 +            (swapped(a) ? " (custom art saved in backup)" : ""),
 +        );
++        decisions.push({ before: a, label: changes.at(-1) });
 +        continue;
 +      }
 +      if (link && !a.source && a.front) {
@@ -26340,6 +28382,7 @@ index 0000000..dafe31a
 +          "Keep unlinked · " + (imageName(a.front) || "Local image"),
 +        );
 +      }
++      decisions.push({ before: a, after: a });
 +      next.push(a);
 +      continue;
 +    }
@@ -26379,12 +28422,20 @@ index 0000000..dafe31a
 +        a.artLocked || !changedPrint || custom(a.front) ? a.front : b.front,
 +      back: a.artLocked || !changedPrint || custom(a.back) ? a.back : b.back,
 +    });
++    decisions.push({
++      before: a,
++      after: next.at(-1),
++      remote: b,
++      label: fields.length || link ? changes.at(-1) : undefined,
++    });
 +  }
 +  for (const b of pending) {
 +    changes.push("Add · " + b.source!.name + (b.isFoil ? " (foil)" : ""));
 +    next.push({ ...b, source: { ...b.source!, addedInSync: true } });
++    decisions.push({ after: next.at(-1), label: changes.at(-1) });
 +  }
 +  return {
++    decisions,
 +    next,
 +    changes,
 +    title,
@@ -26398,10 +28449,10 @@ index 0000000..dafe31a
 +  };
 +}
 diff --git a/src/utils/transfer/build-bundle.ts b/src/utils/transfer/build-bundle.ts
-index cc31678..daa4ec2 100644
+index cc31678..504a729 100644
 --- a/src/utils/transfer/build-bundle.ts
 +++ b/src/utils/transfer/build-bundle.ts
-@@ -42,12 +42,20 @@ export type BundlePresetInput = {
+@@ -42,12 +42,21 @@ export type BundlePresetInput = {
      | null;
  };
  
@@ -26420,12 +28471,20 @@ index cc31678..daa4ec2 100644
  };
  
  export type BuildBundleInput = {
++  jobFiles?: import("../jobs").SavedJob[];
 +  foil?: BundleManifest["foil"];
    presets?: BundlePresetInput[];
    projects?: BundleProjectInput[];
    settings?: Settings | null;
-@@ -67,9 +75,9 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
+@@ -65,11 +74,16 @@ const extensionFromMimeType = (mimeType: string) => {
+  */
+ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
    const zip = new ZipWriter(sink);
++  for (const j of input.jobFiles ?? []) {
++    await zip.addFile("jobs/" + j.id + ".pdf", j.file);
++    for (const [i, b] of j.guides.entries())
++      await zip.addFile("jobs/" + j.id + "-" + i + ".pdf", b);
++  }
    const images: Record<string, BundleImageRef> = {};
  
 -  for (const image of input.images) {
@@ -26436,7 +28495,7 @@ index cc31678..daa4ec2 100644
        await zip.addFile(path, image.blob);
        images[image.id] = { ...image.ref, path };
      } else {
-@@ -120,9 +128,12 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
+@@ -120,9 +134,12 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
    const projects: BundleProject[] = (input.projects ?? []).map((project) => ({
      name: project.name,
      slots: project.slots,
@@ -26449,19 +28508,29 @@ index cc31678..daa4ec2 100644
      format: "proxy-print/bundle",
      formatVersion: FORMAT_VERSION,
      ...(input.presets ? { presets } : {}),
+@@ -151,6 +168,8 @@ export const buildBundle = async (input: BuildBundleInput): Promise<Blob> => {
+  */
+ export const bundleContentSize = (input: BuildBundleInput) => {
+   let size = 0;
++  for (const j of input.jobFiles ?? [])
++    size += j.file.size + j.guides.reduce((a, g) => a + g.size, 0);
+   for (const image of input.images) size += image.blob?.size ?? 0;
+   for (const preset of input.presets ?? []) {
+     size += preset.basePdf?.bytes.byteLength ?? 0;
 diff --git a/src/utils/transfer/parse-bundle.ts b/src/utils/transfer/parse-bundle.ts
-index 40a87e4..3bf3241 100644
+index 40a87e4..07a5ceb 100644
 --- a/src/utils/transfer/parse-bundle.ts
 +++ b/src/utils/transfer/parse-bundle.ts
-@@ -19,6 +19,7 @@ export type ParsedBundleImage = BundleManifest["images"][string] & {
+@@ -19,6 +19,8 @@ export type ParsedBundleImage = BundleManifest["images"][string] & {
  };
  
  export type ParsedBundle = {
++  jobFiles?: import("../jobs").SavedJob[];
 +  foil?: BundleManifest["foil"];
    presets: ParsedBundlePreset[];
    projects: BundleProject[];
    settings: BundleManifest["settings"];
-@@ -31,7 +32,12 @@ const readFile = async (
+@@ -31,7 +33,12 @@ const readFile = async (
    zip: JSZip,
    path: string,
  ): Promise<ArrayBuffer | null> => {
@@ -26475,9 +28544,27 @@ index 40a87e4..3bf3241 100644
    if (!entry) return null;
    return entry.async("arraybuffer");
  };
-@@ -105,6 +111,7 @@ export const parseBundle = async (file: Blob | File): Promise<ParsedBundle> => {
+@@ -103,8 +110,25 @@ export const parseBundle = async (file: Blob | File): Promise<ParsedBundle> => {
+     });
+   }
  
++  const jobFiles: import("../jobs").SavedJob[] = [];
++  async function pdf(path: string) {
++    const data = await readFile(zip, path);
++    if (!data || new TextDecoder().decode(data.slice(0, 5)) !== "%PDF-")
++      throw new BundleParseError("Missing or invalid saved job PDF.");
++    return new Blob([data], { type: "application/pdf" });
++  }
++  for (const j of manifest.foil?.production?.jobs ?? []) {
++    const file = await pdf("jobs/" + j.id + ".pdf");
++    const guides: Blob[] = [];
++    if (j.guide)
++      for (let i = 0; i < j.sheets.length; i++)
++        guides.push(await pdf("jobs/" + j.id + "-" + i + ".pdf"));
++    jobFiles.push({ ...j, file, guides });
++  }
    return {
++    ...(jobFiles.length ? { jobFiles } : {}),
      presets,
 +    foil: manifest.foil,
      projects: manifest.projects ?? [],
@@ -26605,10 +28692,10 @@ index 0000000..f3e1f17
 +});
 diff --git a/src/utils/transfer/portable.ts b/src/utils/transfer/portable.ts
 new file mode 100644
-index 0000000..b5cf442
+index 0000000..e1d1cfe
 --- /dev/null
 +++ b/src/utils/transfer/portable.ts
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,159 @@
 +import { z } from "zod";
 +
 +import type { ProjectsMap } from "@/context/ImagesContext";
@@ -26765,22 +28852,24 @@ index 0000000..b5cf442
 +  "Printers",
 +  "Queue",
 +  "History",
++  "Production",
 +] as const;
 +export type Category = (typeof categories)[number];
 diff --git a/src/utils/transfer/schema.ts b/src/utils/transfer/schema.ts
-index e15b181..d2332c9 100644
+index e15b181..a59c7f7 100644
 --- a/src/utils/transfer/schema.ts
 +++ b/src/utils/transfer/schema.ts
-@@ -2,6 +2,8 @@ import * as zod from "zod";
+@@ -2,6 +2,9 @@ import * as zod from "zod";
  
  import { SettingsSchema } from "@/context/SettingsContext";
  
++import { extraSchema } from "../jobs";
 +import { artSchema, printerSchema, queueSchema } from "./portable";
 +
  export const FORMAT_VERSION = 1;
  
  export const BundleImageRefSchema = zod.union([
-@@ -80,20 +82,101 @@ export const BundlePresetSchema = zod.object({
+@@ -80,20 +83,102 @@ export const BundlePresetSchema = zod.object({
  export type BundlePreset = zod.infer<typeof BundlePresetSchema>;
  
  export const BundleSlotSchema = zod.object({
@@ -26865,6 +28954,7 @@ index e15b181..d2332c9 100644
  
 +export const portableSchema = zod.object({
 +  version: zod.literal(1),
++  production: extraSchema.optional(),
 +  art: artSchema,
 +  printers: printerSchema,
 +  queue: queueSchema,
@@ -26882,6 +28972,391 @@ index e15b181..d2332c9 100644
    format: zod.literal("proxy-print/bundle"),
    formatVersion: zod.literal(FORMAT_VERSION),
    presets: zod.array(BundlePresetSchema).optional(),
+diff --git a/src/utils/workflow.test.ts b/src/utils/workflow.test.ts
+new file mode 100644
+index 0000000..7e4a3f0
+--- /dev/null
++++ b/src/utils/workflow.test.ts
+@@ -0,0 +1,175 @@
++import { it, expect } from "vitest";
++
++import { defaults as art } from "./artwork";
++import { defaults } from "./cutting";
++import { extraSchema, progress, type SavedJob } from "./jobs";
++import { initial } from "./materials";
++import { queueDecks } from "./print-queue";
++import { planSync } from "./sync-deck";
++import { buildBundle } from "./transfer/build-bundle";
++import { parseBundle } from "./transfer/parse-bundle";
++import {
++  queueNeeds,
++  useFlow,
++  fillers,
++  spare,
++  workflowSchema,
++} from "./workflow";
++
++const card = (name: string, isFoil = false) => ({
++  front: { id: name, name },
++  back: null,
++  isFoil,
++  source: {
++    name,
++    deck: "123",
++    title: "deck",
++    entry: name,
++    printing: name,
++    oracle: name,
++  },
++});
++const decks = queueDecks(
++  {
++    A: {
++      slots: [
++        card("Start"),
++        card("Mountain"),
++        card("Wolf Token"),
++        card("Forest", true),
++        card("Spirit Token", true),
++      ],
++    },
++  },
++  null,
++);
++const rows = decks[0].rows;
++const flow = useFlow.getState();
++const policy = {
++  ...flow,
++  regular: { ...flow.regular, enabled: ["Tokens", "Pending"] },
++};
++it("proposes only same-finish fillers and never starts a sheet", () => {
++  const keys = new Set([rows[0].key]);
++  expect(
++    fillers(decks, keys, 2, policy, false).map((x) => x.r.card.name),
++  ).toEqual(["Wolf Token"]);
++  expect(fillers(decks, keys, 9, policy, true)).toEqual([]);
++  expect(fillers(decks, keys, 1, policy, false)).toEqual([]);
++  expect(keys.size).toBe(1);
++});
++it("protects exact stored copies and distinguishes foil", () => {
++  const item = rows[1].card,
++    withSpare = workflowSchema.parse({
++      ...flow,
++      extras: [{ id: "x", location: "Box", status: "Available", card: item }],
++    });
++  expect(spare(item, withSpare)).toBeTruthy();
++  expect(spare({ ...item, foil: true }, withSpare)).toBeUndefined();
++  expect(
++    fillers(decks, new Set([rows[0].key]), 9, withSpare, false).some(
++      (x) => x.r.index === 1,
++    ),
++  ).toBe(false);
++});
++it("keeps a reversible decision per physical copy", () => {
++  const a = card("A"),
++    b = card("B"),
++    c = card("C");
++  const plan = planSync([a, b], [{ ...a, isFoil: true }, c], "123");
++  expect(plan.decisions.flatMap((d) => d.before ?? [])).toEqual([a, b]);
++  expect(plan.decisions.flatMap((d) => d.after ?? [])).toEqual(plan.next);
++  expect(plan.decisions.filter((d) => d.label)).toHaveLength(3);
++});
++const file = new Blob(["%PDF-test"]);
++const job: SavedJob = {
++  id: "test-job",
++  title: "Test",
++  when: 1,
++  printer: "Epson",
++  driver: "",
++  media: "Matte",
++  paper: "Canon",
++  film: false,
++  foil: false,
++  rate: 0.2,
++  size: "Letter",
++  layout: "Speed",
++  sheets: [[rows[0].card], [rows[1].card]],
++  wanted: [1, 2],
++  sent: [],
++  failed: [],
++  done: [],
++  logged: [],
++  used: 0,
++  films: 0,
++  waste: 0,
++  file,
++  guide: true,
++  guides: [file, file],
++};
++it("never treats sent pages as confirmed, retries failures and deduplicates", () => {
++  const sent = progress(job, "sent", [1, 2]);
++  expect(sent.done).toEqual([]);
++  const done = progress(sent, "done", [1, 1]);
++  expect(done.done).toEqual([1]);
++  const failed = progress(done, "failed", [1]);
++  expect(failed.done).toEqual([]);
++  expect(progress(failed, "done", [1]).failed).toEqual([]);
++});
++const production = extraSchema.parse({
++  version: 1,
++  flow,
++  materials: initial,
++  cuts: { Test: defaults },
++  stocks: { Test: "0" },
++  prefs: {},
++  jobs: [{ ...job, Token: "secret" }],
++});
++const foil = {
++  version: 1 as const,
++  art,
++  printers: { active: null, profiles: {} },
++  queue: [],
++  history: [],
++  production,
++};
++it("exports jobs, guides and profiles without driver tokens", async () => {
++  const input = await buildBundle({ foil, jobFiles: [job], images: [] });
++  const restored = await parseBundle(input);
++  expect(await restored.jobFiles?.[0].file.text()).toBe("%PDF-test");
++  expect(restored.jobFiles?.[0].guides.length).toBe(2);
++  expect(restored.foil?.production?.stocks.Test).toBe("0");
++  expect(restored.foil?.production?.cuts.Test).toEqual(defaults);
++  expect(JSON.stringify(restored.foil)).not.toContain("secret");
++});
++it("fails closed when a job PDF is missing or page numbers are invalid", async () => {
++  await expect(
++    parseBundle(await buildBundle({ foil, images: [] })),
++  ).rejects.toThrow(/job PDF/);
++  expect(
++    extraSchema.safeParse({ ...production, jobs: [{ ...job, done: [3] }] })
++      .success,
++  ).toBe(false);
++});
++it("allocates a stored copy only once across a batch", () => {
++  const projects = queueDecks(
++    {
++      A: { slots: [card("Island"), card("Island")] },
++      B: { slots: [card("Island")] },
++    },
++    null,
++  );
++  const one = workflowSchema.parse({
++    ...flow,
++    extras: [
++      {
++        id: "a",
++        status: "Available",
++        location: "Box",
++        card: projects[0].rows[0].card,
++      },
++    ],
++  });
++  expect(queueNeeds(projects, one)).toHaveLength(2);
++});
+diff --git a/src/utils/workflow.ts b/src/utils/workflow.ts
+new file mode 100644
+index 0000000..cb67de6
+--- /dev/null
++++ b/src/utils/workflow.ts
+@@ -0,0 +1,198 @@
++import { z } from "zod";
++import { create } from "zustand";
++import { persist } from "zustand/middleware";
++
++import { physicalKey, type PrintedCard } from "./print-history";
++import type { QueueDeck, QueueEntry } from "./print-queue";
++
++export const styles = [
++  "Borderless",
++  "Extended art",
++  "Showcase",
++  "Archidekt",
++  "Highest resolution",
++];
++export const groups = [
++  "Tokens",
++  "Emblems",
++  "Helpers",
++  "Damaged",
++  "Wishlist",
++  "Staples",
++  "Basic lands",
++  "Pending",
++];
++export const artDefault = {
++  order: styles,
++  english: true,
++  white: false,
++  official: false,
++  set: "",
++  min: 0,
++};
++export const fillDefault = {
++  order: groups,
++  wish: "",
++  staples: "Sol Ring, Arcane Signet",
++  enabled: ["Pending"],
++};
++const text = z.string().max(20000);
++const list = z.array(text).max(30);
++const art = z.object({
++  order: list,
++  english: z.boolean(),
++  white: z.boolean(),
++  official: z.boolean(),
++  set: text,
++  min: z.number().min(0).max(3000),
++});
++const fill = z.object({
++  order: list,
++  wish: text,
++  staples: text,
++  enabled: list,
++});
++export const copySchema = z.object({
++  name: text,
++  identity: text,
++  art: text,
++  foil: z.boolean(),
++  version: text,
++  when: z.number().optional(),
++});
++export const workflowSchema = z.object({
++  cache: z.boolean(),
++  autoQueue: z.boolean(),
++  share: z.boolean(),
++  days: z.number().int().min(0).max(90),
++  retain: z.number().int().min(1).max(10),
++  art: z.record(text, art),
++  regular: fill,
++  foil: fill,
++  extras: z.array(
++    z.object({
++      card: copySchema,
++      location: text,
++      status: z.enum(["Available", "Damaged", "Discarded"]),
++      id: text,
++    }),
++  ),
++});
++export type Workflow = z.infer<typeof workflowSchema>;
++export const useFlow = create<Workflow>()(
++  persist<Workflow>(
++    () => ({
++      cache: true,
++      autoQueue: false,
++      share: false,
++      days: 7,
++      retain: 2,
++      art: {},
++      regular: fillDefault,
++      foil: fillDefault,
++      extras: [],
++    }),
++    { name: "foil-flow-47" },
++  ),
++);
++export function spare(card: PrintedCard, flow: Workflow) {
++  return flow.extras.find(
++    (e) =>
++      e.status === "Available" && physicalKey(e.card) === physicalKey(card),
++  );
++}
++export function fillers(
++  decks: QueueDeck[],
++  keys: Set<string>,
++  capacity: number,
++  flow: Workflow,
++  foil: boolean,
++) {
++  if (capacity < 1) return [];
++  const rows = decks.flatMap((d) => d.rows.filter((r) => r.card.foil === foil));
++  const selected = rows.filter((r) => keys.has(r.key));
++  const open = (capacity - (selected.length % capacity)) % capacity;
++  const policy = foil ? flow.foil : flow.regular;
++  const tokens = new Set(
++    selected.flatMap((r) => r.tokens).map((n) => n.toLowerCase()),
++  );
++  function has(csv: string, name: string) {
++    return csv
++      .toLowerCase()
++      .split(/[,\n]/)
++      .map((s) => s.trim())
++      .includes(name);
++  }
++  function classify(r: QueueEntry) {
++    const name = r.card.name.toLowerCase();
++    const options: Record<string, boolean> = {
++      Tokens: tokens.has(name) || /\btoken\b/.test(name),
++      Emblems: /emblem/.test(name),
++      Helpers: /helper|substitute|checklist/.test(name),
++      Damaged: flow.extras.some(
++        (e) =>
++          e.status === "Damaged" && physicalKey(e.card) === physicalKey(r.card),
++      ),
++      Wishlist: has(policy.wish, name),
++      Staples: has(policy.staples, name),
++      "Basic lands":
++        /^(snow-covered )?(plains|island|swamp|mountain|forest|wastes)$/.test(
++          name,
++        ),
++      Pending: r.reason !== "Printed",
++    };
++    return policy.order.find((x) => policy.enabled.includes(x) && options[x]);
++  }
++  return rows
++    .flatMap((r) => {
++      if (
++        keys.has(r.key) ||
++        !decks.find((d) => d.name === r.name)?.project.slots[r.index].front ||
++        spare(r.card, flow)
++      )
++        return [];
++      const group = classify(r);
++      return group ? [{ r, group }] : [];
++    })
++    .sort(
++      (a, b) => policy.order.indexOf(a.group) - policy.order.indexOf(b.group),
++    )
++    .slice(0, open);
++}
++export function enqueue(keys: string[], updated: string[]) {
++  const key = "foil.printQueue.1";
++  const prior = listQueue(localStorage.getItem(key)).filter((k) => {
++    try {
++      const [name] = JSON.parse(k) as [string];
++      return !updated.includes(name);
++    } catch {
++      return false;
++    }
++  });
++  localStorage.setItem(key, JSON.stringify([...new Set([...prior, ...keys])]));
++  localStorage.removeItem(key + ".time");
++}
++
++// Each spare satisfies at most one requirement across the decks under review.
++export function queueNeeds(decks: QueueDeck[], flow: Workflow) {
++  const pool = new Set(flow.extras.filter((x) => x.status === "Available"));
++  return decks.flatMap((d) =>
++    d.rows.flatMap((r) => {
++      if (r.reason === "Printed") return [];
++      const item = [...pool].find(
++        (x) => physicalKey(x.card) === physicalKey(r.card),
++      );
++      if (!item) return [r.key];
++      pool.delete(item);
++      return [];
++    }),
++  );
++}
++
++function listQueue(raw: string | null) {
++  try {
++    return z.array(z.string()).parse(JSON.parse(raw ?? "[]"));
++  } catch {
++    return [];
++  }
++}
 diff --git a/src/utils/workspace.test.ts b/src/utils/workspace.test.ts
 new file mode 100644
 index 0000000..d83c589

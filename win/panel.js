@@ -76,6 +76,14 @@
   }
   el('#check').onclick=()=>refresh('check');
   const dirty=()=>document.querySelector('[data-foil-dirty="true"]')!==null;
-  el('#restart').onclick=()=>{if(!dirty()||confirm('Your project has unsaved changes. Discard them and restart?'))refresh('restart')};
+  el('#restart').onclick=async()=>{
+    if(dirty()&&!confirm('Your project has unsaved changes. Discard them and restart?'))return;
+    el('#restart').disabled=true;
+    set('msg','Saving a local backup before updating…');
+    try {
+      if(!await window.foilBeforeUpdate?.()&&!confirm('Could not save a backup. Restart without a fresh backup?'))return;
+      await refresh('restart');
+    }finally{el('#restart').disabled=false}
+  };
   el('#back').onclick=()=>{if(confirm((dirty()?'You will lose unsaved changes. ':'')+'Close the app and use the previous version? On future launches, choose No to resume the current version and automatic updates.'))refresh('rollback')};
 })();

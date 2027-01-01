@@ -1,10 +1,21 @@
-# Print My Proxy · Foil Edition 4.6
+# Print My Proxy · Foil Edition 4.7
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Foil Edition 4.7 · Workflow and recovery
+
+- Ctrl+P shows selected-sheet cost, preflight issues, resizable Live layout and clickable card views. Preview sheets renders the final PDF. Save batch PDF uses the same entire batch, including Smart Cutting. Sheet ranges control printing. Advanced / PDF keeps the separate project layout.
+- Recovery → Offline artwork automatically caches active and saved deck faces, resumes online, retries failures and reports cache size. Clearing cached images pauses automatic downloads.
+- Artwork → Art studio → Artwork priorities ranks official options by treatment, source printing and high-resolution flag. Set global or deck rules, a preferred basic land set, English and border filters and a measured PPI floor. Review and approve replacements.
+- Refresh from Archidekt supports per-copy decisions, local face locks, printing comparisons and a physical pull list. Optional queue replacement covers pending copies after sync and allows for spares. Save single-deck refreshes before using the queue.
+- Collection → Manage physical copies tracks spares, locations, transfers, damage and discards. Choose an exact matching pending destination. Print Queue can suggest shared copies.
+- Print Queue → Automatic sheet completion ranks saved front copies by finish and category. Save tokens, emblems and helpers as projects first. Review each suggestion before adding it.
+- Print Jobs stores Quick Print batches locally, including PDF and cutting guides. Resume after checking the queue. Mark successful sheets and enter cumulative usage separately. Sending alone never confirms a sheet. Delete old jobs to free space.
+- Recovery → ZIP backup includes a Production restore category for jobs, inventory, materials, cutting profiles and preferences. Local backups default to weekly while running, keeping two. Download a ZIP before changing PCs. Existing job IDs are retained. Credentials and Windows driver tickets stay on the original PC. Future updates can back up before restart.
 
 ## Foil Edition 4.6 · Smart Cutting
 
@@ -324,7 +335,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 4.6 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 4.7 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
