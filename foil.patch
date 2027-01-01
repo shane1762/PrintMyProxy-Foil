@@ -8871,7 +8871,7 @@ index 0000000..92318fa
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..fd994d1 100644
+index 5484f0b..54cd57f 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -8913,7 +8913,7 @@ index 5484f0b..fd994d1 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 4.4 · Updates"}
++            : "Foil 4.5 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -9276,6 +9276,373 @@ index e34fe24..860548b 100644
      return null;
    }
  
+diff --git a/src/components/Materials.tsx b/src/components/Materials.tsx
+new file mode 100644
+index 0000000..ff38175
+--- /dev/null
++++ b/src/components/Materials.tsx
+@@ -0,0 +1,361 @@
++import { Button, Stack, Text, HStack, Input } from "@chakra-ui/react";
++import { useState } from "react";
++
++import type { CardSlot } from "@/context/ImagesContext";
++import { scryfallClient } from "@/queries/scryfallClient";
++import { useSettingsStore } from "@/store/settingsStore";
++import { printing } from "@/utils/accessories";
++import { computeGridLimits } from "@/utils/gridLayout";
++import {
++  capacity,
++  economy,
++  priced,
++  singles,
++  unit,
++  useMaterials,
++} from "@/utils/materials";
++import type { Rates } from "@/utils/preflight";
++
++const money = (n: number) => "$" + n.toFixed(2);
++function Purchase({ id }: { id: string }) {
++  const p = useMaterials((s) => s.packs[id]);
++  const [cost, set] = useState(String(p?.cost ?? "")),
++    [units, size] = useState(String(p?.units ?? ""));
++  const label = id === "film" ? "Laminate" : id === "ink" ? "Ink" : id;
++  const measure = id === "ink" ? "mL" : "sheets";
++  return (
++    <Stack gap="1">
++      <Text>
++        {label} ·{" "}
++        {p
++          ? money(p.cost) +
++            " / " +
++            p.units +
++            " " +
++            measure +
++            " · $" +
++            unit(p, 0).toFixed(4) +
++            " each"
++          : "using fallback rate"}
++      </Text>
++      <HStack wrap="wrap">
++        <Input
++          size="xs"
++          w="95px"
++          aria-label={label + " price"}
++          type="number"
++          min={0}
++          placeholder="Pack USD"
++          value={cost}
++          onChange={(e) => set(e.target.value)}
++        />
++        <Input
++          size="xs"
++          w="95px"
++          aria-label={label + " quantity"}
++          type="number"
++          min={1}
++          placeholder={measure}
++          value={units}
++          onChange={(e) => size(e.target.value)}
++        />
++        <Button
++          size="xs"
++          disabled={
++            !cost ||
++            !Number.isFinite(+cost) ||
++            +cost < 0 ||
++            !Number.isSafeInteger(+units) ||
++            +units < 1
++          }
++          onClick={() =>
++            useMaterials.setState((s) => ({
++              packs: { ...s.packs, [id]: { cost: +cost, units: +units } },
++            }))
++          }
++        >
++          Save price
++        </Button>
++        {p && (
++          <Button
++            size="xs"
++            variant="ghost"
++            onClick={() =>
++              useMaterials.setState((s) => {
++                const packs = { ...s.packs };
++                delete packs[id];
++                return { packs };
++              })
++            }
++          >
++            Clear
++          </Button>
++        )}
++      </HStack>
++    </Stack>
++  );
++}
++function Compare({ cards, total }: { cards: CardSlot[]; total: number }) {
++  const [manual, set] = useState(""),
++    [result, show] = useState(""),
++    [busy, wait] = useState(false);
++  async function lookup() {
++    wait(true);
++    show("");
++    const list = cards.map((c) => ({ id: printing(c), foil: c.isFoil }));
++    const ids = [...new Set(list.flatMap((c) => (c.id ? [c.id] : [])))];
++    type Price = { usd?: string; usd_foil?: string };
++    const prices = new Map<string, Price>();
++    try {
++      for (let i = 0; i < ids.length; i += 75) {
++        const r = await scryfallClient.post(
++          "https://api.scryfall.com/cards/collection",
++          { identifiers: ids.slice(i, i + 75).map((id) => ({ id })) },
++        );
++        if (!r.ok) throw Error();
++        const data = (await r.json()) as {
++          data: { id: string; prices?: Price }[];
++        };
++        for (const c of data.data) if (c.prices) prices.set(c.id, c.prices);
++      }
++      const match = singles(list, prices);
++      show(
++        match.known +
++          " / " +
++          cards.length +
++          " priced · " +
++          money(match.total) +
++          " subtotal",
++      );
++      set(
++        match.known && match.known === list.length
++          ? match.total.toFixed(2)
++          : "",
++      );
++    } catch {
++      show("Price lookup unavailable. Enter a total manually.");
++    } finally {
++      wait(false);
++    }
++  }
++  return (
++    <Stack gap="1">
++      <Text>
++        Compare with singles · linked editions and foil finishes, before
++        shipping and tax
++      </Text>
++      <HStack wrap="wrap">
++        <Button
++          size="xs"
++          disabled={busy || !cards.length}
++          onClick={() => void lookup()}
++        >
++          {busy ? "Checking…" : "Check Scryfall prices"}
++        </Button>
++        <Input
++          w="150px"
++          size="xs"
++          aria-label="Singles total USD"
++          type="number"
++          min={0}
++          disabled={busy}
++          value={manual}
++          placeholder="Singles total USD"
++          onChange={(e) => set(e.target.value)}
++        />
++      </HStack>
++      {result && <Text>{result}</Text>}
++      {manual && +manual >= 0 && (
++        <Text fontWeight="bold">
++          {+manual >= total ? "Estimated savings " : "Printing costs more by "}
++          {money(Math.abs(+manual - total))}
++        </Text>
++      )}
++    </Stack>
++  );
++}
++export function Materials({
++  base,
++  regular,
++  foil,
++  n,
++  f,
++  sides,
++  cards,
++  stockLeft,
++}: {
++  base: Rates;
++  regular: string;
++  foil: string;
++  n: number;
++  f: number;
++  sides: number;
++  cards: CardSlot[];
++  stockLeft?: string;
++}) {
++  const m = useMaterials(),
++    s = useSettingsStore((v) => v.settings);
++  const prices = priced(base, m, regular, foil);
++  const sheets = n + f,
++    total =
++      n * prices.regular +
++      f * (prices.foil + prices.laminate) +
++      sides * prices.ink;
++  const cap = capacity(
++    regular,
++    foil,
++    n,
++    f,
++    m,
++    (id) => stockLeft ?? localStorage.getItem("foil-stock-count-" + id) ?? "",
++  );
++  const grid = computeGridLimits(s).cardsPerPage;
++  const alt = computeGridLimits({
++    ...s,
++    pageWidth: s.pageHeight,
++    pageHeight: s.pageWidth,
++  }).cardsPerPage;
++  const fc = cards.filter((c) => c.isFoil).length;
++  const hint = economy(cards.length - fc, fc, Math.max(grid, 1), alt);
++  const losses = m.losses;
++  const wasteCount = losses.reduce((a, l) => a + l.count, 0);
++  return (
++    <Stack gap="3" fontSize="sm" borderWidth="1px" rounded="md" p="3">
++      <Text fontWeight="bold">
++        {money(total)} · {cards.length} {cards.length === 1 ? "card" : "cards"}{" "}
++        · {sheets} {sheets === 1 ? "sheet" : "sheets"}
++      </Text>
++      <Text>
++        {money(total / Math.max(1, cards.length))} / card ·{" "}
++        {money(total / Math.max(1, sheets))} / sheet ·{" "}
++        {(sides * m.ml).toFixed(2)} mL estimated ink (
++        {money(sides * prices.ink)})
++      </Text>
++      {cap.limits.map((x) => (
++        <Text
++          key={x.paper}
++          color={
++            x.left !== "" && Number(x.left) < x.count ? "orange.fg" : undefined
++          }
++        >
++          {x.paper} · need {x.count} ·{" "}
++          {x.left === ""
++            ? "untracked"
++            : x.left +
++              " on hand · " +
++              Math.max(0, +x.left - x.count) +
++              " left after job" +
++              (+x.left < x.count ? " · short " + (x.count - +x.left) : "")}
++        </Text>
++      ))}
++      {cap.jobs !== null && (
++        <Text>
++          {cap.missing ? "At most " : ""}
++          {cap.jobs} complete {cap.jobs === 1 ? "repeat" : "repeats"} with
++          tracked supplies, including this job. Ink excluded.
++        </Text>
++      )}
++      {s.printMode === "fronts-only" && grid > 0 && sheets > 0 && (
++        <Text>
++          {hint.saved > 0
++            ? "Rotating the page could save " +
++              hint.saved +
++              " sheets. Check printable margins first. "
++            : "Rotation would not save paper. "}
++          {hint.regular || hint.foil
++            ? "Fill up to " +
++              hint.regular +
++              " regular and " +
++              hint.foil +
++              " foil spaces with matching cards or tokens in Print Queue."
++            : "All sheets are full."}
++        </Text>
++      )}
++      <details>
++        <summary style={{ cursor: "pointer" }}>
++          Purchase prices and supplies
++        </summary>
++        <Stack mt="2" gap="3">
++          <Text>
++            Saved prices override Costs rates for this stock. Enter total USD
++            and pack size. Stock counts are separate.
++          </Text>
++          {[
++            ...new Set([
++              ...(n ? [regular] : []),
++              ...(f ? [foil] : []),
++              "film",
++              "ink",
++            ]),
++          ].map((id) => (
++            <Purchase key={id} id={id} />
++          ))}
++          <label>
++            Ink mL per printed side
++            <Input
++              size="xs"
++              type="number"
++              min={0}
++              step={0.05}
++              value={m.ml}
++              onChange={(e) =>
++                useMaterials.setState({ ml: Math.max(0, +e.target.value || 0) })
++              }
++            />
++          </label>
++          <Text>
++            0.5 mL is a placeholder. Divide measured usage by printed sides for
++            a better estimate. Without a pack price, ink cost uses the flat side
++            rate.
++          </Text>
++          <label>
++            <input
++              type="checkbox"
++              checked={m.laminate}
++              onChange={(e) =>
++                useMaterials.setState({ laminate: e.target.checked })
++              }
++            />{" "}
++            Apply laminate to foil sheets
++          </label>
++          <label>
++            Laminate sheets on hand
++            <Input
++              size="xs"
++              type="number"
++              min={0}
++              value={m.film}
++              placeholder="Blank disables tracking"
++              onChange={(e) => {
++                if (/^\d{0,7}$/.test(e.target.value))
++                  useMaterials.setState({ film: e.target.value });
++              }}
++            />
++          </label>
++        </Stack>
++      </details>
++      <Compare
++        key={cards.map((c) => c.id).join(",")}
++        cards={cards}
++        total={total}
++      />
++      <details>
++        <summary style={{ cursor: "pointer" }}>
++          Waste history · {wasteCount} {wasteCount === 1 ? "sheet" : "sheets"} ·{" "}
++          {money(losses.reduce((a, l) => a + l.cost, 0))}
++        </summary>
++        <Text>
++          Record failed sheets when confirming Quick Print usage. Latest 200
++          entries on this PC.
++        </Text>
++        {losses.map((l, i) => (
++          <Text key={i}>
++            {new Date(l.date).toLocaleDateString()} · {l.paper} × {l.count} ·{" "}
++            {l.film} laminate · {l.ml.toFixed(2)} mL · {money(l.cost)} ·{" "}
++            {l.reason}
++          </Text>
++        ))}
++      </details>
++    </Stack>
++  );
++}
 diff --git a/src/components/NativePrint.tsx b/src/components/NativePrint.tsx
 new file mode 100644
 index 0000000..e34906c
@@ -10065,10 +10432,10 @@ index 0000000..80694db
 +}
 diff --git a/src/components/Preflight.tsx b/src/components/Preflight.tsx
 new file mode 100644
-index 0000000..cb438ae
+index 0000000..9250a36
 --- /dev/null
 +++ b/src/components/Preflight.tsx
-@@ -0,0 +1,1059 @@
+@@ -0,0 +1,1104 @@
 +import {
 +  Button,
 +  Stack,
@@ -10125,6 +10492,7 @@ index 0000000..cb438ae
 +  hydrateImageQueryData,
 +  persistImageQueryData,
 +} from "@/utils/imageQueryCache";
++import { priced, useMaterials } from "@/utils/materials";
 +import type { PrintRequest } from "@/utils/pdf-output/print";
 +import {
 +  rates,
@@ -10142,9 +10510,11 @@ index 0000000..cb438ae
 +  selectedPaper,
 +} from "@/utils/print-profile";
 +import type { QueueJob } from "@/utils/print-queue";
++import { stockForFinish, stocks } from "@/utils/quick-print";
 +import { applyCurves } from "@/utils/scanner";
 +import { smartCanvas } from "@/utils/smart-quality";
 +
++import { Materials } from "./Materials";
 +import { showPrintProof } from "./PrintProof";
 +import { QuickPrint, type QuickProps } from "./QuickPrint";
 +
@@ -10546,7 +10916,11 @@ index 0000000..cb438ae
 +      queue?.owners.get(slot.id)?.name ?? slot.source?.title ?? project,
 +    ]),
 +  );
-+  const stats = estimate(pages, s, prices, owners);
++  const materials = useMaterials();
++  const [regular, setRegular] = useState<string>(() => stockForFinish(false)),
++    [foilPaper, setFoilPaper] = useState<string>(() => stockForFinish(true));
++  const effective = priced(prices, materials, regular, foilPaper);
++  const stats = estimate(pages, s, effective, owners);
 +  const editable = !queue && !partial;
 +  const front = slots.filter((v) => v.front || v.back);
 +  const foil = front.filter((v) => v.isFoil).length;
@@ -10723,6 +11097,7 @@ index 0000000..cb438ae
 +    return (
 +      <QuickPrint
 +        {...quick}
++        base={prices}
 +        pages={pages}
 +        slots={slots}
 +        ready={ready}
@@ -11023,11 +11398,48 @@ index 0000000..cb438ae
 +            {tab === "Costs" && (
 +              <>
 +                <Text fontSize="sm">
-+                  Editable USD estimates. Paper starts at $55 / 100 sheets,
++                  Fallback USD estimates. Paper starts at $55 / 100 sheets,
 +                  laminate at $9.99 / 36 sheets and ink at an assumed $0.10 per
 +                  page. Set laminate to zero for pre-foiled stock. Verify the
 +                  margin with your printer.
 +                </Text>
++                <HStack wrap="wrap">
++                  {stats.normal > 0 && (
++                    <label>
++                      Regular estimate{" "}
++                      <select
++                        value={regular}
++                        onChange={(e) => setRegular(e.target.value)}
++                      >
++                        {stocks.map((x) => (
++                          <option key={x}>{x}</option>
++                        ))}
++                      </select>
++                    </label>
++                  )}
++                  {stats.foil > 0 && (
++                    <label>
++                      Foil estimate{" "}
++                      <select
++                        value={foilPaper}
++                        onChange={(e) => setFoilPaper(e.target.value)}
++                      >
++                        {stocks.map((x) => (
++                          <option key={x}>{x}</option>
++                        ))}
++                      </select>
++                    </label>
++                  )}
++                </HStack>
++                <Materials
++                  base={prices}
++                  regular={regular}
++                  foil={foilPaper}
++                  n={stats.normal}
++                  f={stats.foil}
++                  sides={pages.length}
++                  cards={front}
++                />
 +                <SimpleGrid columns={2} gap="3">
 +                  {(Object.keys(rates) as (keyof Rates)[]).map((key, i) => (
 +                    <label key={key}>
@@ -11058,8 +11470,8 @@ index 0000000..cb438ae
 +                  ))}
 +                </SimpleGrid>
 +                <Text>
-+                  Regular stock {money(stats.normal * prices.regular)} · Foil
-+                  stock {money(stats.foil * prices.foil)}
++                  Regular stock {money(stats.normal * effective.regular)} · Foil
++                  stock {money(stats.foil * effective.foil)}
 +                  <br />
 +                  Paper {money(stats.paper)} · Ink {money(stats.ink)} · Laminate{" "}
 +                  {money(stats.laminate)}
@@ -12330,10 +12742,10 @@ index d24ae9a..e24307a 100644
          setTotalProgressAmount(100);
 diff --git a/src/components/QuickPrint.tsx b/src/components/QuickPrint.tsx
 new file mode 100644
-index 0000000..c7c6860
+index 0000000..c416a40
 --- /dev/null
 +++ b/src/components/QuickPrint.tsx
-@@ -0,0 +1,885 @@
+@@ -0,0 +1,1002 @@
 +import { Button, Stack, Text, HStack, Box } from "@chakra-ui/react";
 +import { useContext, useEffect, useState, useRef } from "react";
 +
@@ -12352,6 +12764,7 @@ index 0000000..c7c6860
 +import { getImageName } from "@/utils/change-print-queue";
 +import { driver, health, type Health } from "@/utils/driver";
 +import { backupName } from "@/utils/library";
++import { loss, priced, useMaterials } from "@/utils/materials";
 +import {
 +  configure,
 +  message,
@@ -12359,6 +12772,7 @@ index 0000000..c7c6860
 +  type Comparison,
 +} from "@/utils/native-print";
 +import { type PrintRequest, type Proof } from "@/utils/pdf-output/print";
++import type { Rates } from "@/utils/preflight";
 +import {
 +  describe,
 +  physicalKey,
@@ -12378,6 +12792,7 @@ index 0000000..c7c6860
 +import { reminder } from "@/utils/scanner";
 +import { automatic, off } from "@/utils/smart-quality";
 +
++import { Materials } from "./Materials";
 +import { SheetProof } from "./SheetProof";
 +
 +export type QuickProps = {
@@ -12433,6 +12848,7 @@ index 0000000..c7c6860
 +}
 +
 +export function QuickPrint({
++  base,
 +  paper,
 +  select,
 +  close,
@@ -12450,6 +12866,7 @@ index 0000000..c7c6860
 +  picked,
 +  pick,
 +}: QuickProps & {
++  base: Rates;
 +  pages: PreviewPage[];
 +  slots: CardSlot[];
 +  ready: boolean;
@@ -12500,6 +12917,19 @@ index 0000000..c7c6860
 +  );
 +  const [confirmed, mark] = useState(false);
 +  const [used, adjust] = useState("0");
++  const materials = useMaterials();
++  const film = foilBatch && materials.laminate;
++  const [wasted, waste] = useState("0"),
++    [laminated, laminate] = useState("0"),
++    [badFilm, discard] = useState("0"),
++    [reason, why] = useState("Print defect");
++  const invalid =
++    [used, wasted, ...(film ? [laminated, badFilm] : [])].some(
++      (v) => !/^\d+$/.test(v) || +v > sent.length,
++    ) ||
++    +wasted > +used ||
++    (film &&
++      (+laminated > +used || +badFilm > +laminated || +badFilm > +wasted));
 +  const locked = busy || !!sent.length;
 +  const blocked = !!blocker || !ready || !!critical || !count;
 +  function invalidate() {
@@ -12529,15 +12959,23 @@ index 0000000..c7c6860
 +    localStorage.setItem(inventoryKey, value);
 +  }
 +  function confirmUsage() {
-+    if (
-+      !sent.length ||
-+      confirmed ||
-+      !stockLeft ||
-+      !used ||
-+      Number(used) > sent.length
-+    )
-+      return;
-+    changeStock(supply(stockLeft, Number(used)));
++    if (!sent.length || confirmed || invalid) return;
++    const entry = loss(
++      materials,
++      priced(base, materials, paper, paper),
++      paper,
++      foilBatch,
++      +wasted,
++      film ? +badFilm : 0,
++      reason,
++    );
++    useMaterials.setState({
++      film: film ? supply(materials.film, +laminated) : materials.film,
++      losses: +wasted
++        ? [entry, ...materials.losses].slice(0, 200)
++        : materials.losses,
++    });
++    if (stockLeft !== "") changeStock(supply(stockLeft, +used));
 +    mark(true);
 +  }
 +  async function build() {
@@ -12641,6 +13079,9 @@ index 0000000..c7c6860
 +      finish(numbers);
 +      reserve(next);
 +      adjust(String(numbers.length));
++      waste("0");
++      laminate(String(numbers.length));
++      discard("0");
 +      mark(false);
 +      useProfiles.setState({ printer: name });
 +      localStorage.setItem(
@@ -12705,7 +13146,16 @@ index 0000000..c7c6860
 +  const selected = printSheets(range, count);
 +  const needed = sent.length || selected.length;
 +  const noPrint = busy || blocked || !name || !!monitor?.Blocked;
-+  const needsConfirmation = !!sent.length && !!stockLeft && !confirmed;
++  const needsConfirmation =
++    !!sent.length &&
++    (!!stockLeft || (film && materials.film !== "")) &&
++    !confirmed;
++  const ids = new Set(
++    selected.flatMap(
++      (i) => layout[i - 1]?.items.map((item) => item.slotId) ?? [],
++    ),
++  );
++  const costCards = cards.filter((c) => ids.has(c.id));
 +  const checks = verified?.Check?.Checks;
 +  return (
 +    <DialogRoot
@@ -12885,7 +13335,9 @@ index 0000000..c7c6860
 +                <Button
 +                  variant="outline"
 +                  size="sm"
-+                  disabled={logged || busy}
++                  disabled={
++                    logged || busy || +wasted > 0 || +used !== sent.length
++                  }
 +                  onClick={confirmPrinted}
 +                >
 +                  {logged
@@ -12923,10 +13375,27 @@ index 0000000..c7c6860
 +                  {Number(stockLeft) < needed ? " · Check supply" : ""}
 +                </Text>
 +              )}
-+              {needsConfirmation && (
++              {!sent.length && (
++                <details>
++                  <summary style={{ cursor: "pointer" }}>
++                    Materials &amp; costs · selected batch
++                  </summary>
++                  <Materials
++                    base={base}
++                    regular={paper}
++                    foil={paper}
++                    n={foilBatch ? 0 : selected.length}
++                    f={foilBatch ? selected.length : 0}
++                    sides={selected.length}
++                    cards={costCards}
++                    stockLeft={stockLeft}
++                  />
++                </details>
++              )}
++              {!!sent.length && !confirmed && (
 +                <Stack borderWidth="1px" p="2" gap="1">
 +                  <Text fontSize="sm">
-+                    Confirm sheets used to update inventory
++                    Confirm sheets used, including waste
 +                  </Text>
 +                  <HStack>
 +                    <input
@@ -12943,7 +13412,7 @@ index 0000000..c7c6860
 +                    />
 +                    <Button
 +                      size="xs"
-+                      disabled={busy || !used || Number(used) > sent.length}
++                      disabled={busy || invalid}
 +                      onClick={confirmUsage}
 +                    >
 +                      Confirm usage
@@ -12957,6 +13426,66 @@ index 0000000..c7c6860
 +                      Skip
 +                    </Button>
 +                  </HStack>
++                  <label>
++                    Wasted sheets{" "}
++                    <input
++                      type="number"
++                      min={0}
++                      max={+used}
++                      style={{ ...input, width: 76 }}
++                      value={wasted}
++                      onChange={(e) => waste(e.target.value)}
++                    />
++                  </label>
++                  {+wasted > 0 && (
++                    <label>
++                      Cause{" "}
++                      <select
++                        value={reason}
++                        onChange={(e) => why(e.target.value)}
++                      >
++                        {[
++                          "Print defect",
++                          "Jam",
++                          "Alignment",
++                          "Cutting",
++                          "Lamination",
++                          "Other",
++                        ].map((x) => (
++                          <option key={x}>{x}</option>
++                        ))}
++                      </select>
++                    </label>
++                  )}
++                  {film && (
++                    <>
++                      <label>
++                        Laminate sheets used{" "}
++                        <input
++                          type="number"
++                          style={{ ...input, width: 76 }}
++                          min={0}
++                          max={+used}
++                          value={laminated}
++                          onChange={(e) => laminate(e.target.value)}
++                        />
++                      </label>
++                      <label>
++                        Of those, wasted{" "}
++                        <input
++                          type="number"
++                          style={{ ...input, width: 76 }}
++                          min={0}
++                          max={+wasted}
++                          value={badFilm}
++                          onChange={(e) => discard(e.target.value)}
++                        />
++                      </label>
++                    </>
++                  )}
++                  {invalid && (
++                    <Text>Check counts. Waste cannot exceed total usage.</Text>
++                  )}
 +                </Stack>
 +              )}
 +              {!remaining.length && (!sent.length || view) && (
@@ -13644,7 +14173,7 @@ index 0ca785b..e1d6814 100644
    </VStack>
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..0b80ea4
+index 0000000..7a542da
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,818 @@
@@ -14090,7 +14619,7 @@ index 0000000..0b80ea4
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 4.4</small>
++            Print My Proxy<small>FOIL EDITION 4.5</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -14204,7 +14733,7 @@ index 0000000..0b80ea4
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 4.4</b>
++                      <b>Foil Edition 4.5</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -20119,6 +20648,223 @@ index 0000000..7de1c0b
 +                : 0) ||
 +        a.name.localeCompare(b.name, undefined, { numeric: true }),
 +    );
++}
+diff --git a/src/utils/materials.test.ts b/src/utils/materials.test.ts
+new file mode 100644
+index 0000000..a193645
+--- /dev/null
++++ b/src/utils/materials.test.ts
+@@ -0,0 +1,69 @@
++import { it, expect } from "vitest";
++
++import {
++  capacity,
++  initial,
++  unit,
++  priced,
++  loss,
++  economy,
++  singles,
++} from "./materials";
++
++const base = { regular: 0.55, foil: 0.6, ink: 0.1, laminate: 0.3, margin: 3 };
++it("charges per stock, printed side and laminate", () => {
++  const m = {
++    ...initial,
++    ml: 0.6,
++    packs: {
++      Canon: { cost: 20, units: 50 },
++      film: { cost: 9, units: 36 },
++      ink: { cost: 60, units: 300 },
++    },
++  };
++  expect(priced(base, m, "Canon", "Koala")).toEqual({
++    ...base,
++    regular: 0.4,
++    laminate: 0.25,
++    ink: 0.12,
++  });
++  expect(
++    priced(base, { ...m, laminate: false }, "Canon", "Canon").laminate,
++  ).toBe(0);
++  expect(unit({ cost: 2, units: 0 }, 0.6)).toBe(0.6);
++});
++it("shares one stock count across finishes and handles untracked materials", () => {
++  expect(
++    capacity("A", "A", 10, 2, { ...initial, film: "12" }, () => "45").jobs,
++  ).toBe(3);
++  expect(
++    capacity("A", "B", 10, 2, { ...initial, film: "1" }, () => "45").jobs,
++  ).toBe(0);
++  expect(capacity("A", "B", 10, 2, initial, () => "").jobs).toBeNull();
++  expect(capacity("A", "B", 10, 2, initial, () => "12").missing).toBe(true);
++});
++it("keeps a snapshot of lost ink, stock and actual wasted film", () => {
++  const w = loss(initial, base, "A", true, 2, 1, "Jam");
++  expect(w.cost).toBeCloseTo(1.7);
++  expect(w.ml).toBe(1);
++  expect(() => loss(initial, base, "A", true, 2, 3, "Jam")).toThrow();
++});
++it("preserves finish boundaries when suggesting a cheaper layout", () => {
++  expect(economy(10, 8, 6, 9)).toEqual({ regular: 2, foil: 4, saved: 1 });
++});
++it("counts repeated cards and never substitutes a nonfoil quote for a missing foil price", () => {
++  expect(
++    singles(
++      [
++        { id: "a" },
++        { id: "a" },
++        { id: "a", foil: true },
++        { id: "b", foil: true },
++      ],
++      new Map([
++        ["a", { usd: "2" }],
++        ["b", { usd_foil: "6" }],
++      ]),
++    ),
++  ).toEqual({ known: 3, total: 10 });
++});
+diff --git a/src/utils/materials.ts b/src/utils/materials.ts
+new file mode 100644
+index 0000000..cef2f55
+--- /dev/null
++++ b/src/utils/materials.ts
+@@ -0,0 +1,136 @@
++import { create } from "zustand";
++import { persist } from "zustand/middleware";
++
++import type { Rates } from "./preflight";
++
++export type Pack = { cost: number; units: number };
++export type Waste = {
++  date: string;
++  paper: string;
++  count: number;
++  film: number;
++  cost: number;
++  reason: string;
++  ml: number;
++};
++export type Supplies = {
++  packs: Record<string, Pack>;
++  ml: number;
++  film: string;
++  laminate: boolean;
++  losses: Waste[];
++};
++export const initial: Supplies = {
++  packs: {},
++  ml: 0.5,
++  film: "",
++  laminate: true,
++  losses: [],
++};
++export const useMaterials = create<Supplies>()(
++  persist(() => initial, { name: "foil-materials-v1" }),
++);
++export function unit(p: Pack | undefined, fallback: number) {
++  return p &&
++    Number.isFinite(p.units) &&
++    p.units > 0 &&
++    Number.isFinite(p.cost) &&
++    p.cost >= 0
++    ? p.cost / p.units
++    : fallback;
++}
++export function priced(
++  base: Rates,
++  m: Supplies,
++  regular: string,
++  foil: string,
++) {
++  return {
++    ...base,
++    regular: unit(m.packs[regular], base.regular),
++    foil: unit(m.packs[foil], base.foil),
++    laminate: m.laminate ? unit(m.packs.film, base.laminate) : 0,
++    ink: m.packs.ink ? unit(m.packs.ink, 0) * m.ml : base.ink,
++  };
++}
++export function capacity(
++  regular: string,
++  foil: string,
++  n: number,
++  f: number,
++  m: Supplies,
++  stock: (s: string) => string,
++) {
++  const needs = new Map<string, number>();
++  if (n) needs.set(regular, n);
++  if (f) needs.set(foil, (needs.get(foil) ?? 0) + f);
++  const limits = [...needs].map(([paper, count]) => ({
++    paper,
++    count,
++    left: stock(paper),
++  }));
++  if (f && m.laminate)
++    limits.push({ paper: "Laminate", count: f, left: m.film });
++  const known = limits.filter((x) => x.left !== "");
++  return {
++    limits,
++    missing: known.length !== limits.length,
++    jobs: known.length
++      ? Math.min(...known.map((x) => Math.floor(Number(x.left) / x.count)))
++      : null,
++  };
++}
++export function loss(
++  m: Supplies,
++  prices: Rates,
++  paper: string,
++  foil: boolean,
++  count: number,
++  film: number,
++  reason: string,
++) {
++  if (
++    !Number.isSafeInteger(count) ||
++    count < 0 ||
++    !Number.isSafeInteger(film) ||
++    film < 0 ||
++    film > count ||
++    (!foil && film)
++  )
++    throw Error("Invalid waste counts.");
++  return {
++    date: new Date().toISOString(),
++    paper,
++    count,
++    film,
++    reason,
++    ml: count * m.ml,
++    cost:
++      count * ((foil ? prices.foil : prices.regular) + prices.ink) +
++      film * prices.laminate,
++  };
++}
++export function singles(
++  cards: { id?: string; foil?: boolean }[],
++  prices: Map<string, { usd?: string | null; usd_foil?: string | null }>,
++) {
++  let known = 0,
++    total = 0;
++  for (const card of cards) {
++    const raw = prices.get(card.id ?? "")?.[card.foil ? "usd_foil" : "usd"];
++    if (raw && Number.isFinite(+raw) && +raw >= 0) {
++      known++;
++      total += +raw;
++    }
++  }
++  return { known, total };
++}
++export function economy(n: number, f: number, grid: number, alt: number) {
++  const sheets = (size: number) => Math.ceil(n / size) + Math.ceil(f / size);
++  const unused = (count: number) => Math.ceil(count / grid) * grid - count;
++  return {
++    regular: unused(n),
++    foil: unused(f),
++    saved: alt > grid ? sheets(grid) - sheets(alt) : 0,
++  };
 +}
 diff --git a/src/utils/native-print.test.ts b/src/utils/native-print.test.ts
 new file mode 100644

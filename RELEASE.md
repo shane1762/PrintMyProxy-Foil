@@ -1,11 +1,9 @@
-## Foil Edition 4.4 · Complete deck package
+## Foil Edition 4.5 · Materials and costs
 
-Open a deck and choose Accessories → Deck package. Choose your commander image, review the suggested token quantities and save one PDF. Uncheck sections you already printed.
+Open Ctrl+P → Materials & costs for the selected batch. Use Advanced / PDF → Costs for the whole job and per-deck totals.
 
-- Deck and token fronts use the current artwork, including MPCFill swaps. Regular and foil copies start on separate sheets. Review Tokens & emblems for missing results, quantities and alternate artwork.
-- Make a two-piece commander tuck box. Measure the sleeved stack with tokens, add 2–3 mm clearance and choose a depth of 25–86 mm. Test on plain paper first. Cut solid lines, score dashed folds, join side tabs, then glue the overlapping bottom flaps.
-- Type combos and interactions for pocket reference cards. Leave the field blank for a token-source list or write-in template.
-- Include an oversized commander display, four dividers and life and commander-damage trackers.
-- Optional QR codes link the box, display and dividers to a single linked Archidekt deck. Anyone scanning can see the link. Private decks still require permission.
-
-Print at actual size, single-sided on Letter or A4. The package uses 63 × 88 mm card fronts and a fixed layout without print-profile corrections. Use Print Studio for calibrated output or backs. Exporting a package does not mark the deck printed.
+- Save your pack price and quantity for each paper, laminate and ink. These override the existing USD estimates. Clear a price to restore its fallback. Enter paper counts under Quality & paper inventory. Enter laminate stock under Purchase prices and supplies. Disable laminate for pre-foiled paper.
+- Set measured mL per printed side. The starting 0.5 mL is an editable planning assumption. Ink costs use the flat side rate until you enter an ink pack price and volume.
+- Review cost per card, sheet and job, capacity for repeat jobs, and shortages. Only tracked paper and film constrain capacity. Fronts-only suggestions compare orientation and spare slots by finish. Check margins before changing layout.
+- Check Scryfall prices for linked printings or enter the singles total. Incomplete quotes show a subtotal and require a manual total to compare. Shipping and taxes are excluded.
+- After Quick Print, confirm total sheets used, any wasted sheets and actual laminate usage. Waste is a subset of usage. Closing or skipping leaves inventory unchanged. The latest 200 loss entries stay on this PC. PDFs and deck packages do not consume stock.
