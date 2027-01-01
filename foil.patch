@@ -2082,7 +2082,7 @@ index dd35406..c6b7ab2 100644
        {/* Numbered pages need more room than a phone has, so fall back to a
            "3 of 12" readout on narrow screens. */}
 diff --git a/src/components/BottomBar/PreviewActions.tsx b/src/components/BottomBar/PreviewActions.tsx
-index 0c6926f..01ffc6a 100644
+index 0c6926f..7f9a90b 100644
 --- a/src/components/BottomBar/PreviewActions.tsx
 +++ b/src/components/BottomBar/PreviewActions.tsx
 @@ -7,7 +7,7 @@ import {
@@ -2140,7 +2140,7 @@ index 0c6926f..01ffc6a 100644
      setIsRendering(true);
      console.time("save");
      progressEvents.emit("progress", {
-@@ -131,9 +139,111 @@ export const PreviewActions = () => {
+@@ -131,9 +139,127 @@ export const PreviewActions = () => {
        phase: "Initializing",
      });
      // Failures are reported and toasted inside useGeneratePdf.
@@ -2203,14 +2203,14 @@ index 0c6926f..01ffc6a 100644
 +    }));
 +    choose(n);
 +  }
-+  function openPrint() {
++  function openPrint(requested?: boolean) {
 +    if (!FOIL_DESKTOP) return preflight.start();
 +    if (!paper && !generateBlocker) {
 +      advanced.current = preflight.start;
 +      pick([]);
 +      setRange("");
 +      launch("studio");
-+      const foil = pages.every((p) => p.isFoil);
++      const foil = requested ?? pages.every((p) => p.isFoil);
 +      changeBatch(foil);
 +      select(stockForFinish(foil));
 +    }
@@ -2224,6 +2224,18 @@ index 0c6926f..01ffc6a 100644
 +  }
 +  useEffect(() => {
 +    if (!FOIL_DESKTOP) return;
++    function batch(e: Event) {
++      if (
++        !(e instanceof CustomEvent) ||
++        typeof e.detail !== "boolean" ||
++        paper ||
++        generateBlocker ||
++        !pages.some((p) => !!p.isFoil === e.detail)
++      )
++        return;
++      e.preventDefault();
++      openPrint(e.detail);
++    }
 +    function key(e: KeyboardEvent) {
 +      if (
 +        e.key.toLowerCase() !== "p" ||
@@ -2248,12 +2260,16 @@ index 0c6926f..01ffc6a 100644
 +      openPrint();
 +    }
 +    window.addEventListener("keydown", key, true);
-+    return () => window.removeEventListener("keydown", key, true);
++    window.addEventListener("foil-open-batch", batch);
++    return () => {
++      window.removeEventListener("foil-open-batch", batch);
++      window.removeEventListener("keydown", key, true);
++    };
 +  });
    const { remove, isDownloading, downloadImages, pairedBackCount } =
      useCardActions({
        images,
-@@ -148,6 +258,37 @@ export const PreviewActions = () => {
+@@ -148,6 +274,37 @@ export const PreviewActions = () => {
  
    return (
      <HStack gap={{ base: "1", md: "2" }} minWidth="0">
@@ -2291,12 +2307,12 @@ index 0c6926f..01ffc6a 100644
        <PrintModeToggle />
        <Tooltip
          disabled={generateBlocker === null}
-@@ -160,13 +301,13 @@ export const PreviewActions = () => {
+@@ -160,13 +317,13 @@ export const PreviewActions = () => {
            size={{ base: "xs", md: "md" }}
            flexShrink={0}
            disabled={generateBlocker !== null}
 -          onClick={() => handleSave()}
-+          onClick={openPrint}
++          onClick={() => openPrint()}
          >
            <Box as="span" hideBelow="sm">
 -            Generate PDF
@@ -14079,7 +14095,7 @@ index 0000000..4e37369
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..132cfcf 100644
+index 5484f0b..79f2151 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -14122,7 +14138,7 @@ index 5484f0b..132cfcf 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 5.1.1 · Updates"}
++            : "Foil 5.1.2 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -16464,12 +16480,12 @@ index 0000000..6dcffcc
 +}
 diff --git a/src/components/Organizer.tsx b/src/components/Organizer.tsx
 new file mode 100644
-index 0000000..80694db
+index 0000000..dab890b
 --- /dev/null
 +++ b/src/components/Organizer.tsx
-@@ -0,0 +1,287 @@
-+import { useQueryClient } from "@tanstack/react-query";
-+import { useState, useContext, useEffect } from "react";
+@@ -0,0 +1,373 @@
++import { hashKey, useQueryClient } from "@tanstack/react-query";
++import { useState, useContext, useRef, useEffect } from "react";
 +import { LuGripVertical, LuEllipsis, LuLock } from "react-icons/lu";
 +
 +import {
@@ -16483,6 +16499,7 @@ index 0000000..80694db
 +
 +import { Zoom } from "./Preview/Card/ArtControls";
 +import { ChangePrintDialog } from "./Preview/Card/ChangePrintDialog";
++import { SheetGrouping } from "./SheetGrouping";
 +import {
 +  DialogRoot,
 +  DialogContent,
@@ -16492,41 +16509,101 @@ index 0000000..80694db
 +  DialogCloseTrigger,
 +} from "./ui/dialog";
 +
-+function Thumb({ face }: { face: Image }) {
-+  const client = useQueryClient();
-+  const [url, set] = useState("");
-+  useEffect(() => {
-+    const key = getQueryKeyForImage(face);
-+    let link = "",
-+      last: Blob | undefined;
-+    function refresh() {
-+      const data = client.getQueryData<ImageQueryData>(key);
-+      if (!data || data.data === last) return;
-+      if (link) URL.revokeObjectURL(link);
-+      last = data.data;
-+      link = URL.createObjectURL(last);
-+      set(link);
-+    }
-+    refresh();
-+    const unsub = client.getQueryCache().subscribe((e) => {
-+      if (
-+        e.type === "updated" &&
-+        e.query === client.getQueryCache().find({ queryKey: key, exact: true })
-+      )
-+        refresh();
++// Draw only the visible thumbnails. Keep at most two image decodes in flight.
++let active = 0;
++const waiting = new Set<() => Promise<void>>();
++function pump() {
++  while (active < 2 && waiting.size) {
++    const task = waiting.values().next().value!;
++    waiting.delete(task);
++    active++;
++    void task().finally(() => {
++      active--;
++      pump();
 +    });
++  }
++}
++function Thumb({ face }: { face: Image }) {
++  const client = useQueryClient(),
++    ref = useRef<HTMLCanvasElement>(null);
++  useEffect(() => {
++    const c = ref.current!;
++    const key = getQueryKeyForImage(face);
++    let visible = false,
++      latest: Blob | undefined,
++      revision = 0;
++    const draw = async () => {
++      const version = revision,
++        blob = latest;
++      if (!visible || !blob) return;
++      try {
++        const b = await createImageBitmap(blob, {
++          resizeWidth: 420,
++          resizeQuality: "medium",
++        });
++        try {
++          if (version !== revision || !visible) return;
++          c.width = 420;
++          c.height = 587;
++          const scale = Math.max(c.width / b.width, c.height / b.height);
++          c.getContext("2d")?.drawImage(
++            b,
++            (c.width - b.width * scale) / 2,
++            (c.height - b.height * scale) / 2,
++            b.width * scale,
++            b.height * scale,
++          );
++        } finally {
++          b.close();
++        }
++      } catch {
++        if (version === revision) c.title = "Preview unavailable";
++      }
++    };
++    function clear() {
++      revision++;
++      latest = undefined;
++      waiting.delete(draw);
++      c.width = c.height = 1;
++    }
++    function refresh() {
++      const data = client.getQueryData<ImageQueryData>(key)?.data;
++      if (!data || data === latest) return;
++      latest = data;
++      revision++;
++      waiting.add(draw);
++      pump();
++    }
++    let unsub: (() => void) | undefined;
++    const observer = new IntersectionObserver(
++      ([e]) => {
++        visible = e.isIntersecting;
++        unsub?.();
++        if (!visible) {
++          clear();
++          return;
++        }
++        refresh();
++        unsub = client.getQueryCache().subscribe((event) => {
++          if (
++            event.type === "updated" &&
++            event.query.queryHash === hashKey(key)
++          )
++            refresh();
++        });
++      },
++      { rootMargin: "240px" },
++    );
++    observer.observe(c);
 +    return () => {
-+      unsub();
-+      if (link) URL.revokeObjectURL(link);
++      visible = false;
++      observer.disconnect();
++      unsub?.();
++      clear();
 +    };
 +  }, [client, face]);
-+  return url ? (
-+    <img loading="lazy" src={url} alt="" />
-+  ) : (
-+    <span>Preview unavailable</span>
-+  );
++  return <canvas ref={ref} width={1} height={1} aria-hidden="true" />;
 +}
-+
 +export function Organizer() {
 +  const {
 +    sortedSlots: slots,
@@ -16538,6 +16615,7 @@ index 0000000..80694db
 +    updateFinishes,
 +    isRendering,
 +  } = useContext(ImagesContext);
++  const [filter, choose] = useState<"All" | "Regular" | "Foil">("All");
 +  const [size, resize] = useState(
 +    () => Number(localStorage.getItem("foil.thumb")) || 185,
 +  );
@@ -16641,6 +16719,21 @@ index 0000000..80694db
 +          />
 +        </label>
 +      </div>
++      {slots.length > 0 && (
++        <SheetGrouping
++          key={JSON.stringify(
++            slots
++              .map((s) => [
++                s.id,
++                !!s.isFoil,
++                s.front && getQueryKeyForImage(s.front),
++              ])
++              .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
++          )}
++          filter={filter}
++          choose={choose}
++        />
++      )}
 +      <p role="status">
 +        {msg ||
 +          (slots.length
@@ -16655,6 +16748,8 @@ index 0000000..80694db
 +        }}
 +      >
 +        {slots.map((v, i) => {
++          if (filter !== "All" && (filter === "Foil") !== !!v.isFoil)
++            return null;
 +          const face = v.front ?? v.back;
 +          const name = describe(v).name;
 +          return (
@@ -16714,6 +16809,13 @@ index 0000000..80694db
 +                </button>
 +              </div>
 +              <small>
++                {v.borderGroup && (
++                  <i
++                    className="org-swatch"
++                    title={v.borderGroup}
++                    style={{ background: v.borderGroup }}
++                  />
++                )}
 +                {i + 1} · {v.isFoil ? "Foil" : "Regular"}
 +              </small>
 +              {menu === v.id && face && menuItems(v, i)}
@@ -22762,6 +22864,265 @@ index 0000000..e7ae34f
 +    </section>
 +  );
 +}
+diff --git a/src/components/SheetGrouping.tsx b/src/components/SheetGrouping.tsx
+new file mode 100644
+index 0000000..24c9f24
+--- /dev/null
++++ b/src/components/SheetGrouping.tsx
+@@ -0,0 +1,253 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { useContext, useEffect, useRef, useState } from "react";
++
++import { ImagesContext, type CardSlot } from "@/context/ImagesContext";
++import { usePreviewData } from "@/hooks/usePreviewData";
++import { getQueryKeyForImage, type ImageQueryData } from "@/queries/images";
++import { useSettingsStore } from "@/store/settingsStore";
++import { groupBorders, readBorder, type Ink } from "@/utils/border-groups";
++import { borderRuns } from "@/utils/separate-sheets";
++import { launch } from "@/utils/workspace";
++
++type Filter = "All" | "Regular" | "Foil";
++export function SheetGrouping({
++  filter,
++  choose,
++}: {
++  filter: Filter;
++  choose: (v: Filter) => void;
++}) {
++  const {
++    sortedSlots: slots,
++    isRendering,
++    isLoadingProject,
++    arrangeSheets,
++  } = useContext(ImagesContext);
++  const client = useQueryClient();
++  const settings = useSettingsStore((s) => s.settings);
++  const [preview, plan] = useState<CardSlot[]>(),
++    [undo, remember] = useState<CardSlot[]>(),
++    [status, say] = useState(""),
++    [busy, setBusy] = useState(false);
++  const cancel = useRef(false);
++  useEffect(
++    () => () => {
++      cancel.current = true;
++    },
++    [],
++  );
++  const foil = slots.filter((s) => s.isFoil).length;
++  const { pages } = usePreviewData(preview ?? slots);
++  const blocked = isRendering || isLoadingProject || busy;
++  const grouped = slots.some((s) => s.borderGroup);
++  async function scan(similar: boolean) {
++    cancel.current = false;
++    setBusy(true);
++    plan(undefined);
++    const colors = new Map<string, Ink>(),
++      seen = new Map<Blob, Ink>();
++    try {
++      for (const [i, s] of slots.entries()) {
++        if (cancel.current) return;
++        say("Reading borders · " + (i + 1) + " of " + slots.length);
++        const face = s.front ?? s.back;
++        if (!face) continue;
++        const blob = client.getQueryData<ImageQueryData>(
++          getQueryKeyForImage(face),
++        )?.data;
++        if (!blob) continue;
++        try {
++          let ink = seen.get(blob);
++          if (!ink) {
++            const b = await createImageBitmap(blob, {
++              resizeWidth: 300,
++              resizeQuality: "medium",
++            });
++            try {
++              ink = readBorder(
++                b,
++                Number(settings.cardWidth),
++                Number(settings.cardHeight),
++              );
++              seen.set(blob, ink);
++            } finally {
++              b.close();
++            }
++          }
++          colors.set(s.id, ink);
++        } catch {
++          continue;
++        }
++      }
++      if (cancel.current) return;
++      if (!colors.size) {
++        say("No images ready. Wait for the deck to load and try again.");
++        return;
++      }
++      plan(groupBorders(slots, colors, similar));
++      say(
++        (similar ? "Similar" : "Same") +
++          " borders · " +
++          (slots.length - colors.size
++            ? slots.length -
++              colors.size +
++              " unreadable cards will print separately. "
++            : "") +
++          "Review before applying to the whole deck.",
++      );
++    } finally {
++      setBusy(false);
++    }
++  }
++  function apply(order: CardSlot[], restore = false) {
++    remember(restore ? undefined : slots);
++    arrangeSheets?.(order);
++    plan(undefined);
++    choose("All");
++    say("Sheet order updated. Save changes to keep it.");
++  }
++  return (
++    <section className="org-sheets" aria-label="Sheet grouping">
++      <div>
++        <h3>Sheet grouping</h3>
++        <strong>
++          {pages.length} print pages{preview ? " proposed" : ""}
++        </strong>
++        {[false, true].map((f) => (
++          <button
++            className="ws-btn"
++            key={String(f)}
++            disabled={
++              blocked || !!preview || !pages.some((p) => !!p.isFoil === f)
++            }
++            onClick={() => {
++              if (
++                window.dispatchEvent(
++                  new CustomEvent("foil-open-batch", {
++                    detail: f,
++                    cancelable: true,
++                  }),
++                )
++              )
++                say(
++                  "Print preview unavailable. Wait for images to load and check your print settings.",
++                );
++            }}
++          >
++            {f ? "Print foil only" : "Print regular only"} ·{" "}
++            {pages.filter((p) => !!p.isFoil === f).length}
++          </button>
++        ))}
++        <button
++          className="ws-btn"
++          disabled={busy || !!preview}
++          onClick={() => launch("studio")}
++        >
++          Open Print Studio
++        </button>
++      </div>
++      <div>
++        Show{" "}
++        {(["All", "Regular", "Foil"] as const).map((f, i) => (
++          <button
++            className="ws-btn"
++            key={f}
++            aria-pressed={filter === f}
++            onClick={() => choose(f)}
++          >
++            {f} · {[slots.length, slots.length - foil, foil][i]}
++          </button>
++        ))}
++        <span>
++          Foils always print on separate sheets. Filters only change this view.
++        </span>
++      </div>
++      <div>
++        Group deck by
++        <button
++          className="ws-btn"
++          aria-pressed={!preview && !grouped}
++          disabled={blocked || !grouped}
++          onClick={() =>
++            apply(slots.map((s) => ({ ...s, borderGroup: undefined })))
++          }
++        >
++          Finish only
++        </button>
++        <button
++          className="ws-btn"
++          disabled={blocked}
++          onClick={() => void scan(false)}
++        >
++          Same border color
++        </button>
++        <button
++          className="ws-btn"
++          disabled={blocked}
++          onClick={() => void scan(true)}
++        >
++          Similar border colors
++        </button>
++        {undo && !preview && (
++          <button
++            className="ws-btn"
++            disabled={blocked}
++            onClick={() => apply(undo, true)}
++          >
++            Undo grouping
++          </button>
++        )}
++        {busy && (
++          <button
++            className="ws-btn"
++            onClick={() => {
++              cancel.current = true;
++              say("Scan canceled.");
++            }}
++          >
++            Cancel
++          </button>
++        )}
++      </div>
++      <small>
++        Samples the printed edges within each finish. Each color group starts a
++        new sheet and may leave empty spaces.
++      </small>
++      {status && <div role="status">{status}</div>}
++      {preview && (
++        <>
++          <div className="org-colors">
++            {borderRuns(preview.filter((s) => !s.isFoil))
++              .concat(borderRuns(preview.filter((s) => s.isFoil)))
++              .map((g, i) => (
++                <span key={i}>
++                  <i style={{ background: g[0].borderGroup }} />
++                  {g[0].isFoil ? "Foil" : "Regular"} ·{" "}
++                  {g[0].borderGroup === "unknown" ? "Unknown · " : ""}
++                  {g.length}
++                </span>
++              ))}
++          </div>
++          <div>
++            <button
++              className="ws-btn"
++              disabled={blocked}
++              onClick={() => apply(preview)}
++            >
++              Apply grouping
++            </button>
++            <button
++              className="ws-btn"
++              onClick={() => {
++                plan(undefined);
++                say("");
++              }}
++            >
++              Cancel
++            </button>
++          </div>
++        </>
++      )}
++    </section>
++  );
++}
 diff --git a/src/components/SheetProof.tsx b/src/components/SheetProof.tsx
 new file mode 100644
 index 0000000..4583e27
@@ -24090,7 +24451,7 @@ index 0000000..1243df1
 +}
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..430d7f7
+index 0000000..2bc4aca
 --- /dev/null
 +++ b/src/components/Workspace.tsx
 @@ -0,0 +1,981 @@
@@ -24628,7 +24989,7 @@ index 0000000..430d7f7
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 5.1.1</small>
++            Print My Proxy<small>FOIL EDITION 5.1.2</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -24744,7 +25105,7 @@ index 0000000..430d7f7
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 5.1.1</b>
++                      <b>Foil Edition 5.1.2</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -25946,10 +26307,10 @@ index 4338ab9..b005296 100644
 +export { ToggleIndicator };
 diff --git a/src/components/workspace.css b/src/components/workspace.css
 new file mode 100644
-index 0000000..700b3f7
+index 0000000..6551adf
 --- /dev/null
 +++ b/src/components/workspace.css
-@@ -0,0 +1,1085 @@
+@@ -0,0 +1,1136 @@
 +.ws {
 +  --surface: #fff;
 +  --base: #f4f5fa;
@@ -27035,11 +27396,62 @@ index 0000000..700b3f7
 +  content-visibility: auto;
 +  contain-intrinsic-size: auto 310px;
 +}
++.org-image canvas {
++  width: 100%;
++  height: 100%;
++  pointer-events: none;
++}
++.org-sheets {
++  display: grid;
++  gap: 12px;
++  border: 1px solid var(--line);
++  border-radius: 14px;
++  padding: 16px;
++  background: var(--surface);
++  font-size: 14px;
++}
++.org-sheets > div,
++.org-colors span {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  flex-wrap: wrap;
++}
++.org-sheets h3 {
++  margin-right: auto;
++}
++.org-sheets .ws-btn {
++  background: var(--base);
++}
++.ws .org-sheets .ws-btn[aria-pressed="true"] {
++  background: var(--accent);
++  color: white;
++  opacity: 1;
++}
++.org-sheets small,
++.org-sheets span {
++  color: var(--muted);
++  font-size: 13px;
++}
++.org-colors {
++  max-height: 125px;
++  overflow: auto;
++}
++.org-colors i,
++.org-swatch {
++  display: inline-block;
++  border-radius: 50%;
++  border: 1px solid var(--muted);
++  width: 15px;
++  height: 15px;
++  vertical-align: middle;
++  margin-right: 4px;
++}
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
-index c6be4ba..ffe7a85 100644
+index c6be4ba..8629707 100644
 --- a/src/context/ImagesContext.ts
 +++ b/src/context/ImagesContext.ts
-@@ -31,12 +31,47 @@ export type EmptyImageData = {
+@@ -31,12 +31,48 @@ export type EmptyImageData = {
  
  export type ImageData = GoogleImageData | LocalImageData | ScryfallImageData;
  
@@ -27064,6 +27476,7 @@ index c6be4ba..ffe7a85 100644
 +  name: string;
 +};
  export type SlotInputData = {
++  borderGroup?: string;
 +  layoutKey?: string;
 +  source?: DeckSource;
 +  finish?: import("@/utils/finishes").Finish;
@@ -27087,10 +27500,11 @@ index c6be4ba..ffe7a85 100644
    slots: SlotInputData[];
  };
  
-@@ -51,6 +86,11 @@ export type Image = BaseImage & ImageData;
+@@ -51,6 +87,12 @@ export type Image = BaseImage & ImageData;
  export type PossiblyEmptyImage = BaseImage & (ImageData | EmptyImageData);
  
  export type CardSlot = {
++  borderGroup?: string;
 +  layoutKey?: string;
 +  source?: DeckSource;
 +  finish?: import("@/utils/finishes").Finish;
@@ -27099,7 +27513,7 @@ index c6be4ba..ffe7a85 100644
    id: string;
    front: Image | null;
    back: Image | null;
-@@ -95,7 +135,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
+@@ -95,7 +137,10 @@ export const getIsImage = (image: PossiblyEmptyImage): image is Image => {
  };
  
  export const getSortedSlots = (slots: CardSlotsMap): CardSlot[] => {
@@ -27111,7 +27525,7 @@ index c6be4ba..ffe7a85 100644
  };
  
  export const getFronts = (slots: CardSlotsMap): Image[] => {
-@@ -172,6 +215,16 @@ export type ImagesContextValue = {
+@@ -172,6 +217,17 @@ export type ImagesContextValue = {
      face: "front" | "back",
      data: GoogleImageData,
    ) => Promise<void>;
@@ -27120,6 +27534,7 @@ index c6be4ba..ffe7a85 100644
 +    face: "front" | "back",
 +    image: LocalImageData,
 +  ) => void;
++  arrangeSheets?: (order: CardSlot[]) => void;
 +  lockArt?: (ids: string[], value: boolean) => void;
 +  updateFinishes?: (
 +    patches: Map<string, Pick<CardSlot, "source" | "finish" | "isFoil">>,
@@ -27128,7 +27543,7 @@ index c6be4ba..ffe7a85 100644
    onRemoveBack: (slotId: string) => void;
    onRemoveBackFromSlots: (slotIds: string[]) => void;
    /** Swap front and back faces for slots that have their own back. */
-@@ -179,6 +232,8 @@ export type ImagesContextValue = {
+@@ -179,6 +235,8 @@ export type ImagesContextValue = {
    onInsertEmptySlot: (position: number) => void;
    onError: (image: FailedImage) => void;
    onRemove: (uuid: string) => void;
@@ -27137,7 +27552,7 @@ index c6be4ba..ffe7a85 100644
    onClear: (uuids?: string[]) => void;
    onClearErrors: () => void;
    projects: ProjectsMap;
-@@ -212,6 +267,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
+@@ -212,6 +270,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
    onMoveSlotToAbsoluteIndex: () => {},
    onError: () => {},
    onRemove: () => {},
@@ -27146,7 +27561,7 @@ index c6be4ba..ffe7a85 100644
    onClearErrors: () => {},
    projects: {},
 diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
-index 179d583..b2db912 100644
+index 179d583..216f085 100644
 --- a/src/context/ImagesProvider.tsx
 +++ b/src/context/ImagesProvider.tsx
 @@ -2,12 +2,13 @@ import { useQueryClient } from "@tanstack/react-query";
@@ -27172,13 +27587,14 @@ index 179d583..b2db912 100644
  
  import { useImageDownloadManager } from "./ImageDownloadManager";
  import {
-@@ -237,7 +239,17 @@ export const ImagesProvider = (
+@@ -237,7 +239,18 @@ export const ImagesProvider = (
        const slotId = nanoid();
        const front = item.front ? { ...item.front, uuid: slotId } : null;
        const back = item.back ? { ...item.back, uuid: `${slotId}:back` } : null;
 -      return { id: slotId, front, back, position: 0 } satisfies CardSlot;
 +      return {
 +        id: slotId,
++        borderGroup: item.borderGroup,
 +        layoutKey: item.layoutKey ?? slotId,
 +        finish: item.finish,
 +        artLocked: item.artLocked,
@@ -27191,7 +27607,7 @@ index 179d583..b2db912 100644
      });
  
      // Trigger all downloads OUTSIDE the state updater. React may invoke state
-@@ -284,6 +296,10 @@ export const ImagesProvider = (
+@@ -284,6 +297,10 @@ export const ImagesProvider = (
    ) => {
      onAddSlots(
        data.map((item) => ({
@@ -27202,7 +27618,7 @@ index 179d583..b2db912 100644
          front: item,
          back: null,
        })),
-@@ -356,6 +372,8 @@ export const ImagesProvider = (
+@@ -356,6 +373,8 @@ export const ImagesProvider = (
      slotIds: string[],
      data: { front: ScryfallImageData; back: ScryfallImageData | null },
    ) => {
@@ -27211,7 +27627,7 @@ index 179d583..b2db912 100644
      if (!slotIds.some((slotId) => slots.has(slotId))) {
        throw new Error("That card is no longer in the project.");
      }
-@@ -381,7 +399,7 @@ export const ImagesProvider = (
+@@ -381,7 +400,7 @@ export const ImagesProvider = (
        const next = new Map(old);
        for (const slotId of slotIds) {
          const slot = next.get(slotId);
@@ -27220,7 +27636,7 @@ index 179d583..b2db912 100644
          // Keeping the uuid keeps the card's place, selection and menu state.
          next.set(slotId, {
            ...slot,
-@@ -400,6 +418,8 @@ export const ImagesProvider = (
+@@ -400,6 +419,8 @@ export const ImagesProvider = (
      face: "front" | "back",
      data: GoogleImageData,
    ) => {
@@ -27229,7 +27645,7 @@ index 179d583..b2db912 100644
      if (!slotIds.some((slotId) => slots.has(slotId))) {
        throw new Error("That card is no longer in the project.");
      }
-@@ -424,7 +444,7 @@ export const ImagesProvider = (
+@@ -424,7 +445,7 @@ export const ImagesProvider = (
        const next = new Map(old);
        for (const slotId of slotIds) {
          const slot = next.get(slotId);
@@ -27238,7 +27654,7 @@ index 179d583..b2db912 100644
          next.set(slotId, {
            ...slot,
            [face]: { ...data, uuid: getFaceUuid(slotId) },
-@@ -586,9 +606,14 @@ export const ImagesProvider = (
+@@ -586,9 +607,15 @@ export const ImagesProvider = (
      const saved = storeProjects[activeProjectName];
      if (!saved) return false;
      if (current.length !== saved.slots.length) return true;
@@ -27250,17 +27666,19 @@ index 179d583..b2db912 100644
 +        JSON.stringify(slot.source) !== JSON.stringify(s.source) ||
 +        JSON.stringify(slot.finish) !== JSON.stringify(s.finish) ||
 +        !!slot.artLocked !== !!s.artLocked ||
++        slot.borderGroup !== s.borderGroup ||
 +        !!slot.isFoil !== !!s.isFoil ||
          imageKey(slot.front) !== imageKey(s.front) ||
          imageKey(slot.back) !== imageKey(s.back)
        )
-@@ -649,9 +674,75 @@ export const ImagesProvider = (
+@@ -649,9 +676,78 @@ export const ImagesProvider = (
      };
    }, [isProjectDirty]);
  
 +  const applySync = (data: SlotInputData[], backup: string) => {
 +    const before = getSortedSlots(slots).map(
-+      ({ front, back, finish, artLocked, isFoil, source }) => ({
++      ({ front, back, finish, artLocked, isFoil, source, borderGroup }) => ({
++        borderGroup,
 +        front,
 +        back,
 +        finish,
@@ -27300,6 +27718,7 @@ index 179d583..b2db912 100644
 +      }
 +      return {
 +        id,
++        borderGroup: item.borderGroup,
 +        layoutKey: item.layoutKey ?? old?.layoutKey ?? id,
 +        front: face("front"),
 +        back: face("back"),
@@ -27322,6 +27741,7 @@ index 179d583..b2db912 100644
    const saveProject = async (name: string) => {
      const currentSlots = getSortedSlots(slots);
      const projectSlots: SlotInputData[] = currentSlots.map((slot) => ({
++      borderGroup: slot.borderGroup,
 +      layoutKey: slot.layoutKey,
 +      finish: slot.finish,
 +      artLocked: slot.artLocked,
@@ -27330,7 +27750,7 @@ index 179d583..b2db912 100644
        front: slot.front,
        back: slot.back,
      }));
-@@ -685,13 +776,14 @@ export const ImagesProvider = (
+@@ -685,28 +781,40 @@ export const ImagesProvider = (
    };
  
    const loadProject = async (name: string) => {
@@ -27342,11 +27762,50 @@ index 179d583..b2db912 100644
        const images = project.slots
          .flatMap((slot) => [slot.front, slot.back])
          .filter((image): image is NonNullable<typeof image> => image !== null);
+-      const results = await Promise.all(
+-        images.map(async (image) => {
+-          const queryKey = getQueryKeyForImageData(image);
+-          const cached = await hydrateImageQueryData(queryKey);
+-          return cached ? { queryKey, cached } : null;
+-        }),
+-      );
 +      if (defaultCardBack) images.push(defaultCardBack);
-       const results = await Promise.all(
-         images.map(async (image) => {
-           const queryKey = getQueryKeyForImageData(image);
-@@ -742,7 +834,7 @@ export const ImagesProvider = (
++      // Bound concurrent IndexedDB blob reads when opening large decks.
++      const unique = [
++        ...new Map(
++          images.map((image) => [
++            JSON.stringify(getQueryKeyForImageData(image)),
++            image,
++          ]),
++        ).values(),
++      ];
+       const signatures = new Map<string, string>();
+-      for (const result of results) {
+-        if (!result) continue;
+-        queryClient.setQueryData(result.queryKey, result.cached);
+-        signatures.set(
+-          JSON.stringify(result.queryKey),
+-          getImageSignature(result.cached),
++      for (let i = 0; i < unique.length; i += 4) {
++        const results = await Promise.all(
++          unique.slice(i, i + 4).map(async (image) => {
++            const queryKey = getQueryKeyForImageData(image);
++            const cached = await hydrateImageQueryData(queryKey);
++            return cached ? { queryKey, cached } : null;
++          }),
+         );
++        for (const result of results) {
++          if (!result) continue;
++          queryClient.setQueryData(result.queryKey, result.cached);
++          signatures.set(
++            JSON.stringify(result.queryKey),
++            getImageSignature(result.cached),
++          );
++        }
+       }
+       setSavedSignatures(signatures);
+       onClear();
+@@ -742,7 +850,7 @@ export const ImagesProvider = (
          for (const image of [slot.front, slot.back]) {
            if (!image) continue;
            const qk = getQueryKeyForImageData(image);
@@ -27355,7 +27814,7 @@ index 179d583..b2db912 100644
              void removeImageQueryData(qk);
            }
          }
-@@ -759,11 +851,62 @@ export const ImagesProvider = (
+@@ -759,11 +867,79 @@ export const ImagesProvider = (
      onClear,
      onRemove,
      onAdd,
@@ -27388,6 +27847,23 @@ index 179d583..b2db912 100644
 +      });
 +      void loadLocalImage(next);
 +    },
++    arrangeSheets: (order: CardSlot[]) =>
++      setSlots((old) => {
++        if (
++          order.length !== old.size ||
++          new Set(order.map((s) => s.id)).size !== old.size ||
++          order.some((s) => !old.has(s.id))
++        )
++          return old;
++        return toSlotMap(
++          normalizeSlots(
++            order.map((s) => ({
++              ...old.get(s.id)!,
++              borderGroup: s.borderGroup,
++            })),
++          ),
++        );
++      }),
 +    lockArt: (ids: string[], value: boolean) =>
 +      setSlots((old) => {
 +        const next = new Map(old);
@@ -28309,10 +28785,10 @@ index b5d139d..f06d8be 100644
    const imageMatrix = pages.map((p) => p.items.map((item) => item.image));
 diff --git a/src/hooks/useRecovery.ts b/src/hooks/useRecovery.ts
 new file mode 100644
-index 0000000..8aaa947
+index 0000000..60f2b63
 --- /dev/null
 +++ b/src/hooks/useRecovery.ts
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,230 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { nanoid } from "nanoid";
 +import { useEffectEvent } from "react";
@@ -28420,7 +28896,17 @@ index 0000000..8aaa947
 +  useEffect(() => {
 +    if (loading) return;
 +    const data: SlotInputData[] = getSortedSlots(slots).map(
-+      ({ front, back, finish, artLocked, isFoil, source, layoutKey }) => ({
++      ({
++        front,
++        back,
++        finish,
++        artLocked,
++        isFoil,
++        source,
++        layoutKey,
++        borderGroup,
++      }) => ({
++        borderGroup,
 +        layoutKey,
 +        front,
 +        back,
@@ -28534,7 +29020,7 @@ index 0000000..8aaa947
 +  return { history, travel, blocked, status, error, draft: draftId };
 +}
 diff --git a/src/hooks/useTransfer.ts b/src/hooks/useTransfer.ts
-index b5fa96b..655dbbd 100644
+index b5fa96b..b0cf546 100644
 --- a/src/hooks/useTransfer.ts
 +++ b/src/hooks/useTransfer.ts
 @@ -1,4 +1,5 @@
@@ -28586,7 +29072,7 @@ index b5fa96b..655dbbd 100644
  
  export type ImportPreview = ParsedBundle & {
    presetNameMap: Map<string, string>;
-@@ -141,17 +158,26 @@ export function useTransfer() {
+@@ -141,17 +158,27 @@ export function useTransfer() {
      );
    };
  
@@ -28609,6 +29095,7 @@ index b5fa96b..655dbbd 100644
        for (const slot of project.slots) {
 -        const slotIds: { front: string | null; back: string | null } = {
 +        const slotIds: BundleProjectInput["slots"][number] = {
++          borderGroup: slot.borderGroup,
 +          layoutKey: slot.layoutKey,
 +          finish: slot.finish,
 +          artLocked: slot.artLocked,
@@ -28617,7 +29104,7 @@ index b5fa96b..655dbbd 100644
            front: null,
            back: null,
          };
-@@ -167,8 +193,13 @@ export function useTransfer() {
+@@ -167,8 +194,13 @@ export function useTransfer() {
              const queryData = await getImageQueryData(image);
              imageInputs.set(id, {
                id,
@@ -28633,7 +29120,7 @@ index b5fa96b..655dbbd 100644
              });
            }
          }
-@@ -176,7 +207,12 @@ export function useTransfer() {
+@@ -176,7 +208,12 @@ export function useTransfer() {
          slots.push(slotIds);
        }
  
@@ -28647,7 +29134,7 @@ index b5fa96b..655dbbd 100644
      }
  
      return {
-@@ -215,6 +251,7 @@ export function useTransfer() {
+@@ -215,6 +252,7 @@ export function useTransfer() {
      preview: ImportPreview,
      options: { overwrite: boolean; applySettings: boolean },
    ) => {
@@ -28655,7 +29142,7 @@ index b5fa96b..655dbbd 100644
      const presetNameMap = options.overwrite
        ? resolveNameCollisions(
            [],
-@@ -230,7 +267,9 @@ export function useTransfer() {
+@@ -230,7 +268,9 @@ export function useTransfer() {
          )
        : preview.projectNameMap;
  
@@ -28666,7 +29153,7 @@ index b5fa96b..655dbbd 100644
      const basePdfEntries: BasePdfsMap = {};
      for (const preset of preview.presets) {
        const resolvedName = presetNameMap.get(preset.name) ?? preset.name;
-@@ -307,7 +346,10 @@ export function useTransfer() {
+@@ -307,7 +347,10 @@ export function useTransfer() {
            name: ref.name,
            ...withQuery(ref.query),
          };
@@ -28678,7 +29165,7 @@ index b5fa96b..655dbbd 100644
            await persistImageQueryData(getQueryKeyForImageData(image), {
              data: ref.blob,
              mimeType: ref.mimeType,
-@@ -316,7 +358,10 @@ export function useTransfer() {
+@@ -316,7 +359,10 @@ export function useTransfer() {
          resolvedImages.set(id, image);
        } else {
          const image: ScryfallImageData = { uri: ref.uri, name: ref.name };
@@ -28690,7 +29177,7 @@ index b5fa96b..655dbbd 100644
            await persistImageQueryData(getQueryKeyForImageData(image), {
              data: ref.blob,
              mimeType: ref.mimeType,
-@@ -326,14 +371,23 @@ export function useTransfer() {
+@@ -326,14 +372,24 @@ export function useTransfer() {
        }
      }
  
@@ -28699,6 +29186,7 @@ index b5fa96b..655dbbd 100644
      for (const project of preview.projects) {
        const resolvedName = projectNameMap.get(project.name) ?? project.name;
        const slots: SlotInputData[] = project.slots.map((slot) => ({
++        borderGroup: slot.borderGroup,
 +        layoutKey: slot.layoutKey,
 +        finish: slot.finish,
 +        artLocked: slot.artLocked,
@@ -28716,7 +29204,7 @@ index b5fa96b..655dbbd 100644
      }
      if (Object.keys(projectEntries).length > 0) importProjects(projectEntries);
  
-@@ -343,9 +397,194 @@ export function useTransfer() {
+@@ -343,9 +399,194 @@ export function useTransfer() {
          useSettingsStore.getState().setSettings(() => settings);
        }
      }
@@ -30829,6 +31317,86 @@ index 0000000..aca915b
 +  };
 +}
 +export const faceKey = (f: ImageData) => artworkKey(f);
+diff --git a/src/utils/border-groups.ts b/src/utils/border-groups.ts
+new file mode 100644
+index 0000000..debf157
+--- /dev/null
++++ b/src/utils/border-groups.ts
+@@ -0,0 +1,74 @@
++import type { CardSlot } from "@/context/ImagesContext";
++
++import { sample } from "./cutting";
++import { coveringWidthMm } from "./print-margin";
++
++export type Ink = [number, number, number];
++export function readBorder(b: ImageBitmap, w: number, h: number): Ink {
++  const c = document.createElement("canvas");
++  c.width = 126;
++  c.height = 176;
++  const g = c.getContext("2d")!;
++  const unit = b.width / coveringWidthMm(w, h, b.width / b.height);
++  g.fillStyle = "white";
++  g.fillRect(0, 0, 126, 176);
++  g.drawImage(
++    b,
++    (b.width - w * unit) / 2,
++    (b.height - h * unit) / 2,
++    w * unit,
++    h * unit,
++    0,
++    0,
++    126,
++    176,
++  );
++  const rgb = sample(g.getImageData(0, 0, 126, 176).data, 126, 176).flat();
++  // A median per channel discounts lettering and corner highlights.
++  const channel = (i: number) =>
++    rgb.filter((_, j) => j % 3 === i).sort((a, b) => a - b)[96];
++  return [channel(0), channel(1), channel(2)];
++}
++export function groupBorders(
++  cards: CardSlot[],
++  colors: Map<string, Ink>,
++  similar: boolean,
++) {
++  const result: CardSlot[] = [];
++  for (const foil of [false, true]) {
++    const clusters: { color: Ink; members: CardSlot[] }[] = [];
++    const missing: CardSlot[] = [];
++    for (const s of cards) {
++      if (!!s.isFoil !== foil) continue;
++      const color = colors.get(s.id);
++      if (!color) {
++        missing.push({ ...s, borderGroup: "unknown" });
++        continue;
++      }
++      let best: (typeof clusters)[number] | undefined,
++        limit = similar ? 55 : 13;
++      for (const group of clusters) {
++        const d = Math.hypot(...group.color.map((v, i) => v - color[i]));
++        if (d <= limit) {
++          limit = d;
++          best = group;
++        }
++      }
++      if (!best) {
++        best = { color, members: [] };
++        clusters.push(best);
++      }
++      best.members.push({
++        ...s,
++        borderGroup:
++          "#" + best.color.map((v) => v.toString(16).padStart(2, "0")).join(""),
++      });
++    }
++    for (const group of clusters.sort(
++      (a, b) => b.members.length - a.members.length,
++    ))
++      result.push(...group.members);
++    result.push(...missing);
++  }
++  return result;
++}
 diff --git a/src/utils/box-label.ts b/src/utils/box-label.ts
 new file mode 100644
 index 0000000..ce149e9
@@ -32342,10 +32910,10 @@ index 0000000..39a5f63
 +});
 diff --git a/src/utils/deck-kit.ts b/src/utils/deck-kit.ts
 new file mode 100644
-index 0000000..a6c8b29
+index 0000000..1f92645
 --- /dev/null
 +++ b/src/utils/deck-kit.ts
-@@ -0,0 +1,482 @@
+@@ -0,0 +1,484 @@
 +import { encode } from "uqr";
 +
 +import type { SlotInputData, ImageData } from "@/context/ImagesContext";
@@ -32353,6 +32921,7 @@ index 0000000..a6c8b29
 +import { type Accessory, makeSlots } from "./accessories";
 +import { downloadBlob } from "./download-blob";
 +import { PRINT_MARGIN_MM } from "./print-margin";
++import { sheetsOfNine } from "./separate-sheets";
 +
 +export const sections = [
 +  "Deck",
@@ -32555,7 +33124,8 @@ index 0000000..a6c8b29
 +    ] as const) {
 +      if (!has(kind)) continue;
 +      for (const [foil, group] of groups(list).entries()) {
-+        for (let i = 0; i < group.length; i += 9) {
++        let progress = 0;
++        for (const sheet of sheetsOfNine(group)) {
 +          page();
 +          const a = k.alignment;
 +          if (a) {
@@ -32582,8 +33152,8 @@ index 0000000..a6c8b29
 +              2.4,
 +              w - 18,
 +            );
-+          for (const [j, slot] of group.slice(i, i + 9).entries()) {
-+            k.status(kind + " · " + (i + j + 1) + " / " + group.length);
++          for (const [j, slot] of sheet.entries()) {
++            k.status(kind + " · " + ++progress + " / " + group.length);
 +            if (
 +              !slot.front ||
 +              ("uri" in slot.front && slot.front.uri === "blank:")
@@ -32603,7 +33173,7 @@ index 0000000..a6c8b29
 +              else {
 +                if (k.selection && !k.reused) {
 +                  const empty = (idx: number) => {
-+                    const f = group[i + idx]?.front;
++                    const f = sheet[idx]?.front;
 +                    return !f || ("uri" in f && f.uri === "blank:");
 +                  };
 +                  for (const direction of [-1, 1]) {
@@ -35751,10 +36321,10 @@ index 0000000..b579151
 +}
 diff --git a/src/utils/package48.ts b/src/utils/package48.ts
 new file mode 100644
-index 0000000..d862a4c
+index 0000000..6f5510b
 --- /dev/null
 +++ b/src/utils/package48.ts
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,195 @@
 +import { nanoid } from "nanoid";
 +
 +import type { ImageData, SlotInputData } from "@/context/ImagesContext";
@@ -35766,6 +36336,7 @@ index 0000000..d862a4c
 +import { rates } from "./preflight";
 +import { describe } from "./print-history";
 +import { quickStock } from "./quick-print";
++import { sheetsOfNine } from "./separate-sheets";
 +
 +export type Plan = {
 +  reused?: boolean;
@@ -35790,9 +36361,7 @@ index 0000000..d862a4c
 +  for (const foil of [false, true]) {
 +    const list = p.cards.filter((s) => !!s.isFoil === foil && s.front);
 +    if (!list.length) continue;
-+    const fronts = Array.from({ length: Math.ceil(list.length / 9) }, (_, i) =>
-+      list.slice(i * 9, i * 9 + 9),
-+    );
++    const fronts = sheetsOfNine(list);
 +    const rate =
 +      cost.ink +
 +      (foil ? cost.foil + (m.laminate ? cost.laminate : 0) : cost.regular);
@@ -38523,10 +39092,10 @@ index 0000000..e2f8a69
 +});
 diff --git a/src/utils/recovery.ts b/src/utils/recovery.ts
 new file mode 100644
-index 0000000..31bbb99
+index 0000000..98b0846
 --- /dev/null
 +++ b/src/utils/recovery.ts
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,167 @@
 +import { createStore, set, get, keys, del, delMany } from "idb-keyval";
 +import { nanoid } from "nanoid";
 +
@@ -38543,6 +39112,7 @@ index 0000000..31bbb99
 +    slots.map((s) => [
 +      s.source,
 +      !!s.isFoil,
++      s.borderGroup,
 +      s.finish,
 +      !!s.artLocked,
 +      ...[s.front, s.back].map((i) =>
@@ -39272,10 +39842,10 @@ index 0000000..ecfcea9
 +});
 diff --git a/src/utils/separate-sheets.ts b/src/utils/separate-sheets.ts
 new file mode 100644
-index 0000000..5e07315
+index 0000000..53e124e
 --- /dev/null
 +++ b/src/utils/separate-sheets.ts
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,44 @@
 +import type { CardSlot } from "@/context/ImagesContext";
 +import type { PreviewPage } from "@/hooks/usePreviewData";
 +
@@ -39285,19 +39855,40 @@ index 0000000..5e07315
 +  slots: CardSlot[],
 +  paginate: (group: CardSlot[]) => PreviewPage[],
 +): PreviewPage[] {
-+  const regular = slots.filter((s) => !s.isFoil);
-+  const foil = slots.filter((s) => s.isFoil);
-+  return [
-+    ...paginate(regular),
-+    ...paginate(foil).map((page) => ({
-+      ...page,
-+      isFoil: true,
-+      insertBoundary: {
-+        first: regular.length + page.insertBoundary.first,
-+        last: regular.length + page.insertBoundary.last,
-+      },
-+    })),
-+  ];
++  const pages: PreviewPage[] = [];
++  let offset = 0;
++  for (const foil of [false, true]) {
++    for (const run of borderRuns(slots.filter((s) => !!s.isFoil === foil))) {
++      for (const page of paginate(run)) {
++        pages.push({
++          ...page,
++          ...(foil ? { isFoil: true } : {}),
++          insertBoundary: {
++            first: offset + page.insertBoundary.first,
++            last: offset + page.insertBoundary.last,
++          },
++        });
++      }
++      offset += run.length;
++    }
++  }
++  return pages;
++}
++export function borderRuns<T extends { borderGroup?: string }>(slots: T[]) {
++  const runs: T[][] = [];
++  for (const slot of slots) {
++    const prior = runs.at(-1);
++    if (!prior || prior[0].borderGroup !== slot.borderGroup) runs.push([slot]);
++    else prior.push(slot);
++  }
++  return runs;
++}
++export function sheetsOfNine<T extends { borderGroup?: string }>(slots: T[]) {
++  return borderRuns(slots).flatMap((run) =>
++    Array.from({ length: Math.ceil(run.length / 9) }, (_, i) =>
++      run.slice(i * 9, i * 9 + 9),
++    ),
++  );
 +}
 diff --git a/src/utils/smart-quality.test.ts b/src/utils/smart-quality.test.ts
 new file mode 100644
@@ -40218,10 +40809,10 @@ index 0000000..88b787b
 +  };
 +}
 diff --git a/src/utils/transfer/build-bundle.ts b/src/utils/transfer/build-bundle.ts
-index cc31678..ccf5c62 100644
+index cc31678..3b1a5a8 100644
 --- a/src/utils/transfer/build-bundle.ts
 +++ b/src/utils/transfer/build-bundle.ts
-@@ -42,12 +42,22 @@ export type BundlePresetInput = {
+@@ -42,12 +42,23 @@ export type BundlePresetInput = {
      | null;
  };
  
@@ -40230,6 +40821,7 @@ index cc31678..ccf5c62 100644
    name: string;
 -  slots: { front: string | null; back: string | null }[];
 +  slots: {
++    borderGroup?: string;
 +    layoutKey?: string;
 +    source?: import("@/context/ImagesContext").DeckSource;
 +    finish?: import("@/utils/finishes").Finish;
@@ -40246,7 +40838,7 @@ index cc31678..ccf5c62 100644
    presets?: BundlePresetInput[];
    projects?: BundleProjectInput[];
    settings?: Settings | null;
-@@ -65,11 +75,16 @@ const extensionFromMimeType = (mimeType: string) => {
+@@ -65,11 +76,16 @@ const extensionFromMimeType = (mimeType: string) => {
   */
  export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
    const zip = new ZipWriter(sink);
@@ -40265,7 +40857,7 @@ index cc31678..ccf5c62 100644
        await zip.addFile(path, image.blob);
        images[image.id] = { ...image.ref, path };
      } else {
-@@ -120,9 +135,12 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
+@@ -120,9 +136,12 @@ export const writeBundle = async (input: BuildBundleInput, sink: ByteSink) => {
    const projects: BundleProject[] = (input.projects ?? []).map((project) => ({
      name: project.name,
      slots: project.slots,
@@ -40278,7 +40870,7 @@ index cc31678..ccf5c62 100644
      format: "proxy-print/bundle",
      formatVersion: FORMAT_VERSION,
      ...(input.presets ? { presets } : {}),
-@@ -151,6 +169,8 @@ export const buildBundle = async (input: BuildBundleInput): Promise<Blob> => {
+@@ -151,6 +170,8 @@ export const buildBundle = async (input: BuildBundleInput): Promise<Blob> => {
   */
  export const bundleContentSize = (input: BuildBundleInput) => {
    let size = 0;
@@ -40664,7 +41256,7 @@ index f5c9a36..ed9a937 100644
  import { IS_DESKTOP } from "@/desktop/window";
  import { saveFile } from "@/utils/download-blob";
 diff --git a/src/utils/transfer/schema.ts b/src/utils/transfer/schema.ts
-index e15b181..ce2a935 100644
+index e15b181..ee52a98 100644
 --- a/src/utils/transfer/schema.ts
 +++ b/src/utils/transfer/schema.ts
 @@ -2,6 +2,9 @@ import * as zod from "zod";
@@ -40677,7 +41269,7 @@ index e15b181..ce2a935 100644
  export const FORMAT_VERSION = 1;
  
  export const BundleImageRefSchema = zod.union([
-@@ -80,20 +83,109 @@ export const BundlePresetSchema = zod.object({
+@@ -80,20 +83,113 @@ export const BundlePresetSchema = zod.object({
  export type BundlePreset = zod.infer<typeof BundlePresetSchema>;
  
  export const BundleSlotSchema = zod.object({
@@ -40712,6 +41304,10 @@ index e15b181..ce2a935 100644
 +      mode: zod.enum(["source", "regular", "foil", "rule"]),
 +      original: zod.boolean(),
 +    })
++    .optional(),
++  borderGroup: zod
++    .string()
++    .regex(/^(#[0-9a-f]{6}|unknown)$/)
 +    .optional(),
 +  layoutKey: zod.string().max(100).optional(),
 +  artLocked: zod.boolean().optional(),
