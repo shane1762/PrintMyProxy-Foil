@@ -1,10 +1,23 @@
-# Print My Proxy · Foil Edition 4.7
+# Print My Proxy · Foil Edition 4.8
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Foil Edition 4.8 · Production
+
+- Open Production for an optional five-step workflow from saved projects or Archidekt through artwork checks, accessories, paper and final review. Export one PDF or save passes in Print Jobs. Print everything confirms each pass. Ctrl+P remains available.
+- Compare Original, Enhanced, Ultra and Automatic rendering with linked magnification. Low-resolution originals can use the local upscaler. Proof text before printing. Save the paper profile to reuse restoration in normal printing.
+- Designer creates reusable backs from artwork, logos, borders and text. Assign to one card, commanders, a linked deck or project. Existing and known functional backs are protected by default. Save the project after assignment.
+- Use Designer for custom tokens, emblems, helpers, counters, lands, reminders and playtest fronts. Import rules by card name. Templates are local to this device.
+- Paper & color adds independent regular and laminated adjustments, RGB, highlights and software ink density. Compare four illustrative papers or load a simple RGB matrix ICC for preview only. Configure device color management in the driver.
+- Scanner correction aligns upright images after edge detection. Enter the actual DPI for estimated dimensions. Check the suggested base tone on a single proof before saving.
+- Analyze deck suggests quantities, counters and reminders. Review missing metadata, generated placeholders and repeatable effects. Queue approved copies for sheet completion or include them in the current run.
+- Artwork → Art studio includes deck themes, set and basic land matching, promo exclusion and commander exceptions. Review alternatives before applying. Theme preferences stay on this device.
+
+Production uses standard 63 × 88 mm cards. Manual duplex uses mirrored long-edge back passes with explicit project backs. Check feed direction, page order and alignment on a test sheet. The wizard uses its own shared-edge or spaced layout. Use Ctrl+P for calibrated custom layouts.
 
 ## Foil Edition 4.7 · Workflow and recovery
 
@@ -335,7 +348,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 4.7 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 4.8 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 

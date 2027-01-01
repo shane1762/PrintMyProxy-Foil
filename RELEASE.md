@@ -1,10 +1,12 @@
-## Foil Edition 4.7 · Workflow and recovery
+## Foil Edition 4.8 · Production
 
-- Ctrl+P shows selected-sheet cost, preflight issues, resizable Live layout and clickable card views. Preview sheets renders the final PDF. Save batch PDF uses the same entire batch, including Smart Cutting. Sheet ranges control printing. Advanced / PDF keeps the separate project layout.
-- Recovery → Offline artwork automatically caches active and saved deck faces, resumes online, retries failures and reports cache size. Clearing cached images pauses automatic downloads.
-- Artwork → Art studio → Artwork priorities ranks official options by treatment, source printing and high-resolution flag. Set global or deck rules, a preferred basic land set, English and border filters and a measured PPI floor. Review and approve replacements.
-- Refresh from Archidekt supports per-copy decisions, local face locks, printing comparisons and a physical pull list. Optional queue replacement covers pending copies after sync and allows for spares. Save single-deck refreshes before using the queue.
-- Collection → Manage physical copies tracks spares, locations, transfers, damage and discards. Choose an exact matching pending destination. Print Queue can suggest shared copies.
-- Print Queue → Automatic sheet completion ranks saved front copies by finish and category. Save tokens, emblems and helpers as projects first. Review each suggestion before adding it.
-- Print Jobs stores Quick Print batches locally, including PDF and cutting guides. Resume after checking the queue. Mark successful sheets and enter cumulative usage separately. Sending alone never confirms a sheet. Delete old jobs to free space.
-- Recovery → ZIP backup includes a Production restore category for jobs, inventory, materials, cutting profiles and preferences. Local backups default to weekly while running, keeping two. Download a ZIP before changing PCs. Existing job IDs are retained. Credentials and Windows driver tickets stay on the original PC. Future updates can back up before restart.
+- Open Production for an optional five-step workflow from saved projects or Archidekt through artwork checks, accessories, paper and final review. Export one PDF or save passes in Print Jobs. Print everything confirms each pass. Ctrl+P remains available.
+- Compare Original, Enhanced, Ultra and Automatic rendering with linked magnification. Low-resolution originals can use the local upscaler. Proof text before printing. Save the paper profile to reuse restoration in normal printing.
+- Designer creates reusable backs from artwork, logos, borders and text. Assign to one card, commanders, a linked deck or project. Existing and known functional backs are protected by default. Save the project after assignment.
+- Use Designer for custom tokens, emblems, helpers, counters, lands, reminders and playtest fronts. Import rules by card name. Templates are local to this device.
+- Paper & color adds independent regular and laminated adjustments, RGB, highlights and software ink density. Compare four illustrative papers or load a simple RGB matrix ICC for preview only. Configure device color management in the driver.
+- Scanner correction aligns upright images after edge detection. Enter the actual DPI for estimated dimensions. Check the suggested base tone on a single proof before saving.
+- Analyze deck suggests quantities, counters and reminders. Review missing metadata, generated placeholders and repeatable effects. Queue approved copies for sheet completion or include them in the current run.
+- Artwork → Art studio includes deck themes, set and basic land matching, promo exclusion and commander exceptions. Review alternatives before applying. Theme preferences stay on this device.
+
+Production uses standard 63 × 88 mm cards. Manual duplex uses mirrored long-edge back passes with explicit project backs. Check feed direction, page order and alignment on a test sheet. The wizard uses its own shared-edge or spaced layout. Use Ctrl+P for calibrated custom layouts.
