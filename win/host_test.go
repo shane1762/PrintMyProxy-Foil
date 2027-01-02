@@ -112,12 +112,19 @@ func TestCycle(t *testing.T) {
 		t.Fatal("paused")
 	}
 }
-func TestV12(t *testing.T) {
+func TestRejectMissingReleaseDetails(t *testing.T) {
 	a := newManager("sample", false)
 	var m manifest
-	json.Unmarshal(legacy, &m)
-	if !m.authentic(a.source.Key) || m.Build != 52612609872 {
-		t.Fatal("invalid 1.2")
+	legacy, err := os.ReadFile("legacy.json")
+	if err != nil || json.Unmarshal(legacy, &m) != nil || !m.valid(a.source.Key) {
+		t.Fatal("expected a genuine signed legacy executable hash")
+	}
+	if m.authentic(a.source.Key) {
+		t.Fatal("accepted a release without signed details")
+	}
+	m.Version = "6.2"
+	if m.authentic(a.source.Key) {
+		t.Fatal("accepted unverified release details")
 	}
 }
 func TestActions(t *testing.T) {

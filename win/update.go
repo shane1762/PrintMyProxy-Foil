@@ -62,16 +62,13 @@ func (c channel) open(name string) (io.ReadCloser, error) {
 	return sized{r.Body, r.ContentLength}, nil
 }
 
-//go:embed legacy.json
-var legacy []byte
-
 //go:embed upstream.txt
 var original string
 
 //go:embed notes.txt
 var notes string
 
-const version = "6.1"
+const version = "6.2"
 const limit = 300 << 20
 
 type view struct {
@@ -94,11 +91,8 @@ type manager struct {
 var updates *manager
 
 func (m manifest) authentic(k []byte) bool {
-	if !m.valid(k) {
+	if !m.valid(k) || strings.TrimSpace(m.Version) == "" || len(m.Details) != ed25519.SignatureSize {
 		return false
-	}
-	if m.Build == 52612609872 && m.Version == "" {
-		return true
 	}
 	return ed25519.Verify(k, []byte(fmt.Sprintf("%d\n%s\n%s\n%s\n%s", m.Build, m.SHA256, m.Version, m.Upstream, m.Notes)), m.Details)
 }
@@ -127,15 +121,9 @@ func (a *manager) prior() manifest {
 	if sum == "" {
 		return manifest{}
 	}
-	var old manifest
-	json.Unmarshal(legacy, &old)
-	for _, m := range []manifest{old, readManifest(a.exe + ".previous.json")} {
-		if m.Build < build && m.SHA256 == sum && m.authentic(a.source.Key) {
-			if m.Version == "" {
-				m.Version = "1.2"
-			}
-			return m
-		}
+	m := readManifest(a.exe + ".previous.json")
+	if m.Build > 0 && m.Build < build && m.SHA256 == sum && m.authentic(a.source.Key) {
+		return m
 	}
 	return manifest{}
 }
@@ -229,10 +217,6 @@ func (a *manager) check() {
 	a.Available = m.Build
 	a.Latest = m.Version
 	a.LatestBase = m.Upstream
-	if m.Version == "" {
-		a.Latest = "1.2"
-		a.LatestBase = "v2.4.8"
-	}
 	if m.Build >= build && m.Notes != "" {
 		a.Notes = m.Notes
 	}
