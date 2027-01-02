@@ -726,10 +726,10 @@ index 0000000..01222b4
 +}
 diff --git a/src/components/Bench.tsx b/src/components/Bench.tsx
 new file mode 100644
-index 0000000..acc7264
+index 0000000..22a8344
 --- /dev/null
 +++ b/src/components/Bench.tsx
-@@ -0,0 +1,1407 @@
+@@ -0,0 +1,1408 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { get, set, update as revise } from "idb-keyval";
 +import { useState, useContext, useEffect, useRef } from "react";
@@ -890,6 +890,7 @@ index 0000000..acc7264
 +        describe(s).art,
 +        s.isFoil,
 +        s.artLocked,
++        s.color58,
 +        s.borderGroup,
 +        s.layoutKey,
 +        s.finish,
@@ -3988,13 +3989,12 @@ index 0000000..f0a2d40
 +}
 diff --git a/src/components/Color58.tsx b/src/components/Color58.tsx
 new file mode 100644
-index 0000000..03d2997
+index 0000000..1714baa
 --- /dev/null
 +++ b/src/components/Color58.tsx
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,593 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { useContext, useEffect, useRef, useState } from "react";
-+import { z } from "zod";
 +
 +import { ImageSelectionContext } from "@/context/ImageSelectionContext";
 +import { ImagesContext, type CardSlot } from "@/context/ImagesContext";
@@ -4003,7 +4003,9 @@ index 0000000..03d2997
 +import { loadFace } from "@/utils/art-upgrade";
 +import {
 +  clipping,
-+  colors58,
++  read,
++  key,
++  type Preset,
 +  scopes,
 +  targets,
 +  zero58,
@@ -4022,34 +4024,19 @@ index 0000000..03d2997
 +import { applyCurves } from "@/utils/scanner";
 +import { smartCanvas } from "@/utils/smart-quality";
 +
++import { Tools59 } from "./Tools59";
 +import "./color58.css";
 +
-+const key = "foil.colors.58";
-+type Preset = { name: string; paper: string; color: Color58 };
-+function read(): Preset[] {
-+  try {
-+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-+    return z
-+      .array(
-+        z.object({
-+          name: z.string().min(1).max(48),
-+          paper: z.string(),
-+          color: colors58,
-+        }),
-+      )
-+      .parse(value);
-+  } catch {
-+    return [];
-+  }
-+}
 +const modes = ["Sheet", "Side by side", "Split"] as const;
 +type Mode = (typeof modes)[number];
 +function Proof({
++  original,
 +  slot,
 +  color,
 +  mode,
 +  divider,
 +}: {
++  original: boolean;
 +  slot: CardSlot;
 +  color?: Color58;
 +  mode: Mode;
@@ -4061,6 +4048,7 @@ index 0000000..03d2997
 +  const front = slot.front!,
 +    foil = !!slot.isFoil,
 +    small = mode === "Sheet";
++  const source59 = useRef<HTMLCanvasElement | null>(null);
 +  const [base, set] = useState<HTMLCanvasElement | null>(),
 +    before = useRef<HTMLCanvasElement>(null),
 +    after = useRef<HTMLCanvasElement>(null);
@@ -4083,6 +4071,9 @@ index 0000000..03d2997
 +          Math.max(1, Math.round(b.height * ratio)),
 +        );
 +        g.drawImage(b, 0, 0, g.canvas.width, g.canvas.height);
++        const source = canvas(g.canvas.width, g.canvas.height);
++        source.drawImage(g.canvas, 0, 0);
++        source59.current = source.canvas;
 +        processCanvas(g, finishTone(foil, profiles, front));
 +        const stock = selectedPaper(foil, profiles);
 +        if (stock) smartCanvas(g, stock.profile.smart, stock.paper);
@@ -4111,10 +4102,13 @@ index 0000000..03d2997
 +        return g;
 +      }
 +      if (before.current) copy(before.current, base);
-+      const g = copy(after.current!, base),
++      const g = copy(
++          after.current!,
++          original ? (source59.current ?? base) : base,
++        ),
 +        pixels = () => g.getImageData(0, 0, base.width, base.height).data,
 +        raw = pixels();
-+      applyColor58(g, color);
++      if (!original) applyColor58(g, color);
 +      const { dark, light, total } = clipping(raw, pixels());
 +      const label = (n: number, name: string) =>
 +        n
@@ -4132,11 +4126,11 @@ index 0000000..03d2997
 +      );
 +    });
 +    return () => cancelAnimationFrame(frame);
-+  }, [base, color, mode]);
++  }, [base, color, mode, original]);
 +  if (!base)
 +    return <span>{base === null ? "Image unavailable" : "Loading…"}</span>;
 +  return (
-+    <div className="c58proof" data-mode={mode}>
++    <div className="c58proof" data-mode={mode} data-original={original}>
 +      {!small && (
 +        <figure>
 +          <canvas ref={before} />
@@ -4151,14 +4145,36 @@ index 0000000..03d2997
 +        }
 +      >
 +        <canvas ref={after} />
-+        {!small && <figcaption>After</figcaption>}
++        {!small && <figcaption>{original ? "Original" : "After"}</figcaption>}
 +      </figure>
 +      {mode === "Split" && <i style={{ left: divider + "%" }} />}
 +      {warning && <strong title="Newly clipped channels">⚠ {warning}</strong>}
 +    </div>
 +  );
 +}
-+export function ColorAdjustments({ close }: { close: () => void }) {
++export function ColorAdjustments({
++  close,
++  initial,
++}: {
++  close: () => void;
++  initial?: string;
++}) {
++  const [original, flip] = useState(false),
++    [working, disable] = useState(false);
++  useEffect(() => {
++    function key(e: KeyboardEvent) {
++      if (
++        e.code === "Backslash" &&
++        !e.repeat &&
++        !(e.target instanceof HTMLInputElement && e.target.type === "text")
++      ) {
++        e.preventDefault();
++        flip((v) => !v);
++      }
++    }
++    window.addEventListener("keydown", key);
++    return () => window.removeEventListener("keydown", key);
++  }, []);
 +  const dialog = useRef<HTMLDialogElement>(null);
 +  useEffect(() => {
 +    const d = dialog.current!;
@@ -4178,7 +4194,10 @@ index 0000000..03d2997
 +        sortedSlots
 +          .filter(
 +            (s) =>
-+              s.front && selection.selectedImageUuids.includes(s.front.uuid),
++              s.front &&
++              (initial
++                ? s.id === initial
++                : selection.selectedImageUuids.includes(s.front.uuid)),
 +          )
 +          .map((s) => s.id),
 +      ),
@@ -4208,8 +4227,28 @@ index 0000000..03d2997
 +    cards.find((s) => s?.front && s.id === focus) ??
 +    cards.find((s) => s?.front && ids.has(s.id)) ??
 +    cards.find((s) => s?.front);
-+  const [draft, edit] = useState<Color58 | undefined>(),
-+    current = draft ?? first?.color58 ?? zero58;
++  const [draft, write] = useState<Color58>(),
++    [multiple, setMany] = useState(new Map<string, Color58>());
++  const current: Color58 =
++    draft ?? multiple.get(first?.id ?? "") ?? first?.color58 ?? zero58;
++  function edit(v: Color58) {
++    flip(false);
++    setMany(new Map());
++    write(v);
++  }
++  function batch(v: Map<string, Color58>) {
++    flip(false);
++    write(undefined);
++    setMany(v);
++  }
++  function proof(s: CardSlot) {
++    return ids.has(s.id)
++      ? (draft ?? multiple.get(s.id) ?? s.color58)
++      : s.color58;
++  }
++  const changes = draft
++    ? ids.size
++    : affected.filter((s) => multiple.has(s.id)).length;
 +  const [presets, save] = useState(read),
 +    [name, rename] = useState(""),
 +    [message, say] = useState("");
@@ -4233,7 +4272,15 @@ index 0000000..03d2997
 +    choose("Selected cards");
 +  }
 +  function apply() {
-+    if (!draft || !ids.size || !setColor58) return;
++    if (!changes || !setColor58) return;
++    if (!draft) {
++      setColor58(
++        [...ids].filter((id) => multiple.has(id)),
++        multiple,
++      );
++      close();
++      return;
++    }
 +    setColor58(
 +      [...ids],
 +      Object.values(draft).some(Boolean) ? draft : undefined,
@@ -4253,6 +4300,13 @@ index 0000000..03d2997
 +          Fronts · {stock ?? "Base colors"} ·{" "}
 +          {sheet?.isFoil ? "Foil" : "Regular"}
 +        </span>
++        <button
++          title="Toggle uncorrected source and adjusted view (backslash)"
++          aria-pressed={original}
++          onClick={() => flip(!original)}
++        >
++          {original ? "Show adjustments" : "Show original"} · \
++        </button>
 +        <button onClick={close}>Cancel</button>
 +      </header>
 +      <div className="c58body">
@@ -4305,7 +4359,11 @@ index 0000000..03d2997
 +                  s?.front ? (
 +                    <button
 +                      key={s.id}
-+                      title={describe(s).name}
++                      title={
++                        describe(s).name +
++                        " · " +
++                        (proof(s)?.auto ?? (proof(s) ? "Modified" : "Original"))
++                      }
 +                      aria-label={describe(s).name}
 +                      aria-pressed={ids.has(s.id)}
 +                      onClick={() => {
@@ -4317,7 +4375,8 @@ index 0000000..03d2997
 +                        slot={s}
 +                        mode={mode}
 +                        divider={divider}
-+                        color={ids.has(s.id) && draft ? draft : s.color58}
++                        original={original}
++                        color={proof(s)}
 +                      />
 +                      {ids.has(s.id) && <em>✓</em>}
 +                    </button>
@@ -4334,7 +4393,8 @@ index 0000000..03d2997
 +                    slot={first}
 +                    mode={mode}
 +                    divider={divider}
-+                    color={ids.has(first.id) && draft ? draft : first.color58}
++                    original={original}
++                    color={proof(first)}
 +                  />
 +                  {mode === "Split" && (
 +                    <input
@@ -4392,7 +4452,36 @@ index 0000000..03d2997
 +          <p>
 +            {ids.size} fronts · {selected.size} selected
 +          </p>
-+          {(Object.keys(current) as (keyof Color58)[]).map((k) => (
++          <Tools59
++            cards={affected.map((s) => ({ ...s, color58: proof(s) }))}
++            first={first}
++            current={current}
++            edit={edit}
++            patch={(v) => {
++              if (multiple.size)
++                batch(
++                  new Map([...multiple].map(([id, c]) => [id, { ...c, ...v }])),
++                );
++              else edit({ ...current, ...v });
++            }}
++            batch={batch}
++            disable={disable}
++            paper={paper}
++            entire={() => choose("Entire deck")}
++            savePreset={(n, c) =>
++              store(
++                [...presets, { name: n + " " + Date.now(), paper, color: c }],
++                "Sample saved.",
++              )
++            }
++          />
++          <p>
++            {current.auto ?? (first && proof(first) ? "Modified" : "Original")}{" "}
++            · {current.frame ?? "Default frame"} ·{" "}
++            {current.region ?? "Entire card"}{" "}
++            {current.border && " · Matched edge"}
++          </p>
++          {(Object.keys(zero58) as (keyof typeof zero58)[]).map((k) => (
 +            <label className="c58range" key={k}>
 +              {k}
 +              <input
@@ -4400,7 +4489,17 @@ index 0000000..03d2997
 +                min="-50"
 +                max="50"
 +                value={current[k]}
-+                onChange={(e) => edit({ ...current, [k]: +e.target.value })}
++                title={"Adjust " + k + " for the selected scope"}
++                onChange={(e) => {
++                  const n = +e.target.value;
++                  if (multiple.size)
++                    batch(
++                      new Map(
++                        [...multiple].map(([id, c]) => [id, { ...c, [k]: n }]),
++                      ),
++                    );
++                  else edit({ ...current, [k]: n });
++                }}
 +              />
 +              <output>{current[k]}</output>
 +            </label>
@@ -4480,8 +4579,8 @@ index 0000000..03d2997
 +      </div>
 +      <footer>
 +        <span>Save your project after applying to keep these edits.</span>
-+        <button disabled={!draft || !ids.size || !setColor58} onClick={apply}>
-+          Apply to {ids.size} {ids.size === 1 ? "card" : "cards"}
++        <button disabled={!changes || working || !setColor58} onClick={apply}>
++          Apply to {changes} {changes === 1 ? "card" : "cards"}
 +        </button>
 +      </footer>
 +    </dialog>
@@ -4756,7 +4855,7 @@ index 0000000..c58d9b4
 +}
 diff --git a/src/components/Controls54.tsx b/src/components/Controls54.tsx
 new file mode 100644
-index 0000000..9584e70
+index 0000000..b4f003b
 --- /dev/null
 +++ b/src/components/Controls54.tsx
 @@ -0,0 +1,355 @@
@@ -5035,7 +5134,7 @@ index 0000000..9584e70
 +      if (templates !== undefined && !Array.isArray(templates))
 +        issues.push("Unexpected template format");
 +      const check55 = {
-+        version: "5.8",
++        version: "5.9",
 +        checked: Date.now(),
 +        decks: i,
 +        custom: custom.length,
@@ -5049,7 +5148,7 @@ index 0000000..9584e70
 +      save("upgrade55", { ...check55, findings: issues.length });
 +      say(
 +        i +
-+          " decks checked. 5.8 reads the 5.7 project format. " +
++          " decks checked. 5.9 reads the 5.8 project format. " +
 +          custom.length +
 +          " personal versions · " +
 +          check55.templates +
@@ -16228,19 +16327,22 @@ index 0000000..4c27572
 +}
 diff --git a/src/components/Header/ScanCompare.tsx b/src/components/Header/ScanCompare.tsx
 new file mode 100644
-index 0000000..675e4e9
+index 0000000..d821306
 --- /dev/null
 +++ b/src/components/Header/ScanCompare.tsx
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,368 @@
 +import { Button, HStack, Text, Stack } from "@chakra-ui/react";
 +import { useQueryClient } from "@tanstack/react-query";
-+import { useState, useContext, useEffect, useRef } from "react";
++import { useMemo, useState, useContext, useEffect, useRef } from "react";
 +
 +import { ImagesContext } from "@/context/ImagesContext";
 +import { useSettingsStore } from "@/store/settingsStore";
 +import { loadFace } from "@/utils/art-upgrade";
 +import { sample } from "@/utils/calibration";
 +import { getImageName } from "@/utils/change-print-queue";
++import { generate } from "@/utils/desk";
++import { downloadBlob } from "@/utils/download-blob";
++import { neutral, processCanvas } from "@/utils/print-profile";
 +import type { Profile } from "@/utils/print-profile";
 +import { align } from "@/utils/production";
 +import { acquire, compare, edges, revise } from "@/utils/scanner";
@@ -16302,9 +16404,11 @@ index 0000000..675e4e9
 +}
 +type Tile = ReturnType<typeof tile>;
 +export function ScanCompare({
++  paper,
 +  p,
 +  change,
 +}: {
++  paper?: string;
 +  p: Profile;
 +  change: (patch: Partial<Profile>) => void;
 +}) {
@@ -16372,6 +16476,63 @@ index 0000000..675e4e9
 +    proxy && (real ?? digital)
 +      ? align((real ?? digital)!.pixels, proxy.pixels)
 +      : undefined;
++  const proposal = useMemo(() => {
++    if (!diff || !proxy || diff.error > 55) return;
++    const limit = (n: number) => Math.round(Math.max(-8, Math.min(8, n)));
++    const deltas = {
++      ...neutral,
++      brightness: limit(-diff.light / 5),
++      contrast: limit(-diff.contrast * 0.6),
++      saturation: limit(-diff.sat * 0.4),
++      shadows: limit(-diff.dark * 0.2),
++      warmth: limit((diff.rgb[2] - diff.rgb[0]) / 3),
++    };
++    const tone = { ...p.tone };
++    for (const k of Object.keys(deltas) as (keyof typeof neutral)[])
++      tone[k] = Math.max(-50, Math.min(50, tone[k] + deltas[k]));
++    const c = document.createElement("canvas");
++    c.width = 189;
++    c.height = 264;
++    const g = c.getContext("2d")!;
++    g.putImageData(
++      new ImageData(new Uint8ClampedArray(proxy.pixels), 189, 264),
++      0,
++      0,
++    );
++    processCanvas(g, deltas);
++    return { tone, url: c.toDataURL(), deltas };
++  }, [diff, proxy, p]);
++  async function proof59() {
++    const slot = sortedSlots.find((s) => s.id === choice);
++    if (!slot?.front || !paper) return;
++    wait(true);
++    try {
++      const [job] = await generate(
++        client,
++        {
++          title: "Scanner proof",
++          cards: [{ ...slot, color58: undefined }],
++          printer: "",
++          paper,
++          parts: [],
++          rows: [],
++          notes: "",
++          compact: true,
++          sides: "Fronts only",
++        },
++        () => Promise.resolve(),
++        say,
++        undefined,
++        { ...p, restoration: "Original" },
++      );
++      await downloadBlob(job.file, "scanner-proof.pdf");
++      say("Print at actual size on " + paper + ". Scan the cut card upright.");
++    } catch (e) {
++      say(String(e));
++    } finally {
++      wait(false);
++    }
++  }
 +  return (
 +    <Stack gap="3">
 +      <Text fontWeight="bold">Compare a printed proxy</Text>
@@ -16396,6 +16557,15 @@ index 0000000..675e4e9
 +            ),
 +        )}
 +      </select>
++      {paper && (
++        <Button disabled={busy || !card} onClick={() => void proof59()}>
++          1 · Export single-card proof for {paper}
++        </Button>
++      )}
++      <Text>
++        2 · Print at 100% without extra driver corrections. Scan one trimmed
++        card upright. Use the same scanner settings for repeat tests.
++      </Text>
 +      {["Printed proxy", "Authentic card"].map((name, i) => {
 +        const update = i ? reference : print;
 +        return (
@@ -16486,30 +16656,29 @@ index 0000000..675e4e9
 +            scanner lighting, artwork and crop. Review the images before
 +            applying.
 +          </Text>
++          {proposal && (
++            <HStack>
++              <img
++                width={162}
++                alt="Estimated corrected scan"
++                src={proposal.url}
++              />
++              <Text>
++                3 · Estimated result. Brightness {proposal.deltas.brightness},
++                contrast {proposal.deltas.contrast}, saturation{" "}
++                {proposal.deltas.saturation}, shadows {proposal.deltas.shadows},
++                warmth {proposal.deltas.warmth}. Apply and save the paper
++                profile, then verify a fresh proof.
++              </Text>
++            </HStack>
++          )}
 +          {diff.error > 55 ? (
 +            <Text>Large mismatch. Check artwork and crop before tuning.</Text>
 +          ) : (
 +            <Button
 +              disabled={busy}
 +              onClick={() => {
-+                const nudge = (v: number, d: number) =>
-+                  Math.max(
-+                    -50,
-+                    Math.min(50, v + Math.round(Math.max(-8, Math.min(8, d)))),
-+                  );
-+                const t = p.tone;
-+                change(
-+                  revise(p, {
-+                    tone: {
-+                      ...t,
-+                      brightness: nudge(t.brightness, -diff.light / 5),
-+                      contrast: nudge(t.contrast, -diff.contrast * 0.6),
-+                      saturation: nudge(t.saturation, -diff.sat * 0.4),
-+                      blackPoint: nudge(t.blackPoint, diff.dark * 0.2),
-+                      warmth: nudge(t.warmth, (diff.rgb[2] - diff.rgb[0]) / 3),
-+                    },
-+                  }),
-+                );
++                if (proposal) change(revise(p, { tone: proposal.tone }));
 +                print(undefined);
 +                say(
 +                  "Paper adjustment drafted. Save and apply, then check another proof.",
@@ -17968,7 +18137,7 @@ index 0000000..4e37369
 +  );
 +}
 diff --git a/src/components/Header/UpdateButton.tsx b/src/components/Header/UpdateButton.tsx
-index 5484f0b..f0e1255 100644
+index 5484f0b..7595172 100644
 --- a/src/components/Header/UpdateButton.tsx
 +++ b/src/components/Header/UpdateButton.tsx
 @@ -1,11 +1,13 @@
@@ -18011,7 +18180,7 @@ index 5484f0b..f0e1255 100644
 +          ? "Restart to update"
 +          : state?.Phase === "downloading"
 +            ? "Downloading…"
-+            : "Foil 5.8 · Updates"}
++            : "Foil 5.9 · Updates"}
 +      </Button>
 +    );
 +  }
@@ -18367,7 +18536,7 @@ index 0000000..39732a9
 +}
 diff --git a/src/components/Hub53.tsx b/src/components/Hub53.tsx
 new file mode 100644
-index 0000000..3f86ae3
+index 0000000..7c6d94d
 --- /dev/null
 +++ b/src/components/Hub53.tsx
 @@ -0,0 +1,468 @@
@@ -18727,7 +18896,7 @@ index 0000000..3f86ae3
 +                new Blob([
 +                  JSON.stringify(
 +                    {
-+                      version: "5.8",
++                      version: "5.9",
 +                      runtime: pref("diagnostics54", {}),
 +                      upgrade: pref("upgrade55", {}),
 +                      mode,
@@ -22550,10 +22719,10 @@ index 0000000..c880afb
 +}
 diff --git a/src/components/Organizer.tsx b/src/components/Organizer.tsx
 new file mode 100644
-index 0000000..6de7bad
+index 0000000..1dcdcdc
 --- /dev/null
 +++ b/src/components/Organizer.tsx
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,455 @@
 +import { hashKey, useQueryClient } from "@tanstack/react-query";
 +import { useState, useContext, useRef, useEffect } from "react";
 +import { LuGripVertical, LuEllipsis, LuLock } from "react-icons/lu";
@@ -22787,6 +22956,13 @@ index 0000000..6de7bad
 +        >
 +          Upload custom art
 +        </button>
++        <button
++          onClick={() =>
++            window.dispatchEvent(new CustomEvent("color59", { detail: v.id }))
++          }
++        >
++          Color Adjustments
++        </button>
 +        <button onClick={() => lockArt?.([v.id], !v.artLocked)}>
 +          {v.artLocked ? "Unlock" : "Lock"} artwork
 +        </button>
@@ -22940,6 +23116,9 @@ index 0000000..6de7bad
 +                <LuGripVertical />
 +                <b>{name}</b>
 +                {v.artLocked && <LuLock />}
++                <small>
++                  {v.color58?.auto ?? (v.color58 ? "Modified" : "Original")}
++                </small>
 +                <button
 +                  aria-label={"Options for " + name}
 +                  onClick={(e) => {
@@ -27606,7 +27785,7 @@ index 0000000..ff20708
 +  );
 +}
 diff --git a/src/components/Preview/Card/CardContextMenu.tsx b/src/components/Preview/Card/CardContextMenu.tsx
-index 96472cc..26b035b 100644
+index 96472cc..95391fd 100644
 --- a/src/components/Preview/Card/CardContextMenu.tsx
 +++ b/src/components/Preview/Card/CardContextMenu.tsx
 @@ -32,7 +32,7 @@ import {
@@ -27618,13 +27797,23 @@ index 96472cc..26b035b 100644
  import { useHasCoarsePointer } from "@/hooks/useHasCoarsePointer";
  import { usePreviewData } from "@/hooks/usePreviewData";
  import { useUpscaleImage } from "@/hooks/useUpscaleImage";
-@@ -396,7 +396,33 @@ export const CardContextMenu = ({
+@@ -396,7 +396,43 @@ export const CardContextMenu = ({
                <MenuItemText>Revert to original</MenuItemText>
              </MenuItem>
            ) : null}
 -          {slotId && getCanChangePrint(image, face, IS_DESKTOP) ? (
 +          {slotId && FOIL_DESKTOP && (
 +            <>
++              <MenuItem
++                value="color59"
++                onSelect={() =>
++                  window.dispatchEvent(
++                    new CustomEvent("color59", { detail: slotId }),
++                  )
++                }
++              >
++                <MenuItemText>Color Adjustments</MenuItemText>
++              </MenuItem>
 +              <MenuItem
 +                value="design57"
 +                onSelect={() =>
@@ -29014,10 +29203,10 @@ index 0000000..72c4e38
 +}
 diff --git a/src/components/Production.tsx b/src/components/Production.tsx
 new file mode 100644
-index 0000000..7b93f33
+index 0000000..f8175ef
 --- /dev/null
 +++ b/src/components/Production.tsx
-@@ -0,0 +1,909 @@
+@@ -0,0 +1,915 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { useContext, useState, useEffect } from "react";
 +
@@ -29790,9 +29979,15 @@ index 0000000..7b93f33
 +            {previews}
 +            <details>
 +              <summary>
-+                Scanner correction · modifies base tone for both finishes
++                Physical print comparison and correction · both finishes
 +              </summary>
-+              <ScanCompare key={paper} p={draft} change={change} />
++              <ScanCompare
++                key={paper}
++                p={draft}
++                change={change}
++                paper={paper}
++              />{" "}
++              <button onClick={save}>Save correction to paper profile</button>
 +            </details>
 +          </>
 +        )}
@@ -31730,6 +31925,469 @@ index 0000000..e4cfd8c
 +    </DialogRoot>
 +  );
 +}
+diff --git a/src/components/Run59.tsx b/src/components/Run59.tsx
+new file mode 100644
+index 0000000..31db9ce
+--- /dev/null
++++ b/src/components/Run59.tsx
+@@ -0,0 +1,457 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { get, set, update } from "idb-keyval";
++import { useContext, useEffect, useRef, useState } from "react";
++
++import { ImagesContext } from "@/context/ImagesContext";
++import { cardSizeName } from "@/context/SettingsContext";
++import { faceKey } from "@/utils/bench";
++import { read } from "@/utils/color58";
++import { generate, source, pref, save } from "@/utils/desk";
++import { downloadBlob } from "@/utils/download-blob";
++import { driver } from "@/utils/driver";
++import { compute } from "@/utils/engine53";
++import { saveJob, type SavedJob } from "@/utils/jobs";
++import { useMaterials, priced } from "@/utils/materials";
++import { rates } from "@/utils/preflight";
++import { describe } from "@/utils/print-history";
++import { useProfiles } from "@/utils/print-profile";
++import { paper57 } from "@/utils/queue57";
++import { quickStock, stocks, printerFor } from "@/utils/quick-print";
++import { sheetsOfNine } from "@/utils/separate-sheets";
++
++import { sendSaved } from "./Jobs.shared";
++import { SheetProof } from "./SheetProof";
++
++type Run = { key: string; jobs: SavedJob[]; warnings: string[] };
++const labels = [
++  "Print Entire Deck",
++  "Print Regular Only",
++  "Print Foils Only",
++  "Print Test Sheet",
++];
++const defaults = () => ({
++  papers: [paper57(), paper57(true)].map(
++    (p) => stocks.find((v) => v === p) ?? stocks[0],
++  ),
++  colors: ["", ""],
++  group: true,
++  printer: "",
++});
++export function Run59() {
++  const { sortedSlots, activeProjectName } = useContext(ImagesContext),
++    client = useQueryClient(),
++    cards = sortedSlots.filter((s) => s.front),
++    profiles = useProfiles();
++  const title = activeProjectName || "Current deck",
++    id = "production59:" + title;
++  const [config, change] = useState(() => pref("run59", defaults())),
++    [devices, list] = useState<string[]>([]),
++    [busy, wait] = useState(false),
++    [note, say] = useState(""),
++    [index, focus] = useState(0),
++    [page, turn] = useState(1),
++    [run, show] = useState<Run>(),
++    [sent, mark] = useState<string[]>([]),
++    [testFoil, test] = useState(!cards.some((s) => !s.isFoil));
++  const ctrl = useRef<AbortController | null>(null),
++    lock = useRef(false);
++  const { papers, colors, group } = config,
++    printer =
++      config.printer === "pdf"
++        ? ""
++        : printerFor(devices, config.printer || profiles.printer),
++    presets = read();
++  const choices = papers.map((p, i) =>
++    presets.find((v) => v.paper === p && v.name === colors[i]),
++  );
++  const batches = [false, true].map((f, i) =>
++    cards
++      .filter((s) => !!s.isFoil === f)
++      .map((s) => ({
++        ...s,
++        borderGroup: group ? s.borderGroup : undefined,
++        color58: choices[i]?.color ?? s.color58,
++      })),
++  );
++  const counts = batches.map((b) => sheetsOfNine(b).length);
++  const prices = priced(rates, useMaterials(), papers[0], papers[1]);
++  const cost =
++    counts[0] * (prices.regular + prices.ink) +
++    counts[1] * (prices.foil + prices.laminate + prices.ink);
++  const key = JSON.stringify([
++    title,
++    printer,
++    config,
++    batches.map((b) =>
++      b.map((s) => [faceKey(s.front!), s.color58, s.borderGroup, s.artLocked]),
++    ),
++    papers.map((p) => quickStock(p, printer).profile),
++  ]);
++  const ready = run?.key === key ? run : undefined,
++    job = ready?.jobs[index];
++  useEffect(() => {
++    const c = new AbortController();
++    void driver("", false, c.signal)
++      .then((d) => list(d.Names))
++      .catch(() => say("Printer unavailable. You can still export a PDF."));
++    return () => {
++      c.abort();
++      ctrl.current?.abort();
++    };
++  }, []);
++  useEffect(() => {
++    let stale = false;
++    void get<Run>(id)
++      .then(async (r) => {
++        if (r?.key !== key) return;
++        const done = await Promise.all(
++          r.jobs.map((j) => get<boolean>("send59:" + j.id)),
++        );
++        if (!stale) {
++          show(r);
++          focus(0);
++          turn(1);
++          mark(r.jobs.filter((_, i) => done[i]).map((j) => j.id));
++          say(
++            "Recovered prepared sheets. Check Print Jobs for any passes already submitted.",
++          );
++        }
++      })
++      .catch(() => say("Recovery unavailable. Prepare a new preview."));
++    return () => {
++      stale = true;
++    };
++  }, [id, key]);
++  function settings(p: Partial<typeof config>) {
++    const next = { ...config, ...p };
++    change(next);
++    save("run59", next);
++    show(undefined);
++    say("");
++  }
++  async function act(action: number) {
++    if (lock.current) return;
++    lock.current = true;
++    wait(true);
++    const c = new AbortController();
++    ctrl.current = c;
++    try {
++      if (action >= 0 && !printer) throw Error("Select a connected ET-8550.");
++      if (!cards.length) throw Error("Open a deck first.");
++      const proof = action === 3,
++        which = proof ? Number(testFoil) : action - 1;
++      let result = proof ? undefined : ready;
++      const existing = result?.jobs ?? [];
++      if (
++        !proof &&
++        batches.some(
++          (b, i) =>
++            b.length &&
++            (which < 0 || which === i) &&
++            !existing.some((j) => Number(j.foil) === i),
++        )
++      )
++        result = undefined;
++      if (!result) {
++        const jobs: SavedJob[] = [...existing],
++          warnings: string[] = [...(ready && !proof ? ready.warnings : [])],
++          checked = new Set<string>();
++        for (const [i, all] of batches.entries()) {
++          if (
++            !all.length ||
++            (which >= 0 && i !== which) ||
++            jobs.some((j) => Number(j.foil) === i)
++          )
++            continue;
++          const batch = proof ? sheetsOfNine(all)[0] : all;
++          const paper = papers[i],
++            profile = quickStock(paper, printer).profile;
++          if (colors[i] && !choices[i])
++            throw Error("Choose a valid color preset for " + paper);
++          if (
++            cardSizeName(+profile.page.cardWidth, +profile.page.cardHeight) !==
++            "standard"
++          )
++            throw Error("Use a standard 63 × 88 mm profile for this run.");
++          for (const [n, s] of batch.entries()) {
++            c.signal.throwIfAborted();
++            const k = faceKey(s.front!);
++            if (checked.has(k)) continue;
++            say("Checking " + paper + " · " + (n + 1) + " / " + batch.length);
++            const blob = await source(client, s.front!);
++            c.signal.throwIfAborted();
++            const d = await compute<{ issues: string[]; ppi: number }>(
++              { face: blob },
++              c.signal,
++            );
++            if (d.ppi < 300) d.issues.push(d.ppi + " PPI");
++            if (d.issues.length)
++              warnings.push(describe(s).name + " · " + d.issues.join(", "));
++            checked.add(k);
++          }
++          jobs.push(
++            ...(await generate(
++              client,
++              {
++                title: proof ? title + " test" : title,
++                project: proof ? undefined : (activeProjectName ?? undefined),
++                cards: batch,
++                printer,
++                paper,
++                rows: [],
++                notes: "",
++                parts: [],
++                sides: "Fronts only",
++                compact: true,
++              },
++              () => {
++                c.signal.throwIfAborted();
++                return Promise.resolve();
++              },
++              say,
++              undefined,
++              profile,
++            )),
++          );
++          if (!proof) {
++            c.signal.throwIfAborted();
++            await set(id, { key, jobs, warnings });
++          }
++        }
++        if (!jobs.length) throw Error("No matching cards.");
++        result = { key, jobs, warnings };
++        c.signal.throwIfAborted();
++        if (!proof) {
++          show(result);
++          focus(0);
++          turn(1);
++          mark((old) => old.filter((n) => jobs.some((j) => j.id === n)));
++        }
++      }
++      if (action < 0) {
++        say("Preview ready. Review each paper pass at actual size.");
++        return;
++      }
++      const jobs = result.jobs.filter(
++        (j) => which < 0 || Number(j.foil) === which,
++      );
++      if (!jobs.length) throw Error("No matching cards.");
++      if (jobs.every((j) => sent.includes(j.id)))
++        throw Error("Already submitted. Check Print Jobs to reprint.");
++      if (
++        result.warnings.length &&
++        !confirm(
++          result.warnings.slice(0, 8).join("\n") +
++            "\n" +
++            result.warnings.length +
++            " quality warnings. Continue?",
++        )
++      )
++        return;
++      for (const j of jobs) {
++        c.signal.throwIfAborted();
++        if (sent.includes(j.id)) {
++          say("Already submitted. Review Print Jobs before reprinting.");
++          continue;
++        }
++        if (
++          !confirm(
++            "Load " +
++              j.paper +
++              " · " +
++              (j.foil ? "Foil" : "Regular") +
++              " · " +
++              j.sheets.length +
++              " sheets on " +
++              printer +
++              " at 100%. Send now?",
++          )
++        ) {
++          say("Stopped before sending this pass.");
++          return;
++        }
++        c.signal.throwIfAborted();
++        await update<boolean>("send59:" + j.id, (v) => {
++          if (v)
++            throw Error(
++              "Pass already submitted or interrupted. Check Print Jobs.",
++            );
++          return true;
++        });
++        mark((old) => [...old, j.id]);
++        await saveJob(j);
++        await sendSaved(j, j.wanted, say, c);
++      }
++      say("Check the printer and confirm completed sheets in Print Jobs.");
++    } catch (e) {
++      say(
++        c.signal.aborted
++          ? "Stopped. Check Print Jobs before retrying."
++          : String(e),
++      );
++    } finally {
++      wait(false);
++      lock.current = false;
++    }
++  }
++  return (
++    <section className="ws-page lab">
++      <h2>Print Entire Deck</h2>
++      <p>
++        {title} · {cards.length} fronts · {counts[0] + counts[1]} sheets ·
++        estimated ${cost.toFixed(2)} · 63 × 88 mm at 100%
++      </p>
++      <fieldset disabled={busy}>
++        <label>
++          Printer
++          <select
++            value={printer}
++            onChange={(e) => settings({ printer: e.target.value || "pdf" })}
++          >
++            <option value="">PDF only</option>
++            {devices
++              .filter((n) => /ET[ -]?8550/i.test(n))
++              .map((n) => (
++                <option key={n}>{n}</option>
++              ))}
++          </select>
++        </label>
++        <label>
++          <input
++            type="checkbox"
++            checked={group}
++            onChange={(e) => settings({ group: e.target.checked })}
++          />{" "}
++          Respect border groups
++        </label>
++        {batches.map((b, i) => {
++          const p = papers[i],
++            profile = quickStock(p, printer).profile;
++          return (
++            <div key={i}>
++              <b>
++                {i ? "Foil" : "Regular"} · {b.length} cards · {counts[i]} sheets
++              </b>
++              <select
++                aria-label={(i ? "Foil" : "Regular") + " paper"}
++                value={p}
++                onChange={(e) =>
++                  settings({
++                    papers: papers.map((v, k) =>
++                      i === k ? stocks[e.target.selectedIndex] : v,
++                    ),
++                    colors: colors.map((v, k) => (k === i ? "" : v)),
++                  })
++                }
++              >
++                {stocks.map((n) => (
++                  <option key={n}>{n}</option>
++                ))}
++              </select>
++              <select
++                aria-label={(i ? "Foil" : "Regular") + " color"}
++                value={colors[i]}
++                onChange={(e) =>
++                  settings({
++                    colors: colors.map((v, k) =>
++                      k === i ? e.target.value : v,
++                    ),
++                  })
++                }
++              >
++                <option value="">Keep card adjustments</option>
++                {presets
++                  .filter((v) => v.paper === p)
++                  .map((v) => (
++                    <option key={v.name}>{v.name}</option>
++                  ))}
++              </select>
++              <small>
++                {profile.media} · {profile.feed} · {profile.quality} ·{" "}
++                {profile.colorMode}
++              </small>
++            </div>
++          );
++        })}
++        <p>
++          Presets replace card edits for this run only. Changes to paper or
++          artwork require a new preview. Test sheets use the first matching
++          page.
++        </p>
++        <button disabled={!cards.length} onClick={() => void act(-1)}>
++          Preview and check quality
++        </button>
++        {labels.map((label, i) => (
++          <button
++            key={label}
++            className={i === 0 ? "primary" : ""}
++            disabled={
++              !printer ||
++              !cards.length ||
++              (i === 1 && !counts[0]) ||
++              (i === 2 && !counts[1])
++            }
++            onClick={() => void act(i)}
++          >
++            {label}
++          </button>
++        ))}
++        <label>
++          <input
++            type="checkbox"
++            checked={testFoil}
++            onChange={(e) => test(e.target.checked)}
++          />{" "}
++          Test foil stock
++        </label>
++      </fieldset>
++      {busy && <button onClick={() => ctrl.current?.abort()}>Cancel</button>}
++      <p role="status">{note}</p>
++      {ready && job && (
++        <>
++          <details>
++            <summary>{ready.warnings.length} quality warnings</summary>
++            {ready.warnings.map((w, i) => (
++              <p key={i}>{w}</p>
++            ))}
++          </details>
++          {ready.jobs.map((j, i) => (
++            <button
++              key={j.id}
++              aria-pressed={index === i}
++              onClick={() => {
++                focus(i);
++                turn(1);
++              }}
++            >
++              {j.paper} · {j.sheets.length} pages{" "}
++              {sent.includes(j.id) && "· Check Print Jobs"}
++            </button>
++          ))}
++          <button
++            onClick={() =>
++              void downloadBlob(
++                job.file,
++                "deck-" + (job.foil ? "foil" : "regular") + ".pdf",
++              )
++            }
++          >
++            Export pass PDF
++          </button>
++          <SheetProof
++            proof={{
++              file: job.file,
++              name: job.title,
++              size: job.size,
++              count: job.sheets.length,
++              test: false,
++            }}
++            page={page}
++            turn={turn}
++            disabled={busy}
++          />
++        </>
++      )}
++    </section>
++  );
++}
 diff --git a/src/components/Runs.tsx b/src/components/Runs.tsx
 new file mode 100644
 index 0000000..e7ae34f
@@ -32954,10 +33612,10 @@ index 0000000..4583e27
 +}
 diff --git a/src/components/Sheets57.tsx b/src/components/Sheets57.tsx
 new file mode 100644
-index 0000000..3be458b
+index 0000000..a1be1d1
 --- /dev/null
 +++ b/src/components/Sheets57.tsx
-@@ -0,0 +1,847 @@
+@@ -0,0 +1,994 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { get, set } from "idb-keyval";
 +import { nanoid } from "nanoid";
@@ -32967,12 +33625,16 @@ index 0000000..3be458b
 +  ImagesContext,
 +  type SlotInputData as Slot,
 +} from "@/context/ImagesContext";
++import { scan, makeSlots } from "@/utils/accessories";
 +import { faceKey } from "@/utils/bench";
 +import { generate, pref, save, source } from "@/utils/desk";
 +import { downloadBlob } from "@/utils/download-blob";
 +import { upload, type Custom } from "@/utils/edition";
 +import { compute } from "@/utils/engine53";
 +import { saveJob, type SavedJob } from "@/utils/jobs";
++import { backupName } from "@/utils/library";
++import { priced, useMaterials } from "@/utils/materials";
++import { rates } from "@/utils/preflight";
 +import { describe } from "@/utils/print-history";
 +import { paperNames, useProfiles } from "@/utils/print-profile";
 +import { queue57, paper57, runProfile57 } from "@/utils/queue57";
@@ -33069,11 +33731,40 @@ index 0000000..3be458b
 +    pending = queue
 +      .filter((t) => !t.done)
 +      .map((t) => item(t.slot, t.index, t.deck, t.id, t.paper, t.id));
-+  const rows = sourceMode === "Reprints" ? pending : active,
-+    map = new Map([...active, ...pending].map((v) => [v.id, v]));
++  const [selectedDecks, include] = useState<string[]>([]),
++    [tokens, extras] = useState<Record<string, Slot[]>>({}),
++    [reprints, addReprints] = useState(false);
++  const multi = sourceMode === "Multi-deck Print Builder";
++  const decks = Object.keys(ctx.projects).filter(
++    (n) => !backupName(n) && n !== ctx.activeProjectName,
++  );
++  const extraRows = selectedDecks.flatMap((n) =>
++    (ctx.projects[n]?.slots ?? []).flatMap((s, i) =>
++      s.front
++        ? [item(s, i, n, JSON.stringify([n, i]), s.isFoil ? foil : regular)]
++        : [],
++    ),
++  );
++  const added = Object.entries(tokens).flatMap(([n, list]) =>
++    list.map((s, i) =>
++      item(s, i, n, JSON.stringify(["token", n, i]), s.isFoil ? foil : regular),
++    ),
++  );
++  const rows = multi
++      ? [...active, ...extraRows, ...added, ...(reprints ? pending : [])]
++      : sourceMode === "Reprints"
++        ? pending
++        : active,
++    map = new Map([...rows, ...active, ...pending].map((v) => [v.id, v]));
 +  const stamp = JSON.stringify([
 +    sourceMode,
-+    rows.map((v) => [v.id, stock57(v), describe(v.slot).art]),
++    rows.map((v) => [
++      v.id,
++      stock57(v),
++      describe(v.slot).art,
++      v.slot.color58,
++      v.slot.borderGroup,
++    ]),
 +    pending.map((v) => v.id),
 +  ]);
 +  const pages = custom?.stamp === stamp ? custom.pages : plan57(rows, 7),
@@ -33081,6 +33772,26 @@ index 0000000..3be458b
 +    current = map.get(focus) ?? rows[0];
 +  const page = Math.min(at, Math.max(0, pages.length - 1)),
 +    display = proposal ?? pages;
++  const prices = priced(rates, useMaterials(), regular, foil);
++  const separate = multi
++    ? [...new Set(rows.map((r) => r.deck))].flatMap((n) =>
++        plan57(
++          rows.filter((v) => v.deck === n),
++          7,
++        ),
++      )
++    : [];
++  const cost = (list: Sheet57[]) =>
++    list.reduce((n, p) => {
++      const f = map.get(p.cells.find(Boolean) ?? "");
++      return (
++        n +
++        (f
++          ? (f.slot.isFoil ? prices.foil + prices.laminate : prices.regular) +
++            prices.ink
++          : 0)
++      );
++    }, 0);
 +  const next = (v: Sheet57[]) => {
 +    layout({ stamp, pages: v });
 +    pick([]);
@@ -33348,8 +34059,102 @@ index 0000000..3be458b
 +          >
 +            <option>Deck</option>
 +            <option>Reprints</option>
++            <option>Multi-deck Print Builder</option>
 +          </select>
-+          {sourceMode === "Deck" &&
++          {multi && (
++            <div>
++              <b>Multi-deck Print Builder</b>
++              <p>
++                The open workspace is included. Choose additional saved decks.
++                Original border groups are honored until you accept another
++                layout.
++              </p>
++              {decks.map((n) => (
++                <label key={n}>
++                  <input
++                    type="checkbox"
++                    checked={selectedDecks.includes(n)}
++                    onChange={(e) => {
++                      include(
++                        e.target.checked
++                          ? [...selectedDecks, n]
++                          : selectedDecks.filter((d) => d !== n),
++                      );
++                      extras({});
++                      turn(0);
++                      compare(undefined);
++                      pick([]);
++                    }}
++                  />
++                  {n} · {ctx.projects[n].slots.length}
++                </label>
++              ))}
++              <label>
++                <input
++                  type="checkbox"
++                  checked={reprints}
++                  onChange={(e) => {
++                    addReprints(e.target.checked);
++                    compare(undefined);
++                    pick([]);
++                  }}
++                />
++                Include {pending.length} queued replacements
++              </label>
++              <button
++                onClick={() =>
++                  run(async (signal) => {
++                    const out: Record<string, Slot[]> = {};
++                    for (const n of new Set(
++                      [...active, ...extraRows].map((v) => v.deck),
++                    )) {
++                      say("Finding tokens for " + n);
++                      const result = await scan(
++                        [...active, ...extraRows]
++                          .filter((v) => v.deck === n)
++                          .map((v) => v.slot),
++                        signal,
++                      );
++                      const found = result.rows.filter(
++                        (r) => r.kind === "Token" && r.front && r.qty,
++                      );
++                      if (found.length) out[n] = makeSlots(found);
++                    }
++                    signal.throwIfAborted();
++                    extras(out);
++                    compare(undefined);
++                    say(
++                      "Review suggested token quantities in the assembly map.",
++                    );
++                  })
++                }
++              >
++                Include suggested tokens
++              </button>
++              <button
++                onClick={() => {
++                  extras({});
++                  compare(undefined);
++                }}
++              >
++                Clear {added.length} tokens
++              </button>
++              <p>
++                {rows.length} fronts · {separate.length} separate →{" "}
++                {(proposal ?? pages).length} packed ·{" "}
++                {separate.length - (proposal ?? pages).length} sheets saved ·
++                estimated front savings $
++                {(cost(separate) - cost(proposal ?? pages)).toFixed(2)}{" "}
++                including $
++                {(
++                  (separate.length - (proposal ?? pages).length) *
++                  prices.ink
++                ).toFixed(2)}{" "}
++                ink
++              </p>
++            </div>
++          )}
++          {sourceMode !== "Reprints" &&
 +            [regular, foil].map((v, i) => (
 +              <label key={i}>
 +                {i ? "Foil" : "Regular"}
@@ -33646,7 +34451,7 @@ index 0000000..3be458b
 +                            "Page " + (i + 1) + " position " + (idx + 1)
 +                          }
 +                          onContextMenu={(e) => {
-+                            if (v && !v.queue) {
++                            if (v && !v.queue && !multi) {
 +                              e.preventDefault();
 +                              point(id);
 +                              const el =
@@ -33707,7 +34512,7 @@ index 0000000..3be458b
 +                            "Empty"
 +                          )}
 +                        </button>
-+                        {v && !v.queue && (
++                        {v && !v.queue && !multi && (
 +                          <details>
 +                            <summary>Actions</summary>
 +                            <button
@@ -36093,12 +36898,351 @@ index 0000000..d67a656
 +    </section>
 +  );
 +}
+diff --git a/src/components/Tools59.tsx b/src/components/Tools59.tsx
+new file mode 100644
+index 0000000..25c034c
+--- /dev/null
++++ b/src/components/Tools59.tsx
+@@ -0,0 +1,333 @@
++import { useQueryClient } from "@tanstack/react-query";
++import { useEffect, useRef, useState } from "react";
++
++import type { CardSlot } from "@/context/ImagesContext";
++import { sample, calibrationPdf } from "@/utils/calibration";
++import { regions59, zero58, type Color58 } from "@/utils/color58";
++import { source } from "@/utils/desk";
++import { compute } from "@/utils/engine53";
++import { describe } from "@/utils/print-history";
++import { factory, processCanvas, useProfiles } from "@/utils/print-profile";
++import { grade } from "@/utils/production";
++import { applyCurves } from "@/utils/scanner";
++import { smartCanvas } from "@/utils/smart-quality";
++import {
++  boxes59,
++  frames59,
++  enhance59,
++  type Analysis59,
++} from "@/utils/vision59";
++
++export function Tools59({
++  cards,
++  first,
++  current,
++  edit,
++  patch,
++  batch,
++  paper,
++  entire,
++  savePreset,
++  disable,
++}: {
++  cards: CardSlot[];
++  first?: CardSlot;
++  current: Color58;
++  patch: (v: Partial<Color58>) => void;
++  edit: (v: Color58) => void;
++  batch: (m: Map<string, Color58>) => void;
++  paper: string;
++  entire: () => void;
++  savePreset: (s: string, c: Color58) => void;
++  disable: (busy: boolean) => void;
++}) {
++  const client = useQueryClient(),
++    ctrl = useRef<AbortController | null>(null);
++  const [mode, strength] = useState("Balanced"),
++    [limit, cap] = useState(15),
++    [note, say] = useState(""),
++    [ref, choose] = useState(""),
++    [axis, setAxis] = useState("Treatments"),
++    [options, list] = useState<{ name: string; color: Color58 }[]>([]),
++    [i, pick] = useState(0),
++    [busy, wait] = useState(false);
++  useEffect(() => () => ctrl.current?.abort(), []);
++  const frame = current.frame ?? "Traditional",
++    box = current.box ?? boxes59[frame];
++  async function work(kind: string) {
++    const c = new AbortController(),
++      signal = c.signal;
++    ctrl.current = c;
++    wait(true);
++    disable(true);
++    try {
++      const inspect = async (s: CardSlot) => {
++        const face = await source(client, s.front!);
++        signal.throwIfAborted();
++        const { analysis } = await compute<{ analysis: Analysis59 }>(
++          { face },
++          signal,
++        );
++        return { analysis, face };
++      };
++      if (!first?.front) throw Error("Select a front first.");
++      if (kind === "sheet") {
++        say("Preparing nine variations…");
++        const { analysis: a, face } = await inspect(first),
++          profile: import("@/utils/print-profile").Profile =
++            useProfiles.getState().profiles[paper] ?? factory(paper);
++        const bitmap = await createImageBitmap(face);
++        let image;
++        try {
++          image = sample(bitmap, profile);
++        } finally {
++          bitmap.close();
++        }
++        const g = image.getContext("2d")!;
++        processCanvas(g, profile.tone);
++        smartCanvas(g, profile.smart, paper);
++        applyCurves(g, profile.curves);
++        grade(g, profile.grades?.[first.isFoil ? "foil" : "regular"]);
++        const choices =
++          axis === "Treatments"
++            ? [
++                { name: "Original", color: zero58 },
++                ...["Natural", "Balanced", "Vivid"].map((name) => ({
++                  name,
++                  color: enhance59(a, name),
++                })),
++                ...[
++                  "vibrance",
++                  "saturation",
++                  "contrast",
++                  "shadows",
++                  "highlights",
++                ].map((k) => ({
++                  name: k + " +15",
++                  color: { ...zero58, [k]: 15 },
++                })),
++              ]
++            : [-40, -30, -20, -10, 0, 10, 20, 30, 40].map((n) => ({
++                name: axis + " " + n,
++                color: { ...current, [axis]: n },
++              }));
++        await calibrationPdf(image, profile, paper, false, choices, signal);
++        signal.throwIfAborted();
++        list(choices);
++        pick(0);
++        say("Print the numbered PDF at 100%. Choose your favorite below.");
++        return;
++      }
++      const out = new Map<string, Color58>(),
++        skipped: string[] = [];
++      let target = "#050505";
++      if (kind === "match") {
++        const reference = cards.find((s) => s.id === ref) ?? first;
++        const { analysis } = await inspect(reference);
++        if (!analysis.safe)
++          throw Error("Choose a solid black or gray reference border.");
++        target = analysis.color;
++      }
++      for (const [n, s] of cards.entries()) {
++        signal.throwIfAborted();
++        say("Analyzing " + (n + 1) + " / " + cards.length);
++        try {
++          const { analysis: a } = await inspect(s);
++          const base = s.color58 ?? zero58;
++          if (kind === "auto")
++            out.set(s.id, {
++              ...enhance59(a, mode, limit),
++              border: s.color58?.border,
++              depth: s.color58?.depth,
++            });
++          else if (kind === "frame")
++            out.set(s.id, { ...base, frame: a.frame, region: "Artwork only" });
++          else if (a.safe)
++            out.set(s.id, {
++              ...base,
++              border: target,
++              depth: Math.max(0.45, a.depth - 0.2),
++            });
++          else skipped.push(describe(s).name);
++        } catch {
++          signal.throwIfAborted();
++          skipped.push(describe(s).name);
++        }
++      }
++      signal.throwIfAborted();
++      batch(out);
++      say(
++        out.size +
++          " previews ready. " +
++          (skipped.length
++            ? "Unchanged · check " + skipped.join(", ")
++            : "Review before applying."),
++      );
++    } catch (e) {
++      say(signal.aborted ? "Cancelled" : String(e));
++    } finally {
++      wait(false);
++      disable(false);
++    }
++  }
++  return (
++    <div className="tools59">
++      <fieldset disabled={busy}>
++        <label>
++          Enhancement
++          <select value={mode} onChange={(e) => strength(e.target.value)}>
++            {["Natural", "Balanced", "Vivid", "Custom"].map((v) => (
++              <option key={v}>{v}</option>
++            ))}
++          </select>
++        </label>
++        {mode === "Custom" && (
++          <label>
++            Maximum change ±{limit}
++            <input
++              type="range"
++              min={1}
++              max={40}
++              value={limit}
++              onChange={(e) => cap(+e.target.value)}
++            />
++          </label>
++        )}
++        <button
++          disabled={!cards.length}
++          title="Calculate separate artwork corrections for each targeted front"
++          onClick={() => void work("auto")}
++        >
++          Auto Enhance
++        </button>
++        <details>
++          <summary>Artwork and frame masks</summary>
++          <button onClick={() => void work("frame")}>Detect art regions</button>
++          <p>
++            Detection estimates each frame. Check unusual layouts and adjust a
++            custom rectangle as needed.
++          </p>
++          <select
++            aria-label="Region"
++            value={current.region ?? "Entire card"}
++            onChange={(e) =>
++              patch({ region: e.target.value as Color58["region"] })
++            }
++          >
++            {regions59.map((v) => (
++              <option key={v}>{v}</option>
++            ))}
++          </select>
++          <select
++            aria-label="Frame style"
++            value={frame}
++            onChange={(e) =>
++              patch({
++                frame: e.target.value as Color58["frame"],
++                box: undefined,
++              })
++            }
++          >
++            {frames59.map((v) => (
++              <option key={v}>{v}</option>
++            ))}
++          </select>
++          {current.region === "Custom mask" &&
++            box.map((v, k) => (
++              <label key={k}>
++                {["Left", "Top", "Right", "Bottom"][k]} {v}%
++                <input
++                  type="range"
++                  value={v}
++                  min={k < 2 ? 0 : box[k - 2] + 1}
++                  max={k < 2 ? box[k + 2] - 1 : 100}
++                  onChange={(e) =>
++                    patch({
++                      box: box.map((x, j) =>
++                        k === j ? +e.target.value : x,
++                      ) as Color58["box"],
++                    })
++                  }
++                />
++              </label>
++            ))}
++        </details>
++        <details>
++          <summary>Automatic border matching</summary>
++          <p>
++            Fill compatible faded edges through the bleed. Colored, borderless
++            or uncertain edges are left for review.
++          </p>
++          <select
++            aria-label="Border reference"
++            value={ref}
++            onChange={(e) => choose(e.target.value)}
++          >
++            <option value="">Preview card</option>
++            {cards.map((s) => (
++              <option key={s.id} value={s.id}>
++                {describe(s).name}
++              </option>
++            ))}
++          </select>
++          <button onClick={() => void work("black")}>Normalize black</button>
++          <button onClick={() => void work("match")}>Match reference</button>
++        </details>
++        <details>
++          <summary>Nine-variation test sheet</summary>
++          <p>
++            {first && describe(first).name} · {paper}. Pick the card in Side by
++            side and the stock under Color presets.
++          </p>
++          <select
++            aria-label="Test series"
++            value={axis}
++            onChange={(e) => setAxis(e.target.value)}
++          >
++            {["Treatments", ...Object.keys(zero58)].map((v) => (
++              <option key={v}>{v}</option>
++            ))}
++          </select>
++          <button onClick={() => void work("sheet")}>
++            Download numbered PDF
++          </button>
++          {options.length > 0 && (
++            <>
++              <select
++                aria-label="Favorite sample"
++                value={i}
++                onChange={(e) => pick(+e.target.value)}
++              >
++                {options.map((o, j) => (
++                  <option value={j} key={j}>
++                    {j + 1} · {o.name}
++                  </option>
++                ))}
++              </select>
++              <button onClick={() => edit(options[i].color)}>
++                Preview favorite
++              </button>
++              <button
++                onClick={() => savePreset(options[i].name, options[i].color)}
++              >
++                Save as Paper Preset
++              </button>
++              <button
++                onClick={() => {
++                  entire();
++                  edit(options[i].color);
++                }}
++              >
++                Target entire deck
++              </button>
++            </>
++          )}
++        </details>
++      </fieldset>
++      {busy && (
++        <button onClick={() => ctrl.current?.abort()}>Cancel analysis</button>
++      )}
++      <small role="status">{note}</small>
++    </div>
++  );
++}
 diff --git a/src/components/Upgrade57.tsx b/src/components/Upgrade57.tsx
 new file mode 100644
-index 0000000..e585feb
+index 0000000..0e0c2e9
 --- /dev/null
 +++ b/src/components/Upgrade57.tsx
-@@ -0,0 +1,374 @@
+@@ -0,0 +1,467 @@
 +import { useQueryClient } from "@tanstack/react-query";
 +import { get, set, del } from "idb-keyval";
 +import { useContext, useState, useRef, useEffect } from "react";
@@ -36109,14 +37253,16 @@ index 0000000..e585feb
 +import { pref, save, source } from "@/utils/desk";
 +import { readCustom, customPick, matchesCustom } from "@/utils/edition";
 +import { compute } from "@/utils/engine53";
-+import { score56 } from "@/utils/measure56";
 +import { describe } from "@/utils/print-history";
 +import { checkpoint } from "@/utils/recovery";
 +import { eventTime57 } from "@/utils/run57";
++import { quality59 as grade, type Analysis59 } from "@/utils/vision59";
 +
 +import { Thumb } from "./Bench";
 +
 +type Detail = {
++  analysis: Analysis59;
++  blocking: number;
 +  issues: string[];
 +  ppi: number;
 +  sharp: number;
@@ -36124,6 +37270,7 @@ index 0000000..e585feb
 +  bleed: boolean;
 +};
 +type Review = {
++  scores?: string[];
 +  i: number;
 +  label: string;
 +  prior: string;
@@ -36132,15 +37279,25 @@ index 0000000..e585feb
 +  accept: boolean;
 +};
 +function info(d: Detail) {
-+  return d.ppi + " PPI · detail " + d.sharp + " · " + d.issues.join(", ");
++  return (
++    grade(d) +
++    "/100 · " +
++    d.ppi +
++    " PPI · detail " +
++    d.sharp +
++    " · " +
++    d.issues.join(", ")
++  );
 +}
-+const grade = (d: Detail) =>
-+  score56(d.ppi, d.issues) + Math.min(12, d.sharp / 3);
++
 +export function Upgrade57() {
 +  const ctx = useContext(ImagesContext),
 +    cards = ctx.sortedSlots.filter((s) => s.front),
 +    client = useQueryClient(),
 +    ctrl = useRef<AbortController | null>(null);
++  const [threshold, cut] = useState(80),
++    [keep, restrict] = useState<string[]>([]),
++    [thresholdOnly, only] = useState(false);
 +  const [policy, choose] = useState(() =>
 +      pref("upgrade57", "Same illustration only"),
 +    ),
@@ -36159,15 +37316,29 @@ index 0000000..e585feb
 +  const key = JSON.stringify([
 +    ctx.activeProjectName,
 +    policy,
++    threshold,
++    keep,
++    thresholdOnly,
++    "quality59",
 +    cards.map((s) => [s.artLocked, describe(s).art]),
 +  ]);
 +  useEffect(() => () => ctrl.current?.abort(), []);
-+  async function review(all: boolean) {
++  async function review(all: boolean, below = false) {
++    only(below);
++    const reviewKey = JSON.stringify([
++      ctx.activeProjectName,
++      policy,
++      threshold,
++      keep,
++      below,
++      "quality59",
++      cards.map((s) => [s.artLocked, describe(s).art]),
++    ]);
 +    const c = new AbortController(),
 +      signal = c.signal;
 +    ctrl.current = c;
 +    wait(true);
-+    freeze(key);
++    freeze(reviewKey);
 +    list([]);
 +    try {
 +      const local = await readCustom(),
@@ -36188,7 +37359,7 @@ index 0000000..e585feb
 +        return d;
 +      }
 +      const old = await get<{ key: string; rows: Review[] }>("review57");
-+      const out: Review[] = all && old?.key === key ? old.rows : [];
++      const out: Review[] = all && old?.key === reviewKey ? old.rows : [];
 +      for (
 +        let i = all ? out.length : at;
 +        i < (all ? cards.length : at + 1);
@@ -36216,8 +37387,12 @@ index 0000000..e585feb
 +          try {
 +            const base = await inspect(f);
 +            r.prior = info(base);
++            if (below && grade(base) >= threshold) {
++              out.push(r);
++              continue;
++            }
 +            const id = s.source?.oracle || name,
-+              cache = "upgradePool57:" + id;
++              cache = "upgradePool59:" + id;
 +            let pool = choices.get(id);
 +            if (!pool) {
 +              const saved = await get<{ time: number; rows: PickArt[] }>(cache);
@@ -36271,6 +37446,14 @@ index 0000000..e585feb
 +                (o) =>
 +                  faceKey(o.front) !== faceKey(f) &&
 +                  !o.marked &&
++                  keep.every((k) => {
++                    const field = k as
++                      | "set"
++                      | "frame"
++                      | "language"
++                      | "illustration";
++                    return !!original?.[field] && original[field] === o[field];
++                  }) &&
 +                  (!s.source?.oracle ||
 +                    !o.oracle ||
 +                    o.oracle === s.source.oracle) &&
@@ -36284,6 +37467,16 @@ index 0000000..e585feb
 +              signal.throwIfAborted();
 +              try {
 +                const d = await inspect(o.front);
++                (r.scores ??= []).push(
++                  o.set +
++                    " · " +
++                    o.frame +
++                    " · " +
++                    (o.language ?? "Unknown language") +
++                    " · " +
++                    info(d),
++                );
++                if (below && grade(d) <= grade(base)) continue;
 +                const same =
 +                  !!original?.illustration &&
 +                  original.illustration === o.illustration;
@@ -36294,7 +37487,7 @@ index 0000000..e585feb
 +                    d.issues.includes("Check crop"))
 +                )
 +                  continue;
-+                const score = grade(d) + weight(o) / 80;
++                const score = grade(d) + weight(o) / 4000;
 +                if (score > best) {
 +                  best = score;
 +                  r.o = o;
@@ -36305,8 +37498,9 @@ index 0000000..e585feb
 +                    " · " +
 +                    info(d);
 +                  r.accept =
-+                    same &&
-+                    d.ppi > base.ppi &&
++                    (below
++                      ? grade(d) > grade(base)
++                      : same && d.ppi > base.ppi) &&
 +                    grade(d) >= grade(base) &&
 +                    !d.issues.includes("Check crop");
 +                }
@@ -36321,7 +37515,7 @@ index 0000000..e585feb
 +          }
 +        out.push(r);
 +        if (all && i % 4 === 0) {
-+          await set("review57", { key, rows: out });
++          await set("review57", { key: reviewKey, rows: out });
 +          list([...out]);
 +        }
 +      }
@@ -36399,6 +37593,38 @@ index 0000000..e585feb
 +              <option key={k}>{k}</option>
 +            ))}
 +          </select>
++          <label title="Review only current fronts scoring below this value">
++            Threshold{" "}
++            <input
++              type="number"
++              min="1"
++              max="100"
++              value={threshold}
++              onChange={(e) => cut(Math.max(1, Math.min(100, +e.target.value)))}
++            />
++          </label>
++          {["illustration", "set", "frame", "language"].map((k) => (
++            <label key={k}>
++              <input
++                type="checkbox"
++                checked={keep.includes(k)}
++                onChange={(e) =>
++                  restrict(
++                    e.target.checked
++                      ? [...keep, k]
++                      : keep.filter((x) => x !== k),
++                  )
++                }
++              />{" "}
++              Keep {k}
++            </label>
++          ))}
++          <button
++            disabled={!cards.length}
++            onClick={() => void review(true, true)}
++          >
++            Upgrade All Below Threshold
++          </button>
 +          <button disabled={!cards[at]} onClick={() => void review(false)}>
 +            Check selected card
 +          </button>
@@ -36407,9 +37633,12 @@ index 0000000..e585feb
 +          </button>
 +        </div>
 +        <p>
-+          Checks resolution, compression, detail and edge clipping. Local
-+          uploads and locks are protected. Same illustration requires matching
-+          provider IDs. Only higher resolution matches are preselected.
++          Estimated scores combine resolution, sharpness, text contrast,
++          compression, tonal range, distinct tones and edge checks. Known
++          watermarks are excluded. Unknown metadata cannot satisfy a
++          preservation filter. Local uploads and locks are protected. Same
++          illustration requires matching provider IDs. Threshold mode selects
++          only improvements for review.
 +        </p>
 +        {cards[at] && current?.o && (
 +          <div className="slide57">
@@ -36444,6 +37673,14 @@ index 0000000..e585feb
 +              {r.label}
 +            </button>
 +            {r.prior} {r.after && " → " + r.after}
++            {!!r.scores?.length && (
++              <details>
++                <summary>Candidate scores</summary>
++                {r.scores.map((s, i) => (
++                  <p key={i}>{s}</p>
++                ))}
++              </details>
++            )}
 +            {r.o && (
 +              <label>
 +                <input
@@ -37452,10 +38689,10 @@ index 0000000..64d068f
 +}
 diff --git a/src/components/Workspace.tsx b/src/components/Workspace.tsx
 new file mode 100644
-index 0000000..b555b8b
+index 0000000..3589c36
 --- /dev/null
 +++ b/src/components/Workspace.tsx
-@@ -0,0 +1,1353 @@
+@@ -0,0 +1,1388 @@
 +import { useQuery } from "@tanstack/react-query";
 +import {
 +  useContext,
@@ -37547,6 +38784,7 @@ index 0000000..b555b8b
 +import { Prepare } from "./Prepare";
 +import { Press54 } from "./Press54";
 +import { Production } from "./Production";
++import { Run59 } from "./Run59";
 +import { Dashboard, Runs } from "./Runs";
 +import { Sheets57 } from "./Sheets57";
 +import { Stock56 } from "./Stock56";
@@ -37617,6 +38855,7 @@ index 0000000..b555b8b
 +    ["reprintSheets57", "Reprint sheets"],
 +    ["cal56", "Calibration wizard"],
 +    ["runs", "Print runs"],
++    ["run59", "Print Entire Deck"],
 +    ["verify", "Verify sheet"],
 +    ["ink55", "Print simulation"],
 +    ["material54", "Material tests"],
@@ -37633,6 +38872,7 @@ index 0000000..b555b8b
 +};
 +const labels = Object.fromEntries(Object.values(groups).flat());
 +const pages = [
++  "run59",
 +  "sheets57",
 +  "backs57",
 +  "upgrade57",
@@ -37825,6 +39065,7 @@ index 0000000..b555b8b
 +
 +export function Workspace({ children }: { children: ReactNode }) {
 +  const [colors58, show58] = useState(false);
++  const [initial59, point59] = useState("");
 +  const {
 +    projects,
 +    activeProjectName: name,
@@ -37841,6 +39082,15 @@ index 0000000..b555b8b
 +    [compact, fold] = useState<boolean>(() => pref("compact", false)),
 +    [panel, show] = useState(""),
 +    [term, search] = useState("");
++  useEffect(() => {
++    function open59(e: Event) {
++      point59((e as CustomEvent<string>).detail);
++      set("studio");
++      show58(true);
++    }
++    window.addEventListener("color59", open59);
++    return () => window.removeEventListener("color59", open59);
++  }, []);
 +  const [hidden, hide] = useState<string[]>(() => pref("widgets", []));
 +  const current = sortedSlots.length && name && !backupName(name) ? name : "";
 +  const history = useMemo(() => {
@@ -38133,7 +39383,7 @@ index 0000000..b555b8b
 +            <LuLayers size={23} />
 +          </i>
 +          <span>
-+            Print My Proxy<small>FOIL EDITION 5.8</small>
++            Print My Proxy<small>FOIL EDITION 5.9</small>
 +          </span>
 +        </div>
 +        <nav aria-label="Workspace">
@@ -38273,7 +39523,7 @@ index 0000000..b555b8b
 +                  <button className="ws-row" onClick={() => go("updates")}>
 +                    <LuCloudDownload />
 +                    <span>
-+                      <b>Foil Edition 5.8</b>
++                      <b>Foil Edition 5.9</b>
 +                      <small>{status?.Message || "Check for updates"}</small>
 +                    </span>
 +                    <LuChevronRight />
@@ -38421,13 +39671,22 @@ index 0000000..b555b8b
 +            style={{ visibility: page === "studio" ? "visible" : "hidden" }}
 +          >
 +            <div className="ws-tools">
-+              {colors58 && <ColorAdjustments close={() => show58(false)} />}
++              {colors58 && (
++                <ColorAdjustments
++                  initial={initial59}
++                  close={() => {
++                    point59("");
++                    show58(false);
++                  }}
++                />
++              )}
 +              <button
 +                disabled={!sortedSlots.some((s) => s.front) || isRendering}
 +                onClick={() => show58(true)}
 +              >
 +                Color Adjustments
 +              </button>
++              <button onClick={() => go("run59")}>Print Entire Deck</button>
 +              <b>
 +                {name || "Current project"}
 +                {isProjectDirty ? " •" : ""}
@@ -38661,6 +39920,7 @@ index 0000000..b555b8b
 +          {page === "changes" && <Runs updates />}
 +          {page === "bench" && <Bench />}
 +          {page === "lab" && <Production />}
++          {page === "run59" && <Run59 />}
 +          {page === "jobs" && <Jobs />}
 +          {page === "collection" && <DeckWall rows={rows} open={open} />}
 +          {page === "copies" && <Collection open={open} />}
@@ -38701,6 +39961,12 @@ index 0000000..b555b8b
 +                <div className="tabs50">
 +                  {Object.entries({
 +                    ...labels,
++                    studio:
++                      "Print preview · Color Adjustments · Auto Enhance · Original toggle · Frame masks · Border matching · Nine-variation test sheet",
++                    sheets57: "Interactive sheets · Multi-deck print builder",
++                    upgrade57: "Artwork upgrades · Quality threshold",
++                    lab: "Guided run · Scan correction",
++                    run59: "Print Entire Deck · One-click production",
 +                    ui54: "Interface text size shortcuts backup integrity",
 +                    printer: "Printer profiles tray quality",
 +                    foils: "Foils",
@@ -38752,7 +40018,13 @@ index 0000000..b555b8b
 +                  ))}
 +                  <div className="ws-tools">
 +                    {colors58 && (
-+                      <ColorAdjustments close={() => show58(false)} />
++                      <ColorAdjustments
++                        initial={initial59}
++                        close={() => {
++                          point59("");
++                          show58(false);
++                        }}
++                      />
 +                    )}
 +                    <button
 +                      disabled={
@@ -38944,10 +40216,10 @@ index 0000000..fe602fd
 +}
 diff --git a/src/components/color58.css b/src/components/color58.css
 new file mode 100644
-index 0000000..ceaa20c
+index 0000000..e078d45
 --- /dev/null
 +++ b/src/components/color58.css
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,225 @@
 +.ws dialog.c58 {
 +  width: min(1180px, 96vw);
 +  height: min(960px, 96dvh);
@@ -39142,6 +40414,36 @@ index 0000000..ceaa20c
 +  .c58 header span {
 +    display: none;
 +  }
++}
++.tools59 {
++  border-block: 1px solid var(--line);
++  padding-block: 8px;
++}
++.tools59 summary {
++  cursor: pointer;
++  padding: 5px 0;
++  font-weight: 600;
++}
++.tools59 button {
++  margin: 3px 4px 3px 0;
++}
++.tools59 small {
++  display: block;
++  max-height: 90px;
++  overflow: auto;
++}
++.c58proof[data-original="true"] figure:first-child:not(:only-of-type),
++.c58proof[data-original="true"] i,
++.c58proof[data-original="true"] strong {
++  display: none;
++}
++.c58proof[data-original="true"] figure:last-of-type {
++  position: static;
++  clip-path: none !important;
++  max-width: 100%;
++}
++.c58proof[data-original="true"][data-mode="Side by side"] figure:last-of-type {
++  max-width: 49%;
 +}
 diff --git a/src/components/ui/accordion.tsx b/src/components/ui/accordion.tsx
 index 68a3d99..0785083 100644
@@ -41514,7 +42816,7 @@ index 0000000..0b09c1c
 +  color: var(--accent);
 +}
 diff --git a/src/context/ImagesContext.ts b/src/context/ImagesContext.ts
-index c6be4ba..b70851b 100644
+index c6be4ba..d2e4dc9 100644
 --- a/src/context/ImagesContext.ts
 +++ b/src/context/ImagesContext.ts
 @@ -31,12 +31,49 @@ export type EmptyImageData = {
@@ -41593,7 +42895,7 @@ index c6be4ba..b70851b 100644
  };
  
  export const getFronts = (slots: CardSlotsMap): Image[] => {
-@@ -172,6 +219,21 @@ export type ImagesContextValue = {
+@@ -172,6 +219,23 @@ export type ImagesContextValue = {
      face: "front" | "back",
      data: GoogleImageData,
    ) => Promise<void>;
@@ -41605,7 +42907,9 @@ index c6be4ba..b70851b 100644
 +  arrangeSheets?: (order: CardSlot[]) => void;
 +  setColor58?: (
 +    ids: string[],
-+    value?: import("@/utils/color58").Color58,
++    value?:
++      | import("@/utils/color58").Color58
++      | Map<string, import("@/utils/color58").Color58>,
 +  ) => void;
 +  lockArt?: (ids: string[], value: boolean) => void;
 +  updateFinishes?: (
@@ -41615,7 +42919,7 @@ index c6be4ba..b70851b 100644
    onRemoveBack: (slotId: string) => void;
    onRemoveBackFromSlots: (slotIds: string[]) => void;
    /** Swap front and back faces for slots that have their own back. */
-@@ -179,6 +241,8 @@ export type ImagesContextValue = {
+@@ -179,6 +243,8 @@ export type ImagesContextValue = {
    onInsertEmptySlot: (position: number) => void;
    onError: (image: FailedImage) => void;
    onRemove: (uuid: string) => void;
@@ -41624,7 +42928,7 @@ index c6be4ba..b70851b 100644
    onClear: (uuids?: string[]) => void;
    onClearErrors: () => void;
    projects: ProjectsMap;
-@@ -212,6 +276,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
+@@ -212,6 +278,7 @@ export const ImagesContext = createContext<ImagesContextValue>({
    onMoveSlotToAbsoluteIndex: () => {},
    onError: () => {},
    onRemove: () => {},
@@ -41633,7 +42937,7 @@ index c6be4ba..b70851b 100644
    onClearErrors: () => {},
    projects: {},
 diff --git a/src/context/ImagesProvider.tsx b/src/context/ImagesProvider.tsx
-index 179d583..2b76470 100644
+index 179d583..f416e57 100644
 --- a/src/context/ImagesProvider.tsx
 +++ b/src/context/ImagesProvider.tsx
 @@ -2,12 +2,13 @@ import { useQueryClient } from "@tanstack/react-query";
@@ -41900,7 +43204,7 @@ index 179d583..2b76470 100644
              void removeImageQueryData(qk);
            }
          }
-@@ -759,11 +881,88 @@ export const ImagesProvider = (
+@@ -759,11 +881,97 @@ export const ImagesProvider = (
      onClear,
      onRemove,
      onAdd,
@@ -41950,12 +43254,21 @@ index 179d583..2b76470 100644
 +          ),
 +        );
 +      }),
-+    setColor58: (ids: string[], color58?: import("@/utils/color58").Color58) =>
++    setColor58: (
++      ids: string[],
++      color58?:
++        | import("@/utils/color58").Color58
++        | Map<string, import("@/utils/color58").Color58>,
++    ) =>
 +      setSlots((old) => {
 +        const next = new Map(old);
 +        for (const id of ids) {
 +          const slot = old.get(id);
-+          if (slot?.front) next.set(id, { ...slot, color58 });
++          if (slot?.front)
++            next.set(id, {
++              ...slot,
++              color58: color58 instanceof Map ? color58.get(id) : color58,
++            });
 +        }
 +        return next;
 +      }),
@@ -44907,10 +46220,10 @@ index 0000000..70185fa
 +}
 diff --git a/src/utils/art-sources.ts b/src/utils/art-sources.ts
 new file mode 100644
-index 0000000..c529068
+index 0000000..e45ec1d
 --- /dev/null
 +++ b/src/utils/art-sources.ts
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,111 @@
 +import type { ScryfallCard } from "@scryfall/api-types";
 +
 +import { getPrintingImages } from "@/components/Preview/Card/ScryfallPrintings.shared";
@@ -44968,6 +46281,7 @@ index 0000000..c529068
 +              ? (c.card_faces?.[0]?.illustration_id ?? undefined)
 +              : undefined,
 +        set: c.set,
++        language: c.lang,
 +        border: c.border_color,
 +        expansion: c.set_name,
 +        year: c.released_at.slice(0, 4),
@@ -45673,10 +46987,10 @@ index 0000000..13946bb
 +});
 diff --git a/src/utils/bench.ts b/src/utils/bench.ts
 new file mode 100644
-index 0000000..31df21b
+index 0000000..ff5ba50
 --- /dev/null
 +++ b/src/utils/bench.ts
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,238 @@
 +import type {
 +  CardSlot,
 +  SlotInputData,
@@ -45860,6 +47174,7 @@ index 0000000..31df21b
 +  Custom: "",
 +};
 +export type PickArt = {
++  language?: string;
 +  illustration?: string;
 +  border?: string;
 +  expansion?: string;
@@ -46204,10 +47519,10 @@ index 0000000..ce149e9
 +}
 diff --git a/src/utils/calibration.ts b/src/utils/calibration.ts
 new file mode 100644
-index 0000000..5c232cf
+index 0000000..8aad25a
 --- /dev/null
 +++ b/src/utils/calibration.ts
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,238 @@
 +import { applyCurves } from "@/utils/scanner";
 +
 +import { downloadBlob } from "./download-blob";
@@ -46219,6 +47534,7 @@ index 0000000..5c232cf
 +  type Tone,
 +  type Comparison,
 +} from "./print-profile";
++import { applyColor58 } from "./production";
 +import { labels, smartCanvas, automatic } from "./smart-quality";
 +
 +export function sample(image: ImageBitmap | null, p: Pick<Profile, "page">) {
@@ -46318,6 +47634,8 @@ index 0000000..5c232cf
 +  profile: Profile,
 +  paper: string,
 +  detail: Comparison | "smart",
++  variants?: { name: string; color: import("./color58").Color58 }[],
++  signal?: AbortSignal,
 +) {
 +  const { PDFDocument } = await import("pdf-lib");
 +  const pdf = await PDFDocument.create(),
@@ -46343,27 +47661,31 @@ index 0000000..5c232cf
 +    "ET-8550   /   " +
 +      paper.replace(/[^ -~]/g, "?").slice(0, 36) +
 +      "   /   " +
-+      (detail === "smart"
-+        ? "Smart quality / adaptive color"
-+        : detail === "vivid"
-+          ? "Original + color variants"
-+          : detail
-+            ? "Contrast + sharpening"
-+            : "Brightness + saturation"),
++      (variants
++        ? "Nine color variations"
++        : detail === "smart"
++          ? "Smart quality / adaptive color"
++          : detail === "vivid"
++            ? "Original + color variants"
++            : detail
++              ? "Contrast + sharpening"
++              : "Brightness + saturation"),
 +    { x: 10 * mm, y: h - 12 * mm, size: 11 },
 +  );
 +  page.drawText(
 +    "B brightness   C contrast   S saturation   W warmth   Sharp sharpening   V vibrance   Sh shadows   K black point   G gamma   /   100%",
 +    { x: 10 * mm, y: h - 17 * mm, size: 7 },
 +  );
-+  const samples =
-+    detail === "smart"
++  const samples = variants
++    ? variants.map((_, i) => ({ id: String(i + 1), tone: profile.tone }))
++    : detail === "smart"
 +      ? labels.map((_, i) => ({
 +          id: String.fromCharCode(65 + i),
 +          tone: profile.tone,
 +        }))
 +      : grid(profile.tone, detail);
 +  for (const [i, entry] of samples.entries()) {
++    signal?.throwIfAborted();
 +    const canvas = renderTone(source, entry.tone);
 +    if (detail === "smart")
 +      smartCanvas(
@@ -46371,7 +47693,11 @@ index 0000000..5c232cf
 +        { ...(profile.smart ?? automatic), color: true, variant: i },
 +        paper,
 +      );
-+    applyCurves(canvas.getContext("2d")!, profile.curves);
++    if (variants) {
++      const g = canvas.getContext("2d")!;
++      g.drawImage(source, 0, 0);
++      applyColor58(g, variants[i].color);
++    } else applyCurves(canvas.getContext("2d")!, profile.curves);
 +    const png = await pdf.embedPng(canvas.toDataURL("image/png"));
 +    canvas.width = 0;
 +    const x = 9 * mm + cw * (i % 3),
@@ -46385,21 +47711,23 @@ index 0000000..5c232cf
 +    page.drawText(
 +      entry.id +
 +        "   " +
-+        (detail === "smart"
-+          ? labels[i].replace("·", "/")
-+          : detail === "vivid"
-+            ? [
-+                "Original",
-+                "Saturation +5",
-+                "Saturation +10",
-+                "Vibrance +10",
-+                "Vibrance +20",
-+                "Vibrance +30",
-+                "Shadows +5",
-+                "Shadows +10",
-+                "Shadows +15",
-+              ][i]
-+            : label(entry.tone)),
++        (variants
++          ? variants[i].name
++          : detail === "smart"
++            ? labels[i].replace("·", "/")
++            : detail === "vivid"
++              ? [
++                  "Original",
++                  "Saturation +5",
++                  "Saturation +10",
++                  "Vibrance +10",
++                  "Vibrance +20",
++                  "Vibrance +30",
++                  "Shadows +5",
++                  "Shadows +10",
++                  "Shadows +15",
++                ][i]
++              : label(entry.tone)),
 +      {
 +        x: x + 2 * mm,
 +        y: y + 3 * mm,
@@ -46417,6 +47745,7 @@ index 0000000..5c232cf
 +    y: 8 * mm,
 +    size: 8,
 +  });
++  signal?.throwIfAborted();
 +  await downloadBlob(
 +    new Blob([new Uint8Array(await pdf.save())], { type: "application/pdf" }),
 +    "ET-8550-" +
@@ -46617,14 +47946,22 @@ index 0000000..724afe4
 +});
 diff --git a/src/utils/color58.ts b/src/utils/color58.ts
 new file mode 100644
-index 0000000..f92bd7d
+index 0000000..c10a59d
 --- /dev/null
 +++ b/src/utils/color58.ts
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,103 @@
 +import { z } from "zod";
 +
 +import type { CardSlot } from "@/context/ImagesContext";
 +
++export const regions59 = [
++  "Entire card",
++  "Artwork only",
++  "Frame only",
++  "Artwork and frame",
++  "Custom mask",
++] as const;
++const pos = z.number().min(0).max(100);
 +const channel = z.number().int().min(-50).max(50);
 +export const colors58 = z.object({
 +  vibrance: channel,
@@ -46635,9 +47972,20 @@ index 0000000..f92bd7d
 +  brightness: channel,
 +  warmth: channel,
 +  gamma: channel,
++  region: z.enum(regions59).optional(),
++  frame: z
++    .enum(["Traditional", "Showcase", "Extended art", "Borderless"])
++    .optional(),
++  box: z.tuple([pos, pos, pos, pos]).optional(),
++  auto: z.string().max(20).optional(),
++  border: z
++    .string()
++    .regex(/^#[a-f0-9]{6}$/i)
++    .optional(),
++  depth: z.number().min(0).max(3).optional(),
 +});
 +export type Color58 = z.infer<typeof colors58>;
-+export const zero58: Color58 = {
++export const zero58 = {
 +  vibrance: 0,
 +  saturation: 0,
 +  shadows: 0,
@@ -46646,7 +47994,7 @@ index 0000000..f92bd7d
 +  brightness: 0,
 +  warmth: 0,
 +  gamma: 0,
-+};
++} satisfies Color58;
 +export const scopes = [
 +  "Entire deck",
 +  "Selected cards",
@@ -46685,6 +48033,25 @@ index 0000000..f92bd7d
 +    if (l) light++;
 +  }
 +  return { dark, light, total };
++}
++
++export const key = "foil.colors.58";
++export type Preset = { name: string; paper: string; color: Color58 };
++export function read(): Preset[] {
++  try {
++    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
++    return z
++      .array(
++        z.object({
++          name: z.string().min(1).max(48),
++          paper: z.string(),
++          color: colors58,
++        }),
++      )
++      .parse(value);
++  } catch {
++    return [];
++  }
 +}
 diff --git a/src/utils/custom-art.test.ts b/src/utils/custom-art.test.ts
 new file mode 100644
@@ -53028,14 +54395,15 @@ index 0000000..1850832
 +}
 diff --git a/src/utils/precision53.worker.ts b/src/utils/precision53.worker.ts
 new file mode 100644
-index 0000000..6933fd8
+index 0000000..3147262
 --- /dev/null
 +++ b/src/utils/precision53.worker.ts
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,81 @@
 +import { measure56 } from "./measure56";
 +import { qualityMetrics } from "./measure56";
 +import { optimize53, check53 } from "./precision53";
 +import { edge57 } from "./run57";
++import { inspect59, margin59 } from "./vision59";
 +
 +self.onmessage = async (
 +  e: MessageEvent<
@@ -53090,6 +54458,8 @@ index 0000000..6933fd8
 +        issues.push("Uneven borders");
 +      if (v.blocking > 1.65) issues.push("Possible compression blocks");
 +      self.postMessage({
++        analysis: inspect59(data, 320, 440, margin59(w, h)),
++        blocking: v.blocking,
 +        edge: edge57(data, 320, 440, bleed ? 14 : 0),
 +        issues,
 +        w,
@@ -55192,10 +56562,10 @@ index 0000000..5033325
 +});
 diff --git a/src/utils/production.ts b/src/utils/production.ts
 new file mode 100644
-index 0000000..5edfa53
+index 0000000..31d33a6
 --- /dev/null
 +++ b/src/utils/production.ts
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,251 @@
 +import { get, set, keys, del } from "idb-keyval";
 +import { z } from "zod";
 +
@@ -55204,6 +56574,7 @@ index 0000000..5edfa53
 +import { createFileHash, hashBytes } from "./create-file-hash";
 +import { neutral, processCanvas } from "./print-profile";
 +import { compare } from "./scanner";
++import { mask59 } from "./vision59";
 +
 +export const modes = ["Original", "Enhanced", "Ultra", "Automatic"] as const;
 +export type Mode = (typeof modes)[number];
@@ -55434,8 +56805,17 @@ index 0000000..5edfa53
 +  ctx: CanvasRenderingContext2D,
 +  color?: import("./color58").Color58,
 +) {
-+  if (color && Object.values(color).some(Boolean))
++  if (!color || !Object.values(color).some(Boolean)) return;
++  if (!color.region && !color.border) {
 +    grade(ctx, { ...defaults, ...color });
++    return;
++  }
++  const { width: w, height: h } = ctx.canvas,
++    raw = ctx.getImageData(0, 0, w, h);
++  grade(ctx, { ...defaults, ...color });
++  const after = ctx.getImageData(0, 0, w, h);
++  mask59(after.data, raw.data, w, h, color);
++  ctx.putImageData(after, 0, 0);
 +}
 diff --git a/src/utils/queue-guide.ts b/src/utils/queue-guide.ts
 new file mode 100644
@@ -56819,6 +58199,144 @@ index 0000000..9898116
 +    [],
 +  );
 +  expect(r.printLog?.owned.length).toBe(2);
++});
+diff --git a/src/utils/release59.test.ts b/src/utils/release59.test.ts
+new file mode 100644
+index 0000000..c1b3624
+--- /dev/null
++++ b/src/utils/release59.test.ts
+@@ -0,0 +1,132 @@
++import { it, expect } from "vitest";
++
++import { cardSizeName } from "@/context/SettingsContext";
++
++import { zero58, colors58 } from "./color58";
++import { plan48, type Plan } from "./package48";
++import { factory } from "./print-profile";
++import { align } from "./production";
++import { plan57, type Item57 } from "./run57";
++import { inspect59, enhance59, mask59, quality59 } from "./vision59";
++
++const pixels = (n = 20) => {
++  const a = new Uint8ClampedArray(320 * 440 * 4);
++  for (let i = 0; i < a.length; i += 4) a.set([n, n, n, 255], i);
++  return a;
++};
++const blank = inspect59(pixels(), 320, 440, false);
++it("isolates art, frame, symbols and custom masks", () => {
++  for (const [region, art, frame] of [
++    ["Artwork only", 200, 20],
++    ["Frame only", 20, 200],
++    ["Artwork and frame", 200, 200],
++    ["Custom mask", 20, 20],
++  ] as const) {
++    const a = pixels(200);
++    mask59(a, pixels(), 320, 440, { ...zero58, region, box: [45, 60, 55, 70] });
++    const read = (x: number, y: number) => a[(y * 320 + x) * 4];
++    expect(read(160, 130)).toBe(art);
++    expect(read(18, 140)).toBe(frame);
++    expect(read(160, 300)).toBe(region === "Custom mask" ? 200 : 20);
++    expect(read(245, 36)).toBe(20);
++    expect(read(1, 25)).toBe(20);
++  }
++});
++it("repairs bleed while keeping interior pixels", () => {
++  const a = pixels(60);
++  mask59(a, pixels(60), 320, 440, { ...zero58, border: "#050505", depth: 1 });
++  expect(a[0]).toBe(5);
++  expect(a[(220 * 320 + 160) * 4]).toBe(60);
++  const red = pixels();
++  for (let i = 0; i < red.length; i += 4) red[i] = 198;
++  expect(inspect59(red, 320, 440, false).safe).toBe(false);
++  expect(blank.safe).toBe(true);
++});
++it("enhances a dark original differently from saturated art and honors limits", () => {
++  const dark = enhance59(blank, "Balanced"),
++    bright = enhance59({ ...blank, high: 255, mid: 209, sat: 120 }, "Balanced");
++  expect(dark.shadows).toBeGreaterThan(0);
++  expect(bright.highlights).toBeLessThan(0);
++  expect(bright.vibrance).toBeLessThan(0);
++  expect(enhance59(blank, "Vivid").vibrance).toBeGreaterThan(
++    enhance59(blank, "Natural").vibrance,
++  );
++  for (const v of Object.values(enhance59(blank, "Custom", 5)))
++    if (typeof v === "number") expect(Math.abs(v)).toBeLessThanOrEqual(5);
++});
++it("supports old edits and validates new masks in saved bundles", () => {
++  expect(colors58.parse(zero58)).toEqual(zero58);
++  expect(colors58.safeParse({ ...zero58, box: [0, 0, 101, 90] }).success).toBe(
++    false,
++  );
++  expect(colors58.parse(enhance59(blank, "Balanced")).frame).toBe(
++    "Traditional",
++  );
++});
++it("penalizes low detail, compression and crop issues", () => {
++  const candidate = {
++    analysis: blank,
++    ppi: 600,
++    issues: [],
++    sharp: 17,
++    blocking: 1,
++  };
++  expect(quality59(candidate)).toBeGreaterThan(
++    quality59({
++      ...candidate,
++      ppi: 160,
++      issues: ["Check crop"],
++      sharp: 2,
++      blocking: 3,
++    }),
++  );
++});
++it("aligns scan brightness differences", () => {
++  const a = pixels(120),
++    b = pixels(132);
++  expect(align(a, b, 320).light).toBe(12);
++});
++const paper = "Standard Copy Paper";
++const rows = (n: number): Item57[] =>
++  Array.from({ length: n }, (_, i) => ({
++    id: String(i),
++    deck: String(Math.floor(i / 100)),
++    index: i,
++    paper,
++    slot: { front: { uri: "test", name: "Card" }, back: null },
++  }));
++it.each([
++  [1, 1],
++  [9, 1],
++  [100, 12],
++  [300, 34],
++])("plans %i standard cards on %i pages", (n, count) => {
++  const items = rows(n),
++    pages = plan57(items, 7);
++  expect(pages.length).toBe(count);
++  expect(new Set(pages.flatMap((p) => p.cells.filter(Boolean))).size).toBe(n);
++  const plan: Plan = {
++    title: "Test",
++    cards: items.map((v) => v.slot),
++    paper,
++    printer: "",
++    parts: [],
++    notes: "",
++    sides: "Fronts only",
++    compact: true,
++    rows: [],
++  };
++  expect(plan48(plan)[0].count).toBe(count);
++  const profile = factory(paper);
++  expect(cardSizeName(+profile.page.cardWidth, +profile.page.cardHeight)).toBe(
++    "standard",
++  );
++  expect(profile.media).toBe("Plain Paper");
++});
++it("separates finishes, papers and existing border groups", () => {
++  const items = rows(9);
++  items[0].slot.isFoil = true;
++  items[1].paper = "Other";
++  items[2].slot.borderGroup = "#000000";
++  expect(plan57(items, 7)).toHaveLength(4);
 +});
 diff --git a/src/utils/repair55.ts b/src/utils/repair55.ts
 new file mode 100644
@@ -59631,6 +61149,213 @@ index 0000000..5986032
 +  if (v.trim > 0.12) issues.push("Check edge clipping");
 +  if (ppi < 300) issues.push("Below 300 PPI");
 +  return { issues, ppi, bare, bleed, w, h, sharp: Math.round(v.detail) };
++}
+diff --git a/src/utils/vision59.ts b/src/utils/vision59.ts
+new file mode 100644
+index 0000000..7a43674
+--- /dev/null
++++ b/src/utils/vision59.ts
+@@ -0,0 +1,201 @@
++import type { Color58 } from "./color58";
++import { PRINT_MARGIN_MM } from "./print-margin";
++import { edge57 } from "./run57";
++
++const fullWidth = 63 + 2 * PRINT_MARGIN_MM;
++// Treat ambiguous low-resolution crops as bare, keeping the frame inside the preview.
++export function margin59(w: number, h: number) {
++  return Math.abs(w / h - fullWidth / (88 + 2 * PRINT_MARGIN_MM)) < 0.006;
++}
++const clamp = (x: number, limit = 50) =>
++  Math.round(Math.max(-limit, Math.min(limit, x)));
++export const frames59 = [
++  "Traditional",
++  "Showcase",
++  "Extended art",
++  "Borderless",
++] as const;
++export type Frame59 = (typeof frames59)[number];
++export const boxes59: Record<Frame59, number[]> = {
++  Traditional: [8, 12, 92, 54],
++  Showcase: [9, 15, 91, 51],
++  "Extended art": [1, 12, 99, 54],
++  Borderless: [1, 11, 99, 55],
++};
++export function inspect59(
++  a: Uint8ClampedArray,
++  w: number,
++  h: number,
++  bleed: boolean,
++) {
++  const pad = bleed ? Math.round((w * PRINT_MARGIN_MM) / fullWidth) : 0,
++    edge = edge57(a, w, h, pad);
++  const hist = new Uint32Array(256);
++  let count = 0,
++    sat = 0,
++    cast = 0,
++    grays = 0,
++    text = 0,
++    lines = 0;
++  const lum = (i: number) => (a[i] * 3 + a[i + 1] * 6 + a[i + 2]) / 10;
++  let inner = 0,
++    outer = 0;
++  for (let y = 1; y < h - 1; y++)
++    for (let x = 1; x < w - 1; x++) {
++      const u = (x - pad) / (w - 2 * pad),
++        v = (y - pad) / (h - 2 * pad),
++        i = (y * w + x) * 4;
++      if (!a[i + 3]) continue;
++      const l = lum(i),
++        delta = Math.abs(l - lum(i - 4));
++      if (v > 0.63 && v < 0.85 && u > 0.12 && u < 0.88) {
++        text += Math.min(90, delta);
++        lines++;
++      }
++      if (v < 0.15 || v > 0.51) continue;
++      if (u > 0.03 && u < 0.07) outer += delta;
++      if (u > 0.07 && u < 0.11) inner += delta;
++      if (u < 0.11 || u > 0.89) continue;
++      const c =
++        Math.max(a[i], a[i + 1], a[i + 2]) - Math.min(a[i], a[i + 1], a[i + 2]);
++      if (c < 22 && l > 40 && l < 220) {
++        grays++;
++        cast += a[i] - a[i + 2];
++      }
++      count++;
++      hist[Math.round(l)]++;
++      sat += c;
++    }
++  function q(f: number) {
++    let n = count * f;
++    for (let i = 0; i < 256; i++) if ((n -= hist[i]) <= 0) return i;
++    return 255;
++  }
++  const frame: Frame59 = edge.open
++    ? Math.min(...edge.mm.slice(0, 2)) < 0.6 &&
++      edge.mm[2] >= 1 &&
++      edge.mm[3] >= 1
++      ? "Extended art"
++      : "Borderless"
++    : outer > inner * 1.4
++      ? "Showcase"
++      : "Traditional";
++  const values = [1, 3, 5].map((i) => parseInt(edge.color.slice(i, i + 2), 16));
++  const safe =
++    !edge.open &&
++    Math.max(...values) < 100 &&
++    Math.max(...values) - Math.min(...values) < 20 &&
++    Math.min(...edge.mm) >= 0.7;
++  return {
++    frame,
++    safe,
++    color: edge.color,
++    depth: Math.min(2.6, ...edge.mm),
++    low: q(0.08),
++    mid: q(0.5),
++    high: q(0.96),
++    sat: sat / Math.max(count, 1),
++    cast: grays > count * 0.08 ? cast / grays : 0,
++    range: q(0.98) - q(0.02),
++    tones: hist.filter(Boolean).length,
++    text: text / Math.max(lines, 1),
++  };
++}
++export type Analysis59 = ReturnType<typeof inspect59>;
++export function enhance59(a: Analysis59, mode: string, limit = 15): Color58 {
++  const gain = mode === "Natural" ? 0.55 : mode === "Vivid" ? 1.4 : 1;
++  const cap = mode === "Custom" ? limit : 24;
++  const c = (x: number) => clamp(x * gain, cap);
++  return {
++    brightness: c((118 - a.mid) * 0.09),
++    shadows: c(Math.max(0, 45 - a.low) * 0.34),
++    highlights: c(Math.min(0, 221 - a.high) * 0.6),
++    contrast: c((185 - a.range) * 0.085),
++    saturation: c((65 - a.sat) * 0.09),
++    vibrance: c((94 - a.sat) * 0.23),
++    warmth: c(-a.cast * 0.52),
++    gamma: 0,
++    region: "Artwork only",
++    frame: a.frame,
++    auto: mode,
++  };
++}
++export function quality59(d: {
++  ppi: number;
++  sharp: number;
++  issues: string[];
++  analysis: Analysis59;
++  blocking: number;
++}) {
++  const a = d.analysis;
++  return Math.max(
++    0,
++    Math.min(
++      100,
++      Math.round(
++        24 * Math.min(1, d.ppi / 600) +
++          18 * Math.min(1, d.sharp / 18) +
++          14 * Math.min(1, a.text / 15) +
++          10 * Math.min(1, a.tones / 200) +
++          10 * Math.min(1, a.range / 185) +
++          12 * Math.min(1, 1.3 / Math.max(0.1, d.blocking)) +
++          12 -
++          5 *
++            d.issues.filter((x) => /crop|clip|aspect|border|bleed/i.test(x))
++              .length,
++      ),
++    ),
++  );
++}
++export function mask59(
++  a: Uint8ClampedArray,
++  raw: Uint8ClampedArray,
++  w: number,
++  h: number,
++  c: Color58,
++) {
++  const bleed = margin59(w, h),
++    pad = bleed ? (w * PRINT_MARGIN_MM) / fullWidth : 0,
++    unit = (w - 2 * pad) / 63;
++  const box =
++    c.region === "Custom mask" && c.box
++      ? c.box
++      : boxes59[c.frame ?? "Traditional"];
++  const rgb = c.border
++    ? [1, 3, 5].map((k) => parseInt(c.border!.slice(k, k + 2), 16))
++    : null;
++  for (let y = 0; y < h; y++)
++    for (let x = 0; x < w; x++) {
++      const i = (y * w + x) * 4,
++        u = ((x + 0.5 - pad) * 100) / (w - 2 * pad),
++        v = ((y + 0.5 - pad) * 100) / (h - 2 * pad);
++      const d =
++        (Math.min(x + 0.5, w - x - 0.5, y + 0.5, h - y - 0.5) - pad) / unit;
++      if (rgb && d < (c.depth ?? 1.5)) {
++        a[i] = rgb[0];
++        a[i + 1] = rgb[1];
++        a[i + 2] = rgb[2];
++        continue;
++      }
++      if (!c.region || c.region === "Entire card") continue;
++      const art = u >= box[0] && u <= box[2] && v >= box[1] && v <= box[3];
++      const frame =
++        d >= 2.7 &&
++        !art &&
++        v > 4 &&
++        v < 94 &&
++        !(v < 12 && u > 9) &&
++        !(v > 54 && u > 9 && u < 91);
++      if (
++        c.region === "Frame only"
++          ? frame
++          : c.region === "Artwork and frame"
++            ? art || frame
++            : art
++      )
++        continue;
++      a[i] = raw[i];
++      a[i + 1] = raw[i + 1];
++      a[i + 2] = raw[i + 2];
++    }
 +}
 diff --git a/src/utils/work55.ts b/src/utils/work55.ts
 new file mode 100644
