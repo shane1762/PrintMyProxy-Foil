@@ -1,10 +1,25 @@
-# Print My Proxy · Foil Edition 6.0
+# Print My Proxy · Foil Edition 6.1
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Foil Edition 6.1 · Editing and production
+
+Open a saved deck to see Enhance, Review and Queue. Save the project after applying edits. The Windows updater checks a local backup before installing. Keep a separate backup before moving to an older version because 6.0 cannot render new masks or crops.
+
+- Enhance opens a full-screen editor with a filmstrip, ratings and flags. Select a thumbnail for single-card editing. Use the arrow keys to navigate, Ctrl+Shift+C/V to copy and paste, and backslash to compare. Scroll to zoom and drag to pan. Try the clipping controls or click either half of the advanced histogram.
+- Auto Enhance adds Authentic, Vibrant, Premium, Matte compensation and Foil optimized treatments and a strength control. Review the sheet before applying. All pending edits across cards commit together.
+- Selective masks adds brush, eraser, polygon, linear and radial gradients, sampled color ranges, feathering, inversion and estimated art windows. Each front supports eight masks. Check unusual frames manually.
+- Recipes and crop saves reusable front adjustments. Assign by default, paper, finish, deck, type or card. The most specific match wins. Preview assignments before applying. Export recipes as JSON. Crop affects the entire front.
+- Artwork learns locally from Change print and accepted suggestions. Review or clear learned preferences, favor artists, avoid frames and exclude unwanted art. Rerun Preference ranking after editing a rule.
+- Queue groups saved copies and replacements into batches. Reorder, pause, move or remove copies, then prepare compatible sheets together. Print jobs tracks submissions, physical confirmation and assembly separately.
+- Production → Calibration wizard adds density and vertical feed trims, highlight correction, and portable measured settings for matching stock and finish. Driver settings remain local. Print a verification sheet at actual size.
+- Review filters fronts by quality, changes, finish and approval. Double-click to edit. Changing art, adjustments, finish or print settings can invalidate approval. Check final PDF proofs when overriding colors or paper.
+
+Interrupted Enhance edits can be offered for recovery when reopening the same deck with matching artwork. GPU-assisted clipping overlays have a software fallback. Color, readability, cost and calibration results are estimates.
 
 ## Foil Edition 6.0 · Deck Studio
 
@@ -535,7 +550,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 6.0 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 6.1 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
