@@ -1,12 +1,13 @@
-## Foil Edition 5.7 · Artwork, assembly and replacements
+## Foil Edition 5.8 · Live color adjustments
 
-- Print Studio → Artwork upgrades (Alt+2). Check one front or review a whole deck. Same illustration only requires matching provider IDs and increased measured resolution. Compare alternatives with the slider. Local files and locked cards are protected. The review checks up to four candidate files per card. Repeat an interrupted deck review to resume.
-- Print Studio → Borders & quality. Reconstruct borders samples the four edges, rebuilds solid frames and mirrors borderless images. Simulate independent horizontal and vertical cutting errors up to 1 mm. Inspect artwork and text before a batch. Edge and quality scores are estimates.
-- Print Studio → Interactive sheets (Alt+1). Analyze borders, compare eight presets, then accept or discard. Ctrl-click to select multiple cards. Drag to swap across pages, lock pages, fill gaps with compatible queued replacements, save positions and export PDFs with an assembly map. Regular and foil stock stay separate. Restore positions with the same deck, queue and paper.
-- Library → Deck completion. Choose a saved deck to track approvals, assigned authentic cards, printed copies, cuts, sleeves, imported tokens, box and accessories. Download a checklist or prepare outstanding prints. Confirm actual physical changes manually.
-- Designer → Card designer. Choose Replace artwork, Replace entire card or Design from scratch. Adjust rectangular, rounded, oval and arched masks, retain original pixel scale, reorder template layers and save a personal version. Edit in Designer is available from Organize and Print preview.
-- Print Studio → Card backs. Front only is the default for interactive sheets. Assign universal, deck or individual backs. Existing backs and known reverse faces take priority. Reverse pages mirror columns for a long-edge flip. Test offsets on copy paper first.
-- Production → Replacement manager (Alt+3). Right-click in Organize or Print preview to queue a replacement. Review reasons, saved artwork and stock across decks. Confirm only after replacing the physical copy. A changed deck must be reviewed again.
-- Designer → Deck boxes → Matching accessory package. Export the selected single-sheet box, divider, commander card, labels, decklist and optional reference cards together. A full-net PNG must be cropped to match the unfolded pattern. Print at actual size. Use Token box for a separate token package.
+Open Print Studio → Print preview → Color Adjustments with a deck loaded.
 
-Settings search and per-deck workspace recall are included. A damaged cached thumbnail is discarded on read. If the page crashes, right-click the Windows title bar and choose Recover workspace. Review drafts in History → Recovery. Confirm job status before retrying any print. Back up your library before updating from 5.6.
+- Move vibrance, saturation, shadows, highlights, contrast, brightness, warmth and gamma sliders for a live preview.
+- Choose Side by side for the calibrated baseline and the adjusted front. In Split, drag across the card to move the divider.
+- Sheet shows the current front layout, including a standard nine-card grid. Page through regular and foil sheets. Click cards to select individual copies across sheets.
+- Choose Entire deck, Selected cards, Regular only or Foil only. Apply replaces the selected fronts’ color settings. Save the project to retain edits. Backs and original artwork stay untouched.
+- Save and recall named ET-8550 color presets by paper on this device. Select the matching printer stock separately.
+- Reset to original previews the result without the new adjustments. Apply to commit the reset or Cancel to discard the draft. Existing paper calibration stays in effect.
+- Warnings count pixels with newly clipped RGB channels in the reduced preview. The preview estimates color, not the physical finish, printer driver or full-resolution restoration. Check a single proof before printing a deck.
+
+Print preflight now includes the finish grade. Color edits travel with saved cards, project bundles and recovery snapshots. Regenerate already exported jobs to include new colors. Back up your library before updating from 5.7.
