@@ -1,10 +1,23 @@
-# Print My Proxy · Foil Edition 5.9
+# Print My Proxy · Foil Edition 6.0
 
 Independent Windows x64 build of [Print My Proxy](https://github.com/alex-taxiera/proxy-print). Modified under AGPL-3.0. No affiliation with upstream or Wizards of the Coast.
 
 ## Install
 
 Download [PrintMyProxy-Foil.exe](https://github.com/shane1762/PrintMyProxy-Foil/releases/latest/download/PrintMyProxy-Foil.exe) from this repository. Use a writable folder on a PC with Microsoft Edge WebView2. No browser tab required. The executable is unsigned by Windows Authenticode. Update manifests use a separate Ed25519 key.
+
+## Foil Edition 6.0 · Deck Studio
+
+Open a deck to see the new toolbar. Save after applying edits. Existing decks, print settings and custom art carry forward from 5.9.
+
+- Cards brings filtering and paged thumbnails to Organize. Jump directly between artwork, color, sheets, boxes and print preparation.
+- Artwork → Preference ranking scores alternatives with adjustable weights and named profiles. Readability leads by default. Retro frames rank last. Enable suggestions after Archidekt import to review candidates.
+- Inspect → Analyze deck estimates text size, contrast, clutter, mana and power box clarity. Adjust the ruler against a physical measurement for a size preview.
+- Enhance → Advanced color adds independent adjustments for the whole card, artwork, frame and text box. Try the histogram, eight color bands, curve, history and preset transfer. Hold original to compare.
+- Inspect also compares cards against the deck average, a chosen card, a saved deck or a scan. Review selected color corrections before applying. Replace low-resolution artwork separately.
+- Simulate compares papers, lighting, finishes and foil reflections. View a card or a nine-slot sheet. Color, legibility and frame boundaries are estimates. Check a physical proof before a large run.
+- Reprints compares saved decks against confirmed prints. Skip cosmetic changes, flag damage, check spares or combine pending replacements across decks. PDF exports alone do not establish ownership.
+- Accessories adds side-loading boxes, panel fonts, borders, PNG, a full-size PDF and separate SVG cut, score and glue groups. Turn off guides for artwork-only files. Print at actual size and test folds on plain paper first.
 
 ## Foil Edition 5.9 · Print quality and automation
 
@@ -522,7 +535,7 @@ Checking leaves your saved projects untouched. Choose **Review changes**, then *
 
 ## How updates work
 
-The app checks this repository on startup and hourly while running. Use **Foil 5.9 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
+The app checks this repository on startup and hourly while running. Use **Foil 6.0 · Updates** to check manually, inspect versions and notes, or roll back to a verified backup. Rollback runs a protected copy. Choose No at the next launch to resume normal updates. Legacy 1.2 may still download an update and report a blocked installation during rollback. It only stages a higher build with a verified signature and matching SHA-256. Save and choose Restart and update, or close and reopen. The previous file is retained with a .previous suffix. Existing 1.1 installations can use the public win/channel.json in %LOCALAPPDATA%\\PrintMyProxyFoil. New builds include the channel.
 
 The workflow checks stable releases daily at 12:23 UTC, on main pushes and on manual runs. For v2.4.8 we retain post-release commit 30c9876e3ea982c9a22f7f86f0883b0ab21eff5b, which contains the artwork picker changes used by this edition. New stable versions are resolved to commit IDs. The patch is checked and applied in a clean checkout. A failed patch, test, build or signature check prevents publication. Review failed Actions runs and update foil.patch if upstream has moved the relevant code. Tests reduce regression risk but cannot guarantee compatibility. Changes exclusive to the upstream Tauri shell require porting to this WebView2 host.
 
